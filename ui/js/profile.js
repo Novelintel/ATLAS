@@ -5,15 +5,19 @@ import { needVoice } from "./call.js";
 const TABS = [["about", "Profile", "user"], ["persona", "Persona", "spark"], ["brain", "Second Brain", "brain"], ["apps", "Apps", "puzzle"], ["accounts", "Accounts", "key"], ["channels", "Messaging", "send"], ["routines", "Routines", "clock"], ["permissions", "Permissions", "shield"]];
 const PERSONA = [["personality", "Personality", "Curious, warm and precise"], ["goals", "Goals", "Help me finish my thesis by June"], ["skills", "Skills", "Finding sources, writing summaries, checking facts"], ["knowledge", "Knowledge", "Biology at university level"], ["context", "Context", "I study in the evening and work during the day"], ["style", "How it talks", "Short sentences, no jargon, a little humour"]];
 
+export function presetField(preset, change) {
+  const text = h("small", { class: "soft" });
+  const explain = id => { text.textContent = { careful: "Asks before it changes anything on your computer.", balanced: "Works with files, web and browser on its own. Asks before using the terminal, the desktop or connected apps.", full: "Works without asking. Dangerous commands and payments still need your OK." }[id]; };
+  explain(preset);
+  return h("div", { class: "field stack", style: "gap:6px" }, h("span", { style: "font-weight:500;font-size:.92em" }, "Permissions"), segment([{ id: "careful", name: "Careful" }, { id: "balanced", name: "Balanced" }, { id: "full", name: "Independent" }], preset, value => { explain(value); change(value); }), text);
+}
+
 export function createBot() {
   const name = h("input", { type: "text", maxlength: 40, placeholder: "Research, School, Fred" });
   const about = h("textarea", { rows: 2, placeholder: "Finds sources and explains them simply" });
   let colour = S.colours[S.bots.length % S.colours.length], preset = "balanced";
   const tones = h("div", { class: "tones" }, S.colours.map(item => h("button", { type: "button", class: item === colour ? "on" : "", style: `--c:var(--${item})`, title: item, "aria-label": `Colour ${item}`, onclick: event => { colour = item; for (const other of tones.children) other.classList.toggle("on", other === event.currentTarget); } })));
-  const text = h("small", { class: "soft" });
-  const explain = id => { text.textContent = { careful: "Asks before it changes anything on your computer.", balanced: "Works with files, web and browser on its own. Asks before using the terminal, the desktop or connected apps.", full: "Works without asking. Dangerous commands and payments still need your OK." }[id]; };
-  explain(preset);
-  dialog("Create a bot", [field("Name", name), field("What is it for?", about, "Optional. You can change everything later."), field("Colour", tones), h("div", { class: "field stack", style: "gap:6px" }, h("b", {}, "Permissions"), segment([{ id: "careful", name: "Careful" }, { id: "balanced", name: "Balanced" }, { id: "full", name: "Independent" }], preset, value => { preset = value; explain(value); }), text)],
+  dialog("Create a bot", [field("Name", name), field("What is it for?", about, "Optional. You can change everything later."), field("Colour", tones), presetField(preset, value => { preset = value; })],
     [{ name: "Cancel", kind: "plain" }, { name: "Create", kind: "main", run: async () => {
       const made = await run("bot.create", { name: name.value, bio: about.value, colour, preset });
       if (!made) return false;
