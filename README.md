@@ -35,7 +35,7 @@ No account. No subscription. No ATLAS server. Once a model is downloaded, ATLAS 
 - Telegram, Discord, Slack, Matrix, email, or any chat website through the bot's browser
 - Around 50 app connections, for example Gmail, Google Calendar, GitHub, Notion, Todoist, Home Assistant, and any other service with a web API
 - Optional: a virtual microphone, so that a bot can talk in calls in any other app
-- Optional: the Lab, a separate room for you, your friends and copies of your bots, connected directly and encrypted
+- Optional: the Lab, a separate room for you, your friends and copies of your bots that learn from each other, connected directly and encrypted
 
 **When something goes wrong**
 - Messages say what happened and what you can do. Details are in a log that stays on your computer and leaves out keys and passwords
