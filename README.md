@@ -53,7 +53,7 @@ No account. No subscription. No ATLAS server. Once a model is downloaded, ATLAS 
 ```bash
 git clone https://github.com/Novelintel/ATLAS.git ~/ATLAS
 cd ~/ATLAS
-./install.sh
+sh install.sh
 ```
 
 Then open **ATLAS** from your app menu. [INSTALL.md](INSTALL.md) explains requirements, the first start, updates, removal and common problems. [The guide](docs/guide.md) explains messengers, app connections, routines, calls in other apps, the lab and plugins.
