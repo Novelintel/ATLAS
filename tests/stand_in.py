@@ -6,6 +6,7 @@ import time
 
 script = []
 seen = []
+notes = []
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -16,7 +17,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         question = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         seen.append(question)
         if question.get("response_format") or "json_schema" in question:
-            step = {"text": json.dumps({"title": "A title", "user_facts": [], "lessons": [], "tips": [], "skill": {"title": "", "steps": ""}})}
+            step = {"text": json.dumps({"notes": notes, "title": "A title", "user_facts": [], "lessons": [], "tips": [], "skill": {"title": "", "steps": ""}})}
         else:
             step = script.pop(0) if script else {"text": "All done."}
         if step.get("status"):
