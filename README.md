@@ -1,2 +1,133 @@
 # ATLAS
-ATLAS is a local AI assistant app for Linux. Create your own bots that chat, talk, browse the web, work with files and apps, and finish tasks in the background. Each bot has its own memory, and the AI models run on your computer. No ATLAS account, no ATLAS servers, no tracking. Risky actions need your permission. Free and open source under MIT.
+
+ATLAS is a desktop app for Linux in which you create your own AI bots. They run on your computer, talk to you by text or voice, and do work for you: files, terminal, web, apps, routines.
+
+No account. No subscription. No ATLAS server. Once a model is downloaded, ATLAS works without internet.
+
+![A chat with a bot](ATLAS/docs/chat.png)
+
+## What it can do
+
+**Chat**
+- Several bots, each with several chats, its own name, picture, bio, voice, persona and permissions
+- Switch the model, the effort and thinking at any time
+- Dictation, files and images, copy, read aloud, archive, delete, search
+- Live calls that you can interrupt, also while a task is running
+
+**Work**
+- Uses files, terminal, its own web browser and, if you allow it, mouse, keyboard and every app on your desktop
+- Tasks continue in the background, for a whole night if needed. When the context of the model is full, the bot writes a handover and continues in a new chat
+- Every task shows whether it is running, completed, stopped or failed, and why. Failed tasks are tried again automatically. Tasks that you stopped stay stopped until you press Resume
+- After an interruption a bot continues where it stopped. Every step that changes something is written down first, so a message, payment or command is not repeated by accident
+- Routines such as "every weekday at 7, send me the news", made in the profile, in the chat or from your messenger
+- Pictures and short videos, if your graphics card can handle it
+
+**Memory**
+- Every bot has a Second Brain made of plain Markdown notes that you can read, edit, search, back up, export and import
+- Bots can keep pictures, for example of apps and logos, and recognise them later. You can add your own
+- Memory can be switched off per chat. The bot then keeps the notes of this chat apart from its other chats
+- Bots cannot open each other's notes. A shared Second Brain collects skills and lessons without personal information
+- Shown as a list, a graph or a nebula
+
+![Second Brain as a nebula](ATLAS/docs/nebula.png)
+
+**Reach**
+- Telegram, Discord, Slack, Matrix, email, or any chat website through the bot's browser
+- Around 50 app connections, for example Gmail, Google Calendar, GitHub, Notion, Todoist, Home Assistant, and any other service with a web API
+- Optional: a virtual microphone, so that a bot can talk in calls in any other app
+- Optional: the Lab, a separate room for you, your friends and copies of your bots, connected directly and encrypted
+
+**When something goes wrong**
+- Messages say what happened and what you can do. Details are in a log that stays on your computer and leaves out keys and passwords
+- After a crash ATLAS starts again, repairs damaged files from the last copy and continues interrupted tasks
+- Settings, Internet shows what works offline and what needs a connection
+
+**Models**
+- Checks your hardware, recommends models from Hugging Face and lets you search all of them
+- Downloads, updates and deletes models. Downloads can be paused and continue after a restart
+- Shares the work between graphics card, processor and memory
+- Also works with every server that speaks the OpenAI format, for example Ollama, LM Studio, vLLM or Strata
+
+## Install
+
+```bash
+git clone https://github.com/Novelintel/ATLAS.git ~/ATLAS
+cd ~/ATLAS
+./install.sh
+```
+
+Then open **ATLAS** from your app menu. [INSTALL.md](ATLAS/INSTALL.md) explains requirements, the first start, updates, removal and common problems. [The guide](ATLAS/docs/guide.md) explains messengers, app connections, routines, calls in other apps, the lab and plugins.
+
+## Requirements
+
+- Linux with a desktop, 64-bit Intel or AMD processor
+- Python 3.10 or newer
+- 8 GB of memory for small models, 16 GB or more is better
+- A graphics card is optional. NVIDIA cards use CUDA, others use Vulkan
+
+ATLAS was developed on Ubuntu 26.04 with GNOME on Wayland and an NVIDIA card. These were tested as well, with the tests of this project and the packages of each distribution:
+
+| Distribution | Python | Tests, engine, speech | Window |
+|---|---|---|---|
+| Ubuntu 22.04 | 3.10 | yes | yes |
+| Ubuntu 24.04 | 3.12 | yes | yes |
+| Debian 12 | 3.11 | yes | yes |
+| Debian 13 | 3.13 | yes | yes |
+| Fedora 45 | 3.15 | yes | yes |
+| Arch | 3.14 | yes | yes |
+| openSUSE Tumbleweed | 3.13 | yes | yes |
+| Alpine (musl) | 3.14 | yes, builds the engine once, no speech | yes |
+
+They ran in containers on one computer, so graphics cards of AMD and Intel, real microphones and other desktops than GNOME still need your reports. What differs between systems is in [INSTALL.md](ATLAS/INSTALL.md#differences-between-systems).
+
+## Your data and your safety
+
+- Everything you create is stored in `~/.local/share/ATLAS`, never in this folder. This folder contains only the program
+- ATLAS sends nothing to its authors. It goes online only for things you use: downloading models, web search, websites, connected apps and messengers
+- The window talks to a local server that accepts connections only from your own computer and only with a secret key
+- You choose for each bot what it may do alone, what it has to ask for, and what is off
+- Payments are off. A switch under Settings, Safety turns them on, and every payment still asks you first
+- Dangerous commands always ask, even with full access
+
+**Please read this:** AI models make mistakes, and text on websites or in mails can try to trick them. ATLAS recognises payments and dangerous commands by typical words and patterns, which cannot catch everything. Do not give a bot full access and important accounts at the same time, and keep backups.
+
+## Limits
+
+- Telegram, Discord and Slack do not let bots make normal phone calls. Bots send voice messages there. Real calls work inside ATLAS, on chat websites that offer them, and in other apps through the call microphone
+- The Matrix connection works only in rooms without encryption
+- The lab needs a direct connection between two computers. Some routers block that
+- Small models are less reliable with long tasks. Use the largest model that runs well on your computer
+
+## Development
+
+ATLAS is written in Python and plain JavaScript. There is no build step and nothing to install from npm or pip.
+
+```bash
+python3 atlas.py --browser
+python3 -B -m unittest discover -s tests
+```
+
+| Folder | Content |
+|---|---|
+| `atlas/` | The program: bots, tasks, tools, memory, voice, engines |
+| `ui/` | The interface |
+| `assets/` | Icon, launcher and menu entry |
+| `tests/` | Tests, they need no model |
+
+Set `ATLAS_DATA` to another folder to try things without touching your own bots.
+
+## Built with
+
+ATLAS downloads these projects when you first need them. They keep their own licences.
+
+- [llama.cpp](https://github.com/ggml-org/llama.cpp) runs the language models
+- [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) creates pictures and videos
+- [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) with Supertonic, Parakeet, Moonshine and Silero does speech
+
+The app icons in `ui/icons` come from [Simple Icons](https://simpleicons.org) and [SVG Logos](https://github.com/gilbarbara/logos), both CC0. The names and logos belong to their owners. ATLAS is not connected with these companies.
+
+Every model has a licence of its own. Look at its page on Hugging Face before you use it for your business.
+
+## Licence
+
+[MIT](LICENSE)
