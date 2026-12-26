@@ -128,7 +128,15 @@ This works for steps that ATLAS can see. A program that was started in the termi
 
 The lab is off. Switch it on under Settings, Optional features, then it appears in the sidebar.
 
-**Open a lab** gives you a code. Send it to a friend over a messenger you trust. You see who wants to come in and decide. Bots in a lab are copies without memories, tools or access to your computer. When you leave, everything is gone.
+**Open a lab** gives you a code. Send it to a friend over a messenger you trust. You see who wants to come in and decide. Everyone in a lab needs the same version of ATLAS.
+
+**Add a bot** puts a copy of one of your bots into the lab, or makes a new one. Your own bot is never changed. The copy has no tools and no access to your computer, and it answers with the model of its owner. When its owner leaves, it stays readable but no longer answers.
+
+**Second Brains in the lab** start empty, with a copy of the notes of your bot, or with an exported file. In a copy, the sections About me, About you, Tasks, Progress and Logs are left out. Bots write their own notes when the chat pauses. Everyone in the lab, and every bot, can read all of them, and everyone can export them. So only bring notes that the others may keep.
+
+**The host decides** for everyone or for one person who may add and edit own bots, edit the bots of others and edit the Second Brains of others. The host can always edit and remove everything.
+
+When a lab ends, its messages are gone. Its Second Brains stay on your computer until you open or join another lab, so that you can still export them. To let your own bot learn from them, import the file into its Second Brain. Look through notes from others first, because your own bot trusts its notes and has tools.
 
 The computers connect directly, encrypted with X25519 and ChaCha20-Poly1305. There is no server in between, so ATLAS cannot help if a router blocks the way. It works in the same network, over IPv6, over a VPN of your own, or with a forwarded port. The others see your network address.
 
