@@ -18,6 +18,7 @@ PLACE = Path(tempfile.mkdtemp(prefix="atlas-test-"))
 os.environ["ATLAS_DATA"] = str(PLACE / "data")
 
 import stand_in
+from PIL import Image
 from atlas import agent, api, bots, brain, catalog, channels, desktop, documents, hub, jobs, lab, log, main, net, network, paths, permissions, planner, plugins, routines, runtime, sound, steps, tools
 from atlas.bus import bus
 from atlas.permissions import approvals
@@ -212,7 +213,6 @@ class BrainTests(Base):
         self.assertTrue(shown.is_file())
         again, other = paths.UPLOADS / "again.jpg", self.picture("other.png", "blue")
         self.picture("again.png", "red").rename(again)
-        from PIL import Image
         with Image.open(again) as image:
             image.resize((600, 400)).save(again, "JPEG", quality=70)
         self.assertIn("Red app", agent.user_row(home, "what is this", [again])["extra"])
@@ -589,6 +589,7 @@ class OtherTests(Base):
 
     def test_lab_is_encrypted_and_needs_consent(self):
         host, guest = lab.Lab(), lab.Lab()
+        guest.folder = PLACE / "lab-other"
         host.create("Frogs")
         port, key, secret, places = lab.unpack(host.code)
         guest.join(lab.pack(port, key, secret, ["127.0.0.1"]))
@@ -602,6 +603,107 @@ class OtherTests(Base):
         self.assertTrue(wait(lambda: not guest.live))
         with self.assertRaises(lab.LabError):
             guest.join(lab.pack(port, key, secret, ["127.0.0.1"]))
+
+    def lab_pair(self):
+        host, guest = lab.Lab(), lab.Lab()
+        host.folder, guest.folder = PLACE / "lab-host", PLACE / "lab-guest"
+        host.create("Frogs")
+        self.addCleanup(host.leave)
+        self.enter_lab(host, guest)
+        return host, guest
+
+    def enter_lab(self, host, guest):
+        port, key, secret, places = lab.unpack(host.code)
+        guest.join(lab.pack(port, key, secret, ["127.0.0.1"]))
+        self.assertTrue(wait(lambda: host.waiting))
+        host.accept(next(iter(host.waiting)), True)
+        self.assertTrue(wait(lambda: guest.role == "guest" and guest.people))
+
+    def test_lab_second_brains_are_shared_and_personal_bots_stay_untouched(self):
+        home = brain.of_bot(self.bot["id"])
+        home.save("Knowledge", "Frogs", "Frogs breathe through their skin.")
+        home.save("About you", "Secret", "The user likes tea.")
+        before = (store.get("bots", self.bot["id"]), home.pack()[-200:], [note["id"] for note in home.notes()])
+        host, guest = self.lab_pair()
+        theirs = guest.add_bot(self.bot["id"], memories="copy")
+        self.assertTrue(wait(lambda: host.count(theirs) == 1))
+        self.assertEqual([note["title"] for note in host.brain(theirs).notes()], ["Frogs"])
+        mine = host.add_bot(name="Toad", persona="Calm")
+        drawing = io.BytesIO()
+        Image.new("RGB", (300, 200), "green").save(drawing, "PNG")
+        host.brain(mine).save("Ideas", "Pond", "Build a pond.", image=drawing.getvalue())
+        self.assertTrue(wait(lambda: mine in guest.bots and guest.count(mine) == 1))
+        self.assertTrue(guest.brain(mine).view()[0]["picture"])
+        self.assertIn("Note of Toad", guest.recall(theirs, "pond"))
+        guest.edit_bot(theirs, "Other name", persona="Loud")
+        note = guest.brain(theirs).save("Knowledge", "New", "Written in the lab.")
+        self.assertEqual(guest.brain(theirs).get(note)["body"], "Written in the lab.")
+        self.assertEqual(before[0], store.get("bots", self.bot["id"]))
+        self.assertEqual(before[2], [note["id"] for note in home.notes()])
+        copied = guest.brain(mine).pack()
+        self.assertEqual(brain.read_pack(copied)[0][1], "Pond")
+        self.assertEqual(guest.brain(theirs).unpack(copied, True), 1)
+        self.assertTrue(wait(lambda: [note["title"] for note in host.brain(theirs).notes()] == ["Pond"] and guest.count(theirs) == 1))
+        host.leave()
+        self.assertTrue(wait(lambda: not guest.live))
+        self.assertEqual(len(guest.view()["kept"]["bots"]), 2)
+        self.assertTrue(guest.brain(mine).pack())
+        with self.assertRaises(lab.LabError):
+            guest.brain(mine).save("Ideas", "Late", "Too late")
+        guest.forget()
+        self.assertIsNone(guest.view()["kept"])
+
+    def test_lab_rights_are_checked_by_the_host(self):
+        host, guest = self.lab_pair()
+        mine, theirs = host.add_bot(name="Toad"), guest.add_bot(name="Newt")
+        self.assertTrue(wait(lambda: mine in guest.bots))
+        change = lambda: guest.edit_bot(mine, "Changed")
+        write = lambda: guest.brain(mine).save("Ideas", "One", "Two")
+        for action in (change, write, lambda: guest.drop_bot(mine), lambda: guest.do({"kind": "note.save", "bot": mine, "title": "x", "body": "y", "section": "Ideas", "learned": True})):
+            with self.assertRaises(lab.LabError):
+                action()
+        with self.assertRaises(lab.LabError):
+            guest.allow({"bots": True})
+        host.allow({"own": True, "bots": True, "brains": False}, guest.id)
+        change()
+        self.assertEqual(host.bots[mine]["name"], "Changed")
+        with self.assertRaises(lab.LabError):
+            write()
+        host.allow({"own": False, "bots": False, "brains": True})
+        write()
+        self.assertEqual(host.count(mine), 1)
+        for action in (change, lambda: guest.add_bot(name="Another"), lambda: guest.edit_bot(theirs, "Mine")):
+            with self.assertRaises(lab.LabError):
+                action()
+        for path in ("../../escape.md", "/tmp/escape.md", "index.json"):
+            with self.assertRaises(lab.LabError):
+                guest.do({"kind": "note.delete", "bot": mine, "note_id": path})
+        with self.assertRaises(ValueError):
+            guest.mirror({"kind": "file", "bot": mine, "path": "../escape.md", "text": "x", "image": "", "data": ""})
+        host.edit_bot(theirs, "Renamed by host")
+        guest.wire.close()
+        self.assertTrue(wait(lambda: not guest.live and not host.guests))
+        self.assertTrue(host.view()["bots"][1]["away"])
+        self.enter_lab(host, guest)
+        self.assertEqual(host.bots[theirs]["owner"], guest.id)
+        self.assertTrue(guest.rights(guest.id)["brains"])
+        guest.drop_bot(theirs)
+        self.assertNotIn(theirs, host.bots)
+
+    def test_lab_bots_learn_from_the_chat(self):
+        host, guest = self.lab_pair()
+        theirs = guest.add_bot(name="Newt")
+        stand_in.notes[:] = [{"section": "Ideas", "title": "Night pond", "text": "Lights around the pond help at night."}]
+        self.addCleanup(stand_in.notes.clear)
+        pause, lab.PAUSE = lab.PAUSE, 0.2
+        self.addCleanup(setattr, lab, "PAUSE", pause)
+        self.script({"text": "Put lights around the pond."})
+        host.say("Newt, any idea for the pond?")
+        self.assertTrue(wait(lambda: any(row["bot"] == theirs for row in host.messages)))
+        self.assertTrue(wait(lambda: host.count(theirs) == 1))
+        self.assertEqual(host.brain(theirs).notes()[0]["by"], "Newt")
+        self.assertTrue(wait(lambda: not guest.learning))
+        self.assertEqual(host.count(theirs), 1)
 
     def test_lab_has_to_be_switched_on(self):
         self.assertFalse(settings.get("lab"))
