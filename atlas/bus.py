@@ -21,7 +21,7 @@ class Bus:
         with self.lock:
             self.queues.discard(channel)
 
-    def emit(self, kind, **data):
+    def emit(self, kind, /, **data):
         event = {"type": kind, **data}
         with self.lock:
             targets = list(self.queues)
