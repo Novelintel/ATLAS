@@ -12,7 +12,7 @@ git clone https://github.com/Novelintel/ATLAS.git ~/ATLAS
 
 ```bash
 cd ~/ATLAS
-./install.sh
+sh install.sh
 ```
 
 The installer looks for missing system packages, shows you the exact command and asks before it installs anything. Then it creates the menu entry, the icon and the command `atlas`. It does not need root rights for that.
@@ -107,14 +107,14 @@ The program folder never contains personal data. To back up everything, close AT
 
 ## Move or update
 
-- **Moved the folder?** Run `./install.sh` again. The launcher also looks in your home, Documents, Downloads and Desktop folders
+- **Moved the folder?** Run `sh install.sh` again. The launcher also looks in your home, Documents, Downloads and Desktop folders
 - **Update ATLAS:** replace the folder or run `git pull`, then start ATLAS again. Your data stays
 - **Update models and the engine:** open Models and press Check for updates
 
 ## Remove
 
 ```bash
-./uninstall.sh
+sh uninstall.sh
 ```
 
 It removes the menu entry and asks whether you want to delete your data as well. Afterwards you can delete the folder.
