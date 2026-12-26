@@ -1,5 +1,5 @@
 import { S, on, api, run, h, fill, icon, button, iconButton, orbit, toast, dialog, ask, field, menu, bytes, compact, memory, go, set, toggle } from "./core.js";
-import { createBot } from "./profile.js";
+import { createBot, presetField } from "./profile.js";
 
 export function jobBar(job) {
   const part = job.size ? job.done / job.size : 0, left = job.speed ? (job.size - job.done) / job.speed : 0;
@@ -118,13 +118,14 @@ export function setupView(root) {
   }
   function profile() {
     const name = h("input", { type: "text", placeholder: "Optional", value: S.settings.user_name || "", maxlength: 60 }), who = h("input", { type: "text", value: S.bots.length ? "" : "Fred", maxlength: 40 }), about = h("textarea", { rows: 2, placeholder: "Helps me with everyday things" });
+    let preset = "balanced";
     const progress = h("div", {});
     const show = () => fill(progress, [...S.jobs.values()].filter(job => job.key.startsWith("model") || job.key === "engine").map(jobBar));
     show();
     stops.push(on("job", show));
-    fill(card, steps(1), h("h1", {}, "Your first bot"), progress, field("Your name", name, "Stays on this computer. Your bots use it to talk to you."), !S.bots.length && [field("Name of the bot", who), field("What is it for?", about, "Optional")], h("div", { class: "row" }, h("span", { class: "grow" }), button("Start", { kind: "main", click: async () => {
+    fill(card, steps(1), h("h1", {}, "Your first bot"), progress, field("Your name", name, "Stays on this computer. Your bots use it to talk to you."), !S.bots.length && [field("Name of the bot", who), field("What is it for?", about, "Optional"), presetField(preset, value => { preset = value; }), h("small", { class: "faint" }, "You can change this later in the profile of the bot.")], h("div", { class: "row" }, h("span", { class: "grow" }), button("Start", { kind: "main", click: async () => {
       if (await set({ user_name: name.value.trim(), setup_done: true }) === undefined) return;
-      if (!S.bots.length) { const made = await run("bot.create", { name: who.value, bio: about.value }); if (!made) return; if (!S.bots.some(item => item.id === made.id)) S.bots.push(made); return go(`/new/${made.id}`); }
+      if (!S.bots.length) { const made = await run("bot.create", { name: who.value, bio: about.value, preset }); if (!made) return; if (!S.bots.some(item => item.id === made.id)) S.bots.push(made); return go(`/new/${made.id}`); }
       go("/chat");
     } })));
     name.focus();
