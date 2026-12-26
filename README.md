@@ -4,7 +4,7 @@ ATLAS is a desktop app for Linux in which you create your own AI bots. They run 
 
 No account. No subscription. No ATLAS server. Once a model is downloaded, ATLAS works without internet.
 
-![A chat with a bot](ATLAS/docs/chat.png)
+![A chat with a bot](docs/chat.png)
 
 ## What it can do
 
@@ -29,7 +29,7 @@ No account. No subscription. No ATLAS server. Once a model is downloaded, ATLAS 
 - Bots cannot open each other's notes. A shared Second Brain collects skills and lessons without personal information
 - Shown as a list, a graph or a nebula
 
-![Second Brain as a nebula](ATLAS/docs/nebula.png)
+![Second Brain as a nebula](docs/nebula.png)
 
 **Reach**
 - Telegram, Discord, Slack, Matrix, email, or any chat website through the bot's browser
@@ -56,7 +56,7 @@ cd ~/ATLAS
 ./install.sh
 ```
 
-Then open **ATLAS** from your app menu. [INSTALL.md](ATLAS/INSTALL.md) explains requirements, the first start, updates, removal and common problems. [The guide](ATLAS/docs/guide.md) explains messengers, app connections, routines, calls in other apps, the lab and plugins.
+Then open **ATLAS** from your app menu. [INSTALL.md](INSTALL.md) explains requirements, the first start, updates, removal and common problems. [The guide](docs/guide.md) explains messengers, app connections, routines, calls in other apps, the lab and plugins.
 
 ## Requirements
 
@@ -78,7 +78,7 @@ ATLAS was developed on Ubuntu 26.04 with GNOME on Wayland and an NVIDIA card. Th
 | openSUSE Tumbleweed | 3.13 | yes | yes |
 | Alpine (musl) | 3.14 | yes, builds the engine once, no speech | yes |
 
-They ran in containers on one computer, so graphics cards of AMD and Intel, real microphones and other desktops than GNOME still need your reports. What differs between systems is in [INSTALL.md](ATLAS/INSTALL.md#differences-between-systems).
+They ran in containers on one computer, so graphics cards of AMD and Intel, real microphones and other desktops than GNOME still need your reports. What differs between systems is in [INSTALL.md](INSTALL.md#differences-between-systems).
 
 ## Your data and your safety
 
