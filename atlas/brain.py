@@ -260,17 +260,7 @@ class Brain:
         return output.getvalue()
 
     def unpack(self, data, replace=False):
-        with zipfile.ZipFile(io.BytesIO(data)) as box:
-            names = [name for name in box.namelist() if name.endswith(".md")]
-            if not names:
-                raise ValueError("No notes were found in this file")
-            prepared = []
-            for name in names:
-                if box.getinfo(name).file_size > 5_000_000:
-                    raise ValueError("A note in this file is too large")
-                head, body = parse(box.read(name).decode("utf-8", "replace"))
-                inner = name.removeprefix("notes/")
-                prepared.append((head.get("section") or inner.split("/")[0], head.get("title") or Path(inner).stem, body, packed_picture(box, head)))
+        prepared = read_pack(data)
         with self.lock:
             if replace:
                 backup(self)
@@ -284,6 +274,24 @@ class Brain:
 
     def layers(self):
         return [self] + ([self.side] if self.side else [])
+
+
+def read_pack(data):
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as box:
+            names = [name for name in box.namelist() if name.endswith(".md")]
+            if not names:
+                raise ValueError("No notes were found in this file")
+            prepared = []
+            for name in names:
+                if box.getinfo(name).file_size > 5_000_000:
+                    raise ValueError("A note in this file is too large")
+                head, body = parse(box.read(name).decode("utf-8", "replace"))
+                inner = name.removeprefix("notes/")
+                prepared.append((head.get("section") or inner.split("/")[0], head.get("title") or Path(inner).stem, body, packed_picture(box, head)))
+            return prepared
+    except zipfile.BadZipFile as error:
+        raise ValueError("This file is not a Second Brain") from error
 
 
 def packed_picture(box, head, folder="pictures/"):
@@ -361,6 +369,9 @@ def open_brain(key):
         chat = store.get("chats", identity)
         if chat:
             return of_chat({**chat, "memory": False})
+    if kind == "lab":
+        from .lab import lab
+        return lab.brain(identity)
     raise ValueError("This Second Brain does not exist")
 
 
