@@ -10,13 +10,15 @@ export function brainView(root, key, compactHead = false) {
   const count = h("span", { class: "small faint num" });
   const stage = h("div", { class: "stage" });
   const reader = h("aside", { class: "reader" });
+  const fresh = button("New note", { icon: "plus", click: () => edit(null) });
   const box = h("div", { class: `brain ${compactHead ? "inside" : ""}` },
-    h("div", { class: "brain-bar row" }, h("div", { class: "find" }, icon("search"), search), count, h("span", { class: "grow" }), segment([{ id: "list", name: "List", icon: "list" }, { id: "graph", name: "Graph", icon: "graph" }, { id: "nebula", name: "Nebula", icon: "orbits" }], view, value => { view = value; set({ brain_view: value }); draw(); }), button("New note", { icon: "plus", click: () => edit(null) }), iconButton("more", "Backup, import and export", more)),
+    h("div", { class: "brain-bar row" }, h("div", { class: "find" }, icon("search"), search), count, h("span", { class: "grow" }), segment([{ id: "list", name: "List", icon: "list" }, { id: "graph", name: "Graph", icon: "graph" }, { id: "nebula", name: "Nebula", icon: "orbits" }], view, value => { view = value; set({ brain_view: value }); draw(); }), fresh, iconButton("more", "Backup, import and export", more)),
     h("div", { class: "brain-body" }, stage, reader));
   root.append(box);
 
   async function load(keep = true) {
     try { data = await api("brain.notes", { key }); } catch (error) { fill(stage, h("div", { class: "empty" }, error.message)); return; }
+    fresh.hidden = data.editable === false;
     chosen = keep && chosen ? data.notes.find(note => note.id === chosen.id) || null : null;
     count.textContent = `${data.notes.length} note${data.notes.length === 1 ? "" : "s"}`;
     if (search.value.trim()) await look(); else draw();
@@ -57,8 +59,8 @@ export function brainView(root, key, compactHead = false) {
   function read() {
     box.classList.toggle("reading", !!chosen);
     if (!chosen) return fill(reader);
-    fill(reader, h("header", { class: "row" }, h("span", { class: "tag" }, chosen.section), h("span", { class: "grow" }), iconButton("edit", "Edit", () => edit(chosen)), iconButton("trash", "Delete", async () => { if (await ask("Delete note", `"${chosen.title}" is removed from this Second Brain.`, "Delete", "danger")) { await run("brain.delete", { key, id: chosen.id }); chosen = null; load(); } }), iconButton("close", "Close", () => pick(null))),
-      h("h2", {}, chosen.title), h("small", { class: "faint" }, `Changed ${when(chosen.updated)}${chosen.by === "user" ? " by you" : ""}`), shot(chosen) && h("img", { class: "note-picture", src: shot(chosen), alt: chosen.title }), h("div", { class: "text" }, markdown(chosen.body)));
+    fill(reader, h("header", { class: "row" }, h("span", { class: "tag" }, chosen.section), h("span", { class: "grow" }), data.editable !== false && iconButton("edit", "Edit", () => edit(chosen)), data.editable !== false && iconButton("trash", "Delete", async () => { if (await ask("Delete note", `"${chosen.title}" is removed from this Second Brain.`, "Delete", "danger")) { await run("brain.delete", { key, id: chosen.id }); chosen = null; load(); } }), iconButton("close", "Close", () => pick(null))),
+      h("h2", {}, chosen.title), h("small", { class: "faint" }, `Changed ${when(chosen.updated)}${chosen.by === "user" ? " by you" : data.lab && chosen.by ? ` by ${chosen.by}` : ""}`), shot(chosen) && h("img", { class: "note-picture", src: shot(chosen), alt: chosen.title }), h("div", { class: "text" }, markdown(chosen.body)));
   }
 
   const shot = note => note?.picture ? `/media?path=${encodeURIComponent(note.picture)}` : "";
@@ -94,10 +96,11 @@ export function brainView(root, key, compactHead = false) {
   function more(event) {
     menu(event.currentTarget, [
       { name: "Export", icon: "download", about: "Save all notes in one file", run: async () => { const result = await run("brain.export", { key }); if (result) toast(`Saved as ${result.path}`, "", { name: "Show", run: () => run("open", { path: result.path, folder: true }) }); } },
-      { name: "Import", icon: "upload", about: "Add notes from a file", run: bring },
+      data.editable !== false && { name: "Import", icon: "upload", about: "Add notes from a file", run: bring },
+      ...(data.lab ? [] : [
       { name: "Backup now", icon: "archive", run: () => run("brain.backup", { key }, "Backup saved") },
       { name: "Restore a backup", icon: "refresh", run: restore }, "-",
-      { name: "Open folder", icon: "folder", run: () => run("open", { path: data.folder }) },
+      { name: "Open folder", icon: "folder", run: () => run("open", { path: data.folder }) }]),
     ]);
   }
 
@@ -105,7 +108,7 @@ export function brainView(root, key, compactHead = false) {
     const [file] = await chooseFile(".atlasbrain,.zip");
     if (!file) return;
     let replace = false;
-    const handle = dialog("Import notes", [h("p", { class: "soft" }, `Add the notes from ${file.name} to this Second Brain, or replace everything with them. A backup is made before replacing.`)], [
+    const handle = dialog("Import notes", [h("p", { class: "soft" }, `Add the notes from ${file.name} to this Second Brain, or replace everything with them.${data.lab ? " Everyone in the lab can read them." : " A backup is made before replacing."}`)], [
       { name: "Cancel", kind: "plain" }, { name: "Replace all", kind: "danger", run: () => { replace = true; go(); } }, { name: "Add", kind: "main", run: () => go() }]);
     async function go() {
       try { const sent = await upload(file); const total = await api("brain.import", { key, upload: sent.name, replace }); toast(`${total} notes imported`); load(false); } catch (error) { toast(error.message, "error"); }
