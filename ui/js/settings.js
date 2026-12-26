@@ -75,7 +75,7 @@ export function settingsView(root, part = "you") {
       show();
       stops.push(on("bridge", show), on("settings", show));
       fill(body, title("Optional features", "Switched off until you need them."), list(
-        line("Lab", "A separate room to chat with friends and copies of your bots, directly from computer to computer. Appears in the sidebar when it is on.", toggle(S.settings.lab, value => set({ lab: value }), "Lab")),
+        line("Lab", "A separate room for friends and copies of your bots, which learn from each other. Directly from computer to computer. Appears in the sidebar when it is on.", toggle(S.settings.lab, value => set({ lab: value }), "Lab")),
         line("Call microphone for other apps", "Adds a virtual microphone and speaker to your system, so that a bot can talk in calls in Telegram, Discord, Zoom, games or any other app.", toggle(S.settings.call_bridge, value => set({ call_bridge: value }), "Call microphone for other apps"))), bridge);
     },
     async problems() {
