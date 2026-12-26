@@ -370,7 +370,7 @@ def task_remove(id):
 @action("brain.notes")
 def brain_notes(key):
     place = brain.open_brain(key)
-    return {"key": key, "name": place.name, "sections": place.all_sections(), "own": [name for name in place.all_sections() if name not in place.sections], "notes": place.view(), "folder": str(place.folder)}
+    return {"key": key, "name": place.name, "sections": place.all_sections(), "own": [name for name in place.all_sections() if name not in place.sections], "notes": place.view(), "folder": str(place.folder), **({"lab": True, "editable": lab.writable(place.bot)} if key.startswith("lab:") else {})}
 
 
 @action("brain.search")
@@ -756,8 +756,23 @@ def lab_say(text):
 
 
 @optional("lab.bot")
-def lab_bot(bot_id="", name="", persona=""):
-    lab.add_bot(bot_id, name, persona)
+def lab_bot(bot_id="", name="", persona="", bio="", colour="", memories="", upload=""):
+    return lab.add_bot(bot_id, name, persona, bio, colour, memories, take(upload) if upload else None)
+
+
+@optional("lab.edit")
+def lab_edit(id, name, bio="", persona="", colour=""):
+    lab.edit_bot(id, name, bio, persona, colour)
+
+
+@optional("lab.allow")
+def lab_allow(rights, person=""):
+    lab.allow(rights, person)
+
+
+@optional("lab.forget")
+def lab_forget():
+    lab.forget()
 
 
 @optional("lab.drop")
