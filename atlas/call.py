@@ -1,0 +1,407 @@
+import queue
+import shutil
+import threading
+import time
+
+from . import paths, sound
+from .bus import bus
+from .engine import engine
+from .log import background, trace
+from .sound import VoiceError
+from .store import new_id, settings, store
+from .voice import Microphone, Player, loudness, sentences, spoken, voice
+
+ECHO = """
+context.properties = {{ log.level = 0 }}
+context.spa-libs = {{ audio.convert.* = audioconvert/libspa-audioconvert support.* = support/libspa-support }}
+context.modules = [
+  {{ name = libpipewire-module-rt args = {{ nice.level = -11 }} flags = [ ifexists nofail ] }}
+  {{ name = libpipewire-module-protocol-native }}
+  {{ name = libpipewire-module-client-node }}
+  {{ name = libpipewire-module-adapter }}
+  {{ name = libpipewire-module-echo-cancel
+    args = {{
+      library.name = aec/libspa-aec-webrtc
+      audio.channels = 1
+      audio.position = [ MONO ]
+      capture.props = {{ node.name = "atlas_echo_capture" node.passive = true {target} }}
+      source.props = {{ node.name = "atlas_echo_source" node.description = "ATLAS microphone" }}
+      sink.props = {{ node.name = "atlas_echo_sink" node.description = "ATLAS voice" }}
+      playback.props = {{ node.name = "atlas_echo_playback" node.passive = true {output} }}
+    }}
+  }}
+]
+"""
+
+
+class Local:
+    def __init__(self):
+        self.helper = None
+        self.source, self.sink = sound.chosen("microphone"), sound.chosen("speaker")
+        if sound.can_list() and not sound.microphones():
+            raise VoiceError("No microphone was found. Connect one and call again")
+        self.clean = False
+        if settings.get("echo_cancel") and shutil.which("pipewire") and sound.server() == "pipewire":
+            place = paths.RUNTIME / "echo.conf"
+            place.write_text(ECHO.format(target=f'target.object = "{self.source}"' if self.source else "", output=f'target.object = "{self.sink}"' if self.sink else ""))
+            self.helper = sound.start(["pipewire", "-c", str(place)])
+            time.sleep(0.6)
+            if self.helper.poll() is None:
+                self.source, self.sink, self.clean = "atlas_echo_source", "atlas_echo_sink", True
+
+    def close(self):
+        if self.helper:
+            self.helper.terminate()
+
+
+class Shared:
+    def __init__(self, bridge):
+        self.source, self.sink, self.clean = bridge.source, bridge.sink, True
+
+    def close(self):
+        pass
+
+
+class Lines:
+    def __init__(self):
+        self.bridge = None
+        self.rest = 0
+        self.lock = threading.Lock()
+
+    def on(self):
+        return bool(self.bridge and self.bridge.alive())
+
+    def tick(self, force=False):
+        wanted = bool(settings.get("call_bridge"))
+        if wanted == self.on() or not wanted and calls.current and calls.current.live and isinstance(calls.current.device, Shared) or not force and time.time() < self.rest:
+            return
+        with self.lock:
+            self.close()
+            if wanted and not (calls.current and calls.current.live and isinstance(calls.current.device, sound.Bridge)):
+                self.rest = time.time() + 60
+                self.bridge = sound.Bridge()
+        bus.emit("bridge", on=self.on())
+
+    def device(self):
+        if not self.on():
+            raise VoiceError("Switch on the call microphone under Settings, Optional features first")
+        return Shared(self.bridge)
+
+    def take(self):
+        return Shared(self.bridge) if self.on() else sound.Bridge()
+
+    def view(self):
+        return self.on()
+
+    def close(self):
+        if self.bridge:
+            self.bridge.close()
+            self.bridge = None
+
+
+class Call:
+    def __init__(self, chat_id, device, opening="", on_end=None, place="ATLAS"):
+        self.id = new_id()
+        self.chat_id = chat_id
+        self.chat = store.get("chats", chat_id)
+        self.bot = store.get("bots", self.chat["bot_id"])
+        self.device = device
+        self.opening = opening
+        self.on_end = on_end
+        self.place = place
+        self.live = True
+        self.muted = False
+        self.ending = False
+        self.state = "connecting"
+        self.started = time.time()
+        self.text = ""
+        self.first = True
+        self.queue = queue.Queue()
+        self.reports = []
+        self.turn = 0
+        self.speaking = False
+        self.user_talks = False
+        self.player = None
+        self.source = None
+        self.input_level = 0.0
+        self.making = 0
+        self.lock = threading.RLock()
+        self.words = 0
+
+    def view(self):
+        return {"id": self.id, "chat_id": self.chat_id, "bot_id": self.bot["id"], "state": self.state, "started": self.started, "muted": self.muted, "place": self.place}
+
+    def show(self, state=None):
+        if state and state != self.state:
+            self.state = state
+            bus.emit("call", call=self.view())
+
+    def run(self):
+        try:
+            voice.stop_reading()
+            engine.warm(self.model())
+            voice.warm(self.bot.get("voice") or settings.get("voice"), float(settings.get("call_wait") or 0.55))
+            self.player = Player(44100, self.device.sink)
+            self.source = Microphone(self.device.source)
+        except (VoiceError, OSError) as error:
+            bus.emit("toast", text=str(error), kind="error")
+            self.finish()
+            return
+        for work in (self.hear, self.talk, self.pulse):
+            background(self.guard, work, name=f"call-{work.__name__}")
+        self.show("listening")
+        if self.opening:
+            self.say(self.opening)
+            row = store.add_message(self.chat_id, {"role": "assistant", "content": self.opening, "call": True})
+            bus.emit("message", chat_id=self.chat_id, message=row)
+
+    def model(self):
+        from .agent import model_for
+        return model_for(self.bot, self.chat)
+
+    def guard(self, work):
+        try:
+            work()
+        except VoiceError as error:
+            if self.live:
+                bus.emit("toast", text=str(error), kind="error")
+                self.finish()
+        except Exception:
+            trace("call")
+            self.finish()
+
+    def busy(self):
+        return self.making > 0 or not self.queue.empty() or (self.player and self.player.busy())
+
+    def hear(self):
+        streak = 0
+        paused = False
+        threshold = 5 if self.device.clean else 9
+        while self.live:
+            data = self.source.read()
+            if self.muted:
+                data = bytes(len(data))
+            self.input_level = loudness(data)
+            talking, part = voice.watch(data)
+            streak = streak + 1 if talking else 0
+            self.user_talks = talking
+            if talking and self.busy() and not paused and streak >= threshold:
+                paused = True
+                self.player.paused = True
+                self.show("listening")
+            elif talking and not self.busy():
+                self.show("listening")
+            if part:
+                if self.busy() and not paused and not self.device.clean:
+                    continue
+                text = voice.listen(part)
+                useful = any(char.isalnum() for char in text)
+                if not useful:
+                    if paused:
+                        self.player.paused = False
+                    paused = False
+                    continue
+                if self.busy():
+                    self.interrupt()
+                paused = False
+                self.ask(text)
+
+    def interrupt(self):
+        from .tasks import tasks
+        with self.lock:
+            self.turn += 1
+            while not self.queue.empty():
+                try:
+                    self.queue.get_nowait()
+                except queue.Empty:
+                    break
+            heard, left = self.player.clear()
+            self.text = ""
+        run = tasks.running(self.chat_id)
+        if run and run.state in ("thinking", "writing"):
+            run.cancel.set("interrupted")
+        if left:
+            rows = [row for row in store.messages(self.chat_id) if row["role"] == "assistant" and row.get("content")]
+            if rows and not (run and run.live):
+                last = rows[-1]
+                last.update(content=(heard or last["content"].split(".")[0]).strip() + " …", cut=True)
+                store.put("messages", last)
+                bus.emit("message", chat_id=self.chat_id, message=last)
+
+    def ask(self, text, hidden=False):
+        from .tasks import tasks
+        self.show("thinking")
+        if not hidden:
+            bus.emit("heard", chat_id=self.chat_id, text=text)
+        with self.lock:
+            self.turn += 1
+            turn = self.turn
+            self.text, self.first = "", True
+
+        def piece(part):
+            if self.turn == turn:
+                self.feed(part)
+
+        def done(run, state, answer, reason):
+            if self.turn == turn:
+                self.feed("", True)
+            if state == "failed":
+                self.say("Sorry, something went wrong. " + spoken(reason)[:150])
+            elif not self.busy() and self.turn == turn:
+                self.show("listening")
+        run, _ = tasks.send(self.chat_id, text, kind="call", speak=piece, hidden=hidden, on_done=done)
+        if run:
+            run.speak = piece
+
+    def feed(self, part, end=False):
+        with self.lock:
+            self.text += part
+            pieces, self.text = sentences(self.text, self.first)
+            if end or (part == "" and self.text):
+                rest = spoken(self.text)
+                if rest:
+                    pieces.append(rest)
+                self.text = ""
+            for piece in pieces:
+                self.first = False
+                self.queue.put((self.turn, piece))
+
+    def say(self, text):
+        for piece in sentences(text + " ")[0]:
+            self.queue.put((self.turn, piece))
+
+    def talk(self):
+        while self.live:
+            try:
+                turn, piece = self.queue.get(timeout=0.1)
+            except queue.Empty:
+                if self.ending and not self.busy():
+                    time.sleep(0.4)
+                    self.finish()
+                    return
+                if self.state == "speaking" and not self.busy():
+                    from .tasks import tasks
+                    self.show("thinking" if tasks.running(self.chat_id) else "listening")
+                    self.player.heard = []
+                if self.reports and not self.busy() and not self.user_talks:
+                    from .tasks import tasks
+                    if not tasks.running(self.chat_id):
+                        self.ask(self.reports.pop(0), hidden=True)
+                continue
+            if turn != self.turn:
+                continue
+            self.making += 1
+            try:
+                rate, audio = voice.speak(piece, self.bot.get("voice") or settings.get("voice"), float(self.bot.get("voice_speed") or 1) * float(settings.get("voice_speed") or 1))
+                if turn == self.turn and self.live:
+                    self.player.add(audio + bytes(int(rate * 0.12) * 2), piece)
+                    self.show("speaking")
+            finally:
+                self.making -= 1
+
+    def pulse(self):
+        while self.live:
+            level = self.player.level if self.state == "speaking" else self.input_level
+            bus.emit("level", level=round(level, 3))
+            time.sleep(0.05)
+
+    def report(self, event):
+        if event.get("chat_id") == self.chat_id:
+            title = (event.get("task") or {}).get("title", "a task")
+            self.reports.append(f"[Your background task '{title}' {'is finished' if event.get('state') == 'completed' else 'failed'}. Report: {event.get('text', '')[:1500]}]\nTell your user about it in one or two spoken sentences.")
+
+    def hang_up(self):
+        self.ending = True
+
+    def finish(self):
+        with self.lock:
+            if not self.live:
+                return
+            self.live = False
+        from .tasks import tasks
+        run = tasks.running(self.chat_id)
+        if run:
+            run.speak = None
+            if run.kind == "call" and run.state in ("thinking", "writing"):
+                run.cancel.set("interrupted")
+        for part in (self.source, self.player, self.device):
+            if part:
+                part.close()
+        self.state = "ended"
+        seconds = int(time.time() - self.started)
+        if store.get("chats", self.chat_id):
+            row = store.add_message(self.chat_id, {"role": "note", "content": f"Call on {self.place}, {seconds // 60}:{seconds % 60:02d} minutes"})
+            bus.emit("message", chat_id=self.chat_id, message=row)
+        store.count("calls", self.bot["name"], seconds)
+        bus.emit("call", call=self.view())
+        if self.on_end:
+            try:
+                self.on_end()
+            except Exception:
+                trace("call")
+
+
+class Calls:
+    def __init__(self):
+        self.current = None
+        self.ringing = {}
+        self.lock = threading.Lock()
+        bus.on("report", self.report)
+
+    def report(self, event):
+        if self.current and self.current.live:
+            self.current.report(event)
+
+    def start(self, chat_id, opening="", device=None, on_end=None, place="ATLAS"):
+        voice.check()
+        with self.lock:
+            if self.current and self.current.live:
+                raise VoiceError("There is already a call")
+            self.current = Call(chat_id, device or Local(), opening, on_end, place)
+        call = self.current
+        bus.emit("call", call=call.view())
+        background(call.run, name="call")
+        return call.view()
+
+    def end(self):
+        if self.current:
+            self.current.finish()
+
+    def mute(self, on):
+        if self.current:
+            self.current.muted = bool(on)
+            bus.emit("call", call=self.current.view())
+
+    def view(self):
+        return self.current.view() if self.current and self.current.live else None
+
+    def ring(self, bot, chat_id, reason, cancel, seconds=45):
+        if self.current and self.current.live:
+            if self.current.bot["id"] == bot["id"]:
+                self.current.reports.append(f"[You wanted to call because of: {reason}] Tell your user now.")
+                return "You are already on a call with your user. It will be told there"
+            return "Your user is on another call"
+        ring = {"id": new_id(), "bot_id": bot["id"], "bot": bot["name"], "chat_id": chat_id, "reason": reason}
+        item = self.ringing[ring["id"]] = {"view": ring, "event": threading.Event(), "answer": None}
+        bus.emit("ring", ring=ring)
+        limit = time.time() + seconds
+        try:
+            while time.time() < limit and not item["event"].wait(0.2):
+                cancel.check()
+        finally:
+            self.ringing.pop(ring["id"], None)
+            bus.emit("ring_end", id=ring["id"])
+        if item["answer"] == "accept":
+            self.start(chat_id, reason)
+            return "Your user picked up. The call is live and they already heard your reason"
+        return "Your user declined the call" if item["answer"] == "decline" else "Your user did not pick up"
+
+    def answer(self, identity, accept):
+        item = self.ringing.get(identity)
+        if item:
+            item["answer"] = "accept" if accept else "decline"
+            item["event"].set()
+
+
+calls = Calls()
+lines = Lines()

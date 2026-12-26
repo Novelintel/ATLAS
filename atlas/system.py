@@ -1,0 +1,102 @@
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+from . import APP_ID, NAME, paths, runtime
+from .bus import bus
+from .log import log
+from .store import settings
+
+window = None
+notice = {}
+active = True
+
+
+def downloads():
+    try:
+        found = subprocess.run(["xdg-user-dir", "DOWNLOAD"], capture_output=True, text=True, timeout=5).stdout.strip()
+        if found and Path(found) != Path.home():
+            return Path(found)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return Path.home() / "Downloads"
+
+
+def command():
+    launcher = Path.home() / ".local/bin/atlas"
+    return f'"{launcher}"' if launcher.exists() else f'{sys.executable} -B "{paths.ROOT / "atlas.py"}"'
+
+
+def autostart(on):
+    target = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "autostart" / f"{APP_ID}.desktop"
+    if on:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(f"[Desktop Entry]\nType=Application\nName={NAME}\nExec={command()} --background\nIcon={APP_ID}\nX-GNOME-Autostart-enabled=true\n")
+    else:
+        target.unlink(missing_ok=True)
+
+
+def launch(target):
+    for opener in (["xdg-open"], ["gio", "open"], ["kde-open"], ["exo-open"]):
+        if shutil.which(opener[0]):
+            subprocess.Popen([*opener, str(target)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=runtime.clean_environment(), start_new_session=True)
+            return
+    raise ValueError("This needs the package xdg-utils. Install it with your package manager")
+
+
+def notify(title, text, chat_id=""):
+    if not settings.get("notify"):
+        return
+    text = " ".join(str(text).split())[:220]
+    if window:
+        window.notify(title, text, chat_id)
+    elif shutil.which("notify-send"):
+        subprocess.Popen(["notify-send", "-a", NAME, "-i", APP_ID, title, text], env=runtime.clean_environment(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    else:
+        log("notify", title)
+
+
+def watch():
+    def finished(event):
+        if active:
+            return
+        task = event["task"]
+        verb = "is done" if event["type"] == "finished" else "needs you: a task failed"
+        notify(f"{event['bot']['name']} {verb}", f"{task['title']}. {event.get('text') or ''}", task["chat_id"])
+
+    def asks(event):
+        if not active:
+            view = event["approval"]
+            notify(f"{view['bot']} asks for permission", view["summary"], view["chat_id"])
+
+    def rings(event):
+        notify(f"{event['ring']['bot']} is calling you", event["ring"]["reason"], event["ring"]["chat_id"])
+        if window:
+            window.show()
+
+    def answered(event):
+        message = event["message"]
+        if active or message["role"] != "assistant" or message.get("calls") or message.get("about") or not message.get("content"):
+            return
+        from . import bots
+        from .store import store
+        from .tasks import tasks
+        chat = store.get("chats", event["chat_id"]) or {}
+        run = tasks.running(event["chat_id"])
+        if chat.get("kind") == "chat" and not (run and run.task_id):
+            notify(bots.get(chat["bot_id"])["name"], message["content"], chat["id"])
+    bus.on("finished", finished)
+    bus.on("failed", finished)
+    bus.on("approval", asks)
+    bus.on("ring", rings)
+    bus.on("message", answered)
+
+
+def close(keep):
+    if window:
+        window.finish(keep)
+    elif not keep:
+        from .main import stop
+        stop()

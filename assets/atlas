@@ -1,0 +1,54 @@
+#!/bin/sh
+data="${XDG_DATA_HOME:-$HOME/.local/share}/ATLAS"
+documents="$(xdg-user-dir DOCUMENTS 2>/dev/null || echo "$HOME/Documents")"
+known=""
+[ -r "$data/folder" ] && known="$(head -n 1 "$data/folder")"
+
+complain() {
+  echo "$1" >&2
+  command -v notify-send >/dev/null 2>&1 && notify-send "ATLAS" "$1"
+  exit 1
+}
+
+place=""
+for folder in "${ATLAS_FOLDER:-}" "$known" "$documents/ATLAS" "$HOME/ATLAS" "$HOME/Documents/ATLAS" "$HOME/Downloads/ATLAS" "$HOME/Desktop/ATLAS" "/opt/ATLAS"; do
+  if [ -n "$folder" ] && [ -f "$folder/atlas.py" ] && [ -d "$folder/atlas" ]; then
+    place="$folder"
+    break
+  fi
+done
+[ -n "$place" ] || complain "The folder ATLAS was not found. Put it into your home folder or run its install.sh again."
+
+python=""
+for name in python3 python3.14 python3.13 python3.12 python3.11 python3.10; do
+  if command -v "$name" >/dev/null 2>&1 && "$name" -c 'import sys; sys.exit(sys.version_info < (3, 10))' 2>/dev/null; then
+    python="$name"
+    break
+  fi
+done
+[ -n "$python" ] || complain "ATLAS needs Python 3.10 or newer."
+
+export PYTHONDONTWRITEBYTECODE=1
+cd "$HOME" || exit 1
+crashes=0
+while :; do
+  begun="$(date +%s)"
+  "$python" -B "$place/atlas.py" "$@" &
+  child=$!
+  trap 'kill -TERM "$child" 2>/dev/null' TERM INT HUP
+  wait "$child"
+  code=$?
+  while kill -0 "$child" 2>/dev/null; do
+    wait "$child"
+    code=$?
+  done
+  trap - TERM INT HUP
+  case "$code" in
+    132|134|135|136|139) ;;
+    *) exit "$code" ;;
+  esac
+  [ $(($(date +%s) - begun)) -gt 600 ] && crashes=0
+  crashes=$((crashes + 1))
+  [ "$crashes" -le 3 ] || complain "ATLAS crashed several times and was not started again. The log is in $data/logs."
+  sleep 1
+done

@@ -1,0 +1,467 @@
+import base64
+import http.client
+import json
+import os
+import re
+import secrets
+import socket
+import ssl
+import subprocess
+import threading
+import time
+import urllib.parse
+from collections import deque
+from pathlib import Path
+
+from . import hub, net, paths, planner, runtime
+from .bus import bus
+from .log import background, log
+from .process import spawn
+from .store import settings, store, vault
+
+EFFORT = {
+    "low": {"think": 256, "answer": 1500, "steps": 12, "level": "low"},
+    "medium": {"think": 1024, "answer": 4096, "steps": 40, "level": "medium"},
+    "high": {"think": 4096, "answer": 8192, "steps": 120, "level": "high"},
+    "max": {"think": 12288, "answer": 12288, "steps": 400, "level": "high"},
+}
+
+
+class Stopped(Exception):
+    pass
+
+
+class EngineError(Exception):
+    pass
+
+
+class ContextFull(EngineError):
+    pass
+
+
+class Cancel:
+    def __init__(self):
+        self.flag = threading.Event()
+        self.connection = None
+        self.reason = ""
+
+    def set(self, reason="stopped"):
+        self.reason = self.reason or reason
+        self.flag.set()
+        connection = self.connection
+        if connection:
+            try:
+                if connection.sock:
+                    connection.sock.shutdown(socket.SHUT_RDWR)
+            except (OSError, AttributeError):
+                pass
+
+    def is_set(self):
+        return self.flag.is_set()
+
+    def check(self):
+        if self.flag.is_set():
+            raise Stopped(self.reason)
+
+    def wait(self, seconds):
+        if self.flag.wait(seconds):
+            raise Stopped(self.reason)
+
+
+def free_port():
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+class Engine:
+    def __init__(self):
+        self.gate = threading.Condition()
+        self.process = None
+        self.model = None
+        self.port = 0
+        self.key = ""
+        self.plan = None
+        self.active = 0
+        self.queue = deque()
+        self.loading = False
+        self.used = time.time()
+        self.state = "off"
+        self.speed = 0
+
+    def view(self):
+        return {"state": self.state, "model": self.model, "plan": self.plan, "summary": planner.describe(self.plan) if self.plan else "", "active": self.active, "speed": self.speed}
+
+    def tell(self, state):
+        self.state = state
+        bus.emit("engine", engine=self.view())
+
+    def alive(self):
+        return self.process is not None and self.process.poll() is None
+
+    def acquire(self, key, cancel):
+        ticket = object()
+        with self.gate:
+            self.queue.append((ticket, key))
+            try:
+                while True:
+                    cancel.check()
+                    ready = self.alive() and self.model == key and not self.loading
+                    ahead = [name for other, name in self.queue if other is not ticket]
+                    first = self.queue[0][0] is ticket
+                    if ready and (first or all(name == key for name in ahead)):
+                        self.active += 1
+                        return
+                    if first and not self.active and not self.loading:
+                        self.loading = True
+                        break
+                    self.gate.wait(0.5)
+            finally:
+                self.queue = deque(item for item in self.queue if item[0] is not ticket)
+                self.gate.notify_all()
+        try:
+            self.load(key, cancel)
+        finally:
+            with self.gate:
+                self.loading = False
+                if self.alive() and self.model == key:
+                    self.active += 1
+                    loaded = True
+                else:
+                    loaded = False
+                self.gate.notify_all()
+        if not loaded:
+            raise EngineError("The model could not be started")
+
+    def release(self):
+        with self.gate:
+            self.active = max(0, self.active - 1)
+            self.used = time.time()
+            self.gate.notify_all()
+
+    def load(self, key, cancel=None):
+        model = store.get("models", key)
+        if not model:
+            raise EngineError("This model is not installed anymore. Choose another one")
+        if not Path(model["path"]).exists():
+            raise EngineError(f"The file of {model['name']} is missing")
+        engine = runtime.llama_installed()
+        if not engine:
+            raise EngineError("The engine is not installed yet. Open Models and download a model")
+        self.shut()
+        self.model = key
+        self.tell("loading")
+        info = hub.header(key)
+        vision = os.path.getsize(model["eyes"]) if model.get("eyes") and os.path.exists(model["eyes"]) else 0
+        problem = "This model needs more memory than this computer has free. Close other apps or choose a smaller model"
+        for attempt in range(4):
+            if cancel and cancel.is_set():
+                self.tell("off")
+                raise Stopped(cancel.reason)
+            choice = planner.plan(info, vision, limit=int(settings.get("context_limit") or 0), tight=attempt)
+            if attempt == 3 or not choice:
+                choice = None if attempt < 3 else self.fallback(info)
+            if not choice:
+                continue
+            try:
+                self.launch(model, choice, engine, cancel)
+                self.plan = choice
+                self.used = time.time()
+                self.tell("ready")
+                return
+            except EngineError as error:
+                problem = str(error)
+                log("engine", f"attempt {attempt}: {problem}")
+                self.shut(quiet=True)
+        self.model, self.plan = None, None
+        self.tell("off")
+        raise EngineError(problem)
+
+    def fallback(self, info):
+        state, gpus = planner.available()
+        return {
+            "auto": True, "context": 8192, "cache": "q8_0", "threads": planner.threads(state), "threads_batch": state["cores"], "gpu_layers": 0, "expert_layers": 0,
+            "vision_on_gpu": False, "split": None, "layers": info["layers"], "gpu_names": [gpu["name"] for gpu in gpus], "full_gpu": False, "vram": 0, "ram": 0, "speed": 0, "lookup": 0, "shared": False,
+        }
+
+    def launch(self, model, choice, engine, cancel):
+        self.port, self.key = free_port(), secrets.token_urlsafe(24)
+        command = [
+            str(engine["binary"]), "-m", model["path"], "--host", "127.0.0.1", "--port", str(self.port), "-c", str(choice["context"]), "-np", "2", "--kv-unified",
+            "-t", str(choice["threads"]), "-tb", str(choice["threads_batch"]), "-fa", "auto", "-ctk", choice["cache"], "-ctv", choice["cache"],
+            "--jinja", "--no-ui", "--offline", "--cache-ram", str(self.prompt_cache()), "--ctx-checkpoints", "12",
+        ]
+        if choice.get("auto"):
+            command += ["-fit", "on"]
+        else:
+            command += ["-ngl", str(choice["gpu_layers"]), "-fit", "off"]
+            if choice["expert_layers"]:
+                command += ["--n-cpu-moe", str(choice["expert_layers"])]
+            if choice["split"]:
+                command += ["-ts", ",".join(str(part) for part in choice["split"])]
+        if model.get("eyes") and os.path.exists(model["eyes"]):
+            command += ["--mmproj", model["eyes"], "--image-max-tokens", "1400"]
+            if not choice["vision_on_gpu"]:
+                command += ["--no-mmproj-offload"]
+        env = runtime.clean_environment(engine["libraries"])
+        env["LLAMA_API_KEY"] = self.key
+        output = open(paths.LOGS / "engine.log", "wb")
+        self.process = spawn(command, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT, env=env, start_new_session=True)
+        output.close()
+        limit = time.time() + 60 + model["size"] / 60e6
+        while time.time() < limit:
+            if cancel and cancel.is_set():
+                self.shut()
+                raise Stopped(cancel.reason)
+            if self.process.poll() is not None:
+                raise EngineError(self.reason())
+            try:
+                connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=2)
+                connection.request("GET", "/health")
+                if connection.getresponse().status == 200:
+                    return
+            except OSError:
+                pass
+            finally:
+                connection.close()
+            time.sleep(0.15)
+        raise EngineError("The model took too long to start")
+
+    def prompt_cache(self):
+        free = planner.hardware.memory()["free"] / 1024 ** 2
+        return int(max(256, min(4096, free * 0.12)))
+
+    def reason(self):
+        try:
+            text = (paths.LOGS / "engine.log").read_text("utf-8", "replace")
+        except OSError:
+            text = ""
+        if re.search(r"out of (device )?memory|failed to allocate|OutOfDeviceMemory|unable to allocate", text, re.I):
+            return "Not enough free memory for this model"
+        unknown = re.search(r"unknown model architecture: '([^']+)'", text)
+        if unknown:
+            return f"The engine does not support the model type {unknown.group(1)} yet. Update the engine under Models"
+        lines = [line for line in text.splitlines() if re.search(r"error|failed", line, re.I)]
+        return ("The model could not be started. " + (lines[-1][:200] if lines else "")).strip()
+
+    def shut(self, quiet=False):
+        process, self.process = self.process, None
+        if process and process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(6)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(5)
+        if not quiet:
+            self.model, self.plan = None, None
+            self.tell("off")
+
+    def unload(self):
+        with self.gate:
+            if self.active or self.loading:
+                return False
+            self.loading = True
+        try:
+            self.shut()
+        finally:
+            with self.gate:
+                self.loading = False
+                self.gate.notify_all()
+        return True
+
+    def borrow(self, cancel):
+        with self.gate:
+            while self.active or self.loading:
+                cancel.check()
+                self.gate.wait(0.5)
+            self.loading = True
+        self.shut()
+
+    def give_back(self):
+        with self.gate:
+            self.loading = False
+            self.gate.notify_all()
+
+    def tick(self):
+        minutes = float(settings.get("idle_unload") or 0)
+        if minutes and self.alive() and not self.active and time.time() - self.used > minutes * 60:
+            self.unload()
+
+    def warm(self, key):
+        def body():
+            cancel = Cancel()
+            try:
+                self.acquire(key, cancel)
+                self.release()
+            except (EngineError, Stopped) as error:
+                log("engine", f"warm: {error}")
+        if key and not (self.alive() and self.model == key):
+            model = store.get("models", key)
+            if model and model["kind"] == "local":
+                background(body)
+
+    def limit(self, key):
+        model = store.get("models", key) or {}
+        if self.model == key and self.plan:
+            return self.plan["context"]
+        if model.get("kind") == "external":
+            return int(model.get("context") or 32768)
+        return 16384
+
+    def chat(self, key, messages, tools=None, effort="medium", thinking=True, cancel=None, on_text=None, on_think=None, on_tool=None, schema=None, max_tokens=None, bot="", temperature=None):
+        cancel = cancel or Cancel()
+        model = store.get("models", key)
+        if not model:
+            raise EngineError("Choose a model first")
+        local = model["kind"] == "local"
+        for attempt in range(3):
+            if local:
+                self.acquire(key, cancel)
+            try:
+                return self._chat(model, messages, tools, effort, thinking, cancel, on_text, on_think, on_tool, schema, max_tokens, bot, temperature)
+            except (ConnectionError, http.client.HTTPException, OSError) as error:
+                cancel.check()
+                log("engine", f"connection lost: {error!r}")
+                if attempt == 2:
+                    raise EngineError("The connection to the model was lost") from error
+                if local and self.process and self.process.poll() is not None:
+                    log("engine", self.reason())
+            finally:
+                if local:
+                    self.release()
+            cancel.wait(1 + attempt)
+
+    def _chat(self, model, messages, tools, effort, thinking, cancel, on_text, on_think, on_tool, schema, max_tokens, bot, temperature):
+        level = EFFORT.get(effort, EFFORT["medium"])
+        thinking = thinking and model.get("thinking", True) and not schema
+        body = {
+            "messages": messages, "stream": True, "stream_options": {"include_usage": True},
+            "max_tokens": max_tokens or level["answer"] + (level["think"] if thinking else 0),
+        }
+        if temperature is not None:
+            body["temperature"] = temperature
+        if tools:
+            body["tools"] = tools
+            body["parallel_tool_calls"] = False
+        if schema:
+            body["response_format"] = {"type": "json_schema", "json_schema": {"name": "answer", "schema": schema, "strict": True}}
+        if model["kind"] == "local":
+            body["chat_template_kwargs"] = {"enable_thinking": thinking}
+            body["thinking_budget_tokens"] = level["think"] if thinking else 0
+            if thinking:
+                body["reasoning_effort"] = level["level"]
+            body["cache_prompt"] = True
+            address, token = f"http://127.0.0.1:{self.port}", self.key
+        else:
+            address, token = model["url"], vault.get(f"engine:{model['id']}", "")
+            body["model"] = model.get("model") or "default"
+        parts = urllib.parse.urlsplit(address)
+        if parts.scheme == "https":
+            connection = http.client.HTTPSConnection(parts.netloc, timeout=900, context=ssl.create_default_context())
+        else:
+            connection = http.client.HTTPConnection(parts.netloc, timeout=900)
+        head = {"Content-Type": "application/json", "User-Agent": net.AGENT}
+        if token:
+            head["Authorization"] = f"Bearer {token}"
+        cancel.connection = connection
+        text, thought, calls, finish = [], [], {}, ""
+        usage, timing = {}, {}
+        started = time.time()
+        first = None
+        try:
+            cancel.check()
+            connection.request("POST", parts.path + "/v1/chat/completions", json.dumps(body).encode(), head)
+            response = connection.getresponse()
+            if response.status != 200:
+                self.complain(response.status, response.read(20000).decode("utf-8", "replace"))
+            while True:
+                line = response.readline()
+                if cancel.is_set():
+                    raise Stopped(cancel.reason)
+                if not line:
+                    if not finish:
+                        raise ConnectionError("stream ended")
+                    break
+                line = line.strip()
+                if not line.startswith(b"data:"):
+                    if line.startswith(b"error:"):
+                        self.complain(500, line.decode("utf-8", "replace"))
+                    continue
+                payload = line[5:].strip()
+                if payload == b"[DONE]":
+                    break
+                event = json.loads(payload)
+                if event.get("error"):
+                    self.complain(500, json.dumps(event["error"]))
+                usage = event.get("usage") or usage
+                timing = event.get("timings") or timing
+                for option in event.get("choices", []):
+                    finish = option.get("finish_reason") or finish
+                    delta = option.get("delta") or {}
+                    think = delta.get("reasoning_content") or delta.get("reasoning")
+                    if first is None and (think or delta.get("content") or delta.get("tool_calls")):
+                        first = time.time()
+                    if think:
+                        thought.append(think)
+                        if on_think:
+                            on_think(think)
+                    if delta.get("content"):
+                        text.append(delta["content"])
+                        if on_text:
+                            on_text(delta["content"])
+                    for piece in delta.get("tool_calls") or []:
+                        slot = calls.setdefault(piece.get("index", 0), {"id": "", "name": "", "arguments": ""})
+                        slot["id"] = piece.get("id") or slot["id"]
+                        function = piece.get("function") or {}
+                        slot["name"] = function.get("name") or slot["name"]
+                        slot["arguments"] += function.get("arguments") or ""
+                        if on_tool:
+                            on_tool(slot)
+        except (OSError, http.client.HTTPException, ValueError, AttributeError) as error:
+            cancel.check()
+            if isinstance(error, ValueError):
+                raise EngineError("The model sent an unreadable answer") from error
+            raise
+        finally:
+            cancel.connection = None
+            connection.close()
+        seconds = time.time() - started
+        produced = usage.get("completion_tokens", 0)
+        self.speed = round(timing.get("predicted_per_second") or produced / max(time.time() - (first or started), 0.1), 1)
+        store.count("in", model["name"], usage.get("prompt_tokens", 0))
+        store.count("out", model["name"], produced)
+        store.count("seconds", model["name"], seconds)
+        if bot:
+            store.count("bot", bot, produced + usage.get("prompt_tokens", 0))
+        return {
+            "text": "".join(text), "thought": "".join(thought), "finish": finish, "prompt": usage.get("prompt_tokens", 0), "produced": produced, "seconds": round(seconds, 2),
+            "calls": [{"id": call["id"] or "call_" + secrets.token_hex(5), "name": call["name"], "arguments": call["arguments"]} for _, call in sorted(calls.items()) if call["name"]],
+        }
+
+    def complain(self, status, text):
+        if "exceed" in text and "context" in text:
+            raise ContextFull("The conversation is longer than the context window")
+        try:
+            detail = json.loads(text)
+            detail = detail.get("error", detail)
+            detail = detail.get("message", text) if isinstance(detail, dict) else str(detail)
+        except (ValueError, AttributeError):
+            detail = text
+        raise EngineError(f"The model reported a problem: {str(detail)[:300] or status}")
+
+
+
+
+def picture(path, side=1280):
+    from io import BytesIO
+    from PIL import Image
+    with Image.open(path) as image:
+        image = image.convert("RGB")
+        image.thumbnail((side, side))
+        output = BytesIO()
+        image.save(output, "JPEG", quality=88)
+    return "data:image/jpeg;base64," + base64.b64encode(output.getvalue()).decode()
+
+
+engine = Engine()

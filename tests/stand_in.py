@@ -1,0 +1,51 @@
+import http.server
+import json
+import re
+import threading
+import time
+
+script = []
+seen = []
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        question = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        seen.append(question)
+        if question.get("response_format") or "json_schema" in question:
+            step = {"text": json.dumps({"title": "A title", "user_facts": [], "lessons": [], "tips": [], "skill": {"title": "", "steps": ""}})}
+        else:
+            step = script.pop(0) if script else {"text": "All done."}
+        if step.get("status"):
+            self.send_response(step["status"])
+            self.end_headers()
+            self.wfile.write(json.dumps({"error": {"message": step["text"]}}).encode())
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+        try:
+            for word in re.findall(r"\S+\s*", step.get("text", "")):
+                self.event({"content": word})
+                time.sleep(step.get("slow", 0))
+            for place, (name, values) in enumerate(step.get("calls", [])):
+                self.event({"tool_calls": [{"index": place, "id": f"call{time.time_ns()}", "function": {"name": name, "arguments": json.dumps(values)}}]})
+            self.event({}, "tool_calls" if step.get("calls") else "stop")
+            self.wfile.write(b"data: [DONE]\n\n")
+        except OSError:
+            pass
+
+    def event(self, delta, finish=None):
+        self.wfile.write(("data: " + json.dumps({"choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}) + "\n\n").encode())
+        self.wfile.flush()
+
+
+def start():
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return f"http://127.0.0.1:{server.server_address[1]}"

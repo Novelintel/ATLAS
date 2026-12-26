@@ -1,0 +1,496 @@
+import base64
+import json
+import os
+import re
+import shutil
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+from . import net, paths, runtime
+from .engine import free_port
+from .log import background, log
+from .process import spawn
+from .store import settings
+from .ws import Closed, WebSocket
+
+FIREFOX = ("firefox", "firefox-esr", "librewolf", "waterfox")
+CHROMIUM = ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "brave-browser", "microsoft-edge", "vivaldi")
+FLATPAK = {"firefox": "org.mozilla.firefox", "librewolf": "io.gitlab.librewolf-community", "chromium": "org.chromium.Chromium", "google-chrome": "com.google.Chrome", "brave-browser": "com.brave.Browser", "microsoft-edge": "com.microsoft.Edge", "vivaldi": "com.vivaldi.Vivaldi"}
+
+LOOK = r"""
+(() => {
+  const old = document.querySelectorAll('[data-atlas]');
+  old.forEach(e => e.removeAttribute('data-atlas'));
+  const wanted = 'a[href],button,input,textarea,select,summary,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[role=radio],[role=switch],[role=option],[role=textbox],[role=combobox],[contenteditable=""],[contenteditable=true],[onclick]';
+  const lines = [], seen = new Set();
+  let count = 0;
+  const shown = e => {
+    const b = e.getBoundingClientRect();
+    if (b.width < 2 || b.height < 2) return false;
+    const s = getComputedStyle(e);
+    return s.visibility !== 'hidden' && s.display !== 'none' && s.opacity !== '0';
+  };
+  const clean = t => (t || '').replace(/\s+/g, ' ').trim();
+  const visit = root => {
+    for (const e of root.querySelectorAll('*')) {
+      if (e.shadowRoot) visit(e.shadowRoot);
+      if (count >= LIMIT || !e.matches(wanted) || !shown(e)) continue;
+      const b = e.getBoundingClientRect();
+      const near = b.bottom > -200 && b.top < innerHeight * 2.2;
+      if (!near) continue;
+      const tag = e.tagName.toLowerCase();
+      let kind = e.getAttribute('role') || (tag === 'a' ? 'link' : tag === 'input' ? (e.type || 'text') : tag);
+      let name = clean(e.getAttribute('aria-label') || (e.labels && e.labels[0] && e.labels[0].innerText) || e.innerText || e.placeholder || e.title || e.alt || e.name || (e.querySelector && e.querySelector('img') && e.querySelector('img').alt)).slice(0, 90);
+      if (!name && tag === 'a') continue;
+      const mark = kind + name + (e.href || '');
+      if (tag === 'a' && seen.has(mark)) continue;
+      seen.add(mark);
+      count += 1;
+      e.setAttribute('data-atlas', count);
+      let extra = '';
+      if ('value' in e && tag !== 'button' && e.type !== 'password' && e.value) extra = ' = "' + clean(String(e.value)).slice(0, 60) + '"';
+      if (e.checked) extra += ' (on)';
+      if (e.disabled) extra += ' (disabled)';
+      if (tag === 'select') extra += ' options: ' + [...e.options].slice(0, 12).map(o => clean(o.text)).join(' | ').slice(0, 200);
+      lines.push('[' + count + '] ' + kind + ' ' + name + extra);
+    }
+  };
+  visit(document);
+  const main = document.querySelector('main,article,[role=main]');
+  let text = main && main.innerText.length > 400 ? main.innerText : (document.body ? document.body.innerText : '');
+  text = text.replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim();
+  return JSON.stringify({title: document.title, url: location.href, text: text.slice(START, START + SIZE), length: text.length, items: lines, top: Math.round(scrollY), height: document.documentElement.scrollHeight, view: innerHeight, ready: document.readyState});
+})()
+"""
+
+POINT = r"""
+(() => {
+  const all = root => { let f = root.querySelector('[data-atlas="REF"]'); if (f) return f; for (const e of root.querySelectorAll('*')) if (e.shadowRoot) { f = all(e.shadowRoot); if (f) return f; } return null; };
+  const e = all(document);
+  if (!e) return JSON.stringify({missing: true});
+  e.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'});
+  const b = e.getBoundingClientRect();
+  const form = e.form;
+  return JSON.stringify({x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2), tag: e.tagName.toLowerCase(), type: e.type || '', name: (e.getAttribute('aria-label') || e.innerText || e.value || e.placeholder || '').slice(0, 120), field: [e.name, e.id, e.autocomplete, e.placeholder].join(' ').slice(0, 160), form: form ? (form.action || '') + ' ' + [...form.elements].map(i => i.name || '').join(' ').slice(0, 200) : ''});
+})()
+"""
+
+FOCUS = r"""
+(() => {
+  const all = root => { let f = root.querySelector('[data-atlas="REF"]'); if (f) return f; for (const e of root.querySelectorAll('*')) if (e.shadowRoot) { f = all(e.shadowRoot); if (f) return f; } return null; };
+  const e = all(document);
+  if (!e) return 'missing';
+  e.focus();
+  if (e.tagName === 'SELECT') {
+    const wanted = VALUE.toLowerCase();
+    const option = [...e.options].find(o => o.text.trim().toLowerCase() === wanted || o.value.toLowerCase() === wanted) || [...e.options].find(o => o.text.toLowerCase().includes(wanted));
+    if (!option) return 'no option';
+    e.value = option.value;
+    e.dispatchEvent(new Event('input', {bubbles: true}));
+    e.dispatchEvent(new Event('change', {bubbles: true}));
+    return 'chosen';
+  }
+  if ('value' in e && e.select) { try { e.select(); } catch (_) {} }
+  else { const r = document.createRange(); r.selectNodeContents(e); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
+  return 'ready';
+})()
+"""
+
+
+class BrowserError(Exception):
+    pass
+
+
+def packed(name):
+    app = FLATPAK.get(name)
+    if not app or shutil.which(name) or not shutil.which("flatpak"):
+        return ""
+    places = (Path.home() / ".local/share/flatpak/app", Path("/var/lib/flatpak/app"))
+    return app if any((place / app / "current").exists() for place in places) else ""
+
+
+def there(name):
+    return bool(shutil.which(name) or packed(name))
+
+
+def available():
+    order = list(FIREFOX) + list(CHROMIUM)
+    chosen = settings.get("browser")
+    family = FIREFOX if chosen == "firefox" else CHROMIUM if chosen == "chromium" else ()
+    match = next((item for item in family if there(item)), None)
+    if match:
+        return match
+    try:
+        name = subprocess.run(["xdg-settings", "get", "default-web-browser"], capture_output=True, text=True, timeout=4).stdout.strip()
+        for item in order:
+            if (item in name or packed(item) and FLATPAK[item] in name) and there(item):
+                return item
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return next((item for item in order if there(item)), None)
+
+
+def snapped(name):
+    location = shutil.which(name) or ""
+    if os.path.realpath(location) == "/usr/bin/snap" or location.startswith("/snap/"):
+        return True
+    try:
+        return os.path.isdir(f"/snap/{name}") and "/snap/bin" in Path(location).read_bytes()[:4000].decode("utf-8", "ignore")
+    except OSError:
+        return False
+
+
+class Link:
+    def __init__(self, url):
+        self.socket = WebSocket(url)
+        self.socket.settimeout(None)
+        self.count = 0
+        self.lock = threading.Lock()
+        self.waiting = {}
+        self.events = []
+        self.open = True
+        background(self.pump, name="browser-link")
+
+    def pump(self):
+        try:
+            while True:
+                message = json.loads(self.socket.receive())
+                slot = self.waiting.pop(message.get("id"), None)
+                if slot:
+                    slot[1] = message
+                    slot[0].set()
+                elif message.get("method"):
+                    self.events.append(message)
+                    del self.events[:-60]
+        except (OSError, ValueError, Closed):
+            pass
+        self.open = False
+        for slot in list(self.waiting.values()):
+            slot[0].set()
+
+    def call(self, method, params=None, timeout=40, **extra):
+        with self.lock:
+            self.count += 1
+            number = self.count
+            slot = self.waiting[number] = [threading.Event(), None]
+        try:
+            self.socket.send(json.dumps({"id": number, "method": method, "params": params or {}, **extra}))
+        except OSError as error:
+            raise BrowserError("The browser was closed") from error
+        if not slot[0].wait(timeout):
+            self.waiting.pop(number, None)
+            raise BrowserError("The page did not answer in time")
+        answer = slot[1]
+        if answer is None:
+            raise BrowserError("The browser was closed")
+        if answer.get("error"):
+            detail = answer.get("message") or answer["error"]
+            raise BrowserError(str(detail.get("message") if isinstance(detail, dict) else detail)[:300])
+        return answer.get("result", {})
+
+    def close(self):
+        self.socket.close()
+
+
+class Bidi:
+    def __init__(self, port):
+        self.link = Link(f"ws://127.0.0.1:{port}/session")
+        self.link.call("session.new", {"capabilities": {"alwaysMatch": {"unhandledPromptBehavior": {"default": "accept"}}}})
+        self.tab = self.tabs()[0]
+
+    def tabs(self):
+        return [item["context"] for item in self.link.call("browsingContext.getTree", {"maxDepth": 0})["contexts"]]
+
+    def newest(self):
+        tabs = self.tabs()
+        if not tabs:
+            self.tab = self.link.call("browsingContext.create", {"type": "tab"})["context"]
+        elif self.tab not in tabs or self.known != tabs:
+            fresh = [tab for tab in tabs if tab not in getattr(self, "known", tabs)]
+            self.tab = fresh[-1] if fresh else self.tab if self.tab in tabs else tabs[-1]
+            self.link.call("browsingContext.activate", {"context": self.tab})
+        self.known = tabs
+
+    known = ()
+
+    def go(self, url):
+        self.newest()
+        self.link.call("browsingContext.navigate", {"context": self.tab, "url": url, "wait": "interactive"}, 60)
+
+    def run(self, code):
+        answer = self.link.call("script.evaluate", {"expression": code, "target": {"context": self.tab}, "awaitPromise": True})
+        if answer.get("type") == "exception":
+            raise BrowserError(answer.get("exceptionDetails", {}).get("text", "Script error"))
+        return answer.get("result", {}).get("value")
+
+    def click(self, x, y, count=1):
+        steps = [{"type": "pointerMove", "x": x, "y": y, "duration": 120}]
+        for _ in range(count):
+            steps += [{"type": "pointerDown", "button": 0}, {"type": "pause", "duration": 40}, {"type": "pointerUp", "button": 0}]
+        self.link.call("input.performActions", {"context": self.tab, "actions": [{"type": "pointer", "id": "mouse", "parameters": {"pointerType": "mouse"}, "actions": steps}]})
+
+    def keys(self, text, delay=0):
+        steps = []
+        for char in text:
+            steps += [{"type": "keyDown", "value": char}, {"type": "keyUp", "value": char}]
+            if delay:
+                steps.append({"type": "pause", "duration": delay})
+        for start in range(0, len(steps), 600):
+            self.link.call("input.performActions", {"context": self.tab, "actions": [{"type": "key", "id": "keys", "actions": steps[start:start + 600]}]}, 90)
+
+    def history(self, delta):
+        self.link.call("browsingContext.traverseHistory", {"context": self.tab, "delta": delta})
+
+    def shot(self):
+        return base64.b64decode(self.link.call("browsingContext.captureScreenshot", {"context": self.tab})["data"])
+
+    def upload(self, ref, path):
+        node = self.link.call("browsingContext.locateNodes", {"context": self.tab, "locator": {"type": "css", "value": f'[data-atlas="{ref}"]'}})["nodes"]
+        if not node:
+            raise BrowserError("That element is gone")
+        self.link.call("input.setFiles", {"context": self.tab, "element": {"sharedId": node[0]["sharedId"]}, "files": [path]})
+
+    ENTER, TAB, ESCAPE, DELETE = "\ue007", "\ue004", "\ue00c", "\ue003"
+
+
+class Cdp:
+    def __init__(self, port):
+        self.port = port
+        self.link = None
+        self.tab = None
+        self.newest()
+
+    def targets(self):
+        return [item for item in net.request(f"http://127.0.0.1:{self.port}/json/list", timeout=5) if item.get("type") == "page" and not item["url"].startswith("devtools")]
+
+    def newest(self):
+        targets = self.targets()
+        names = [item["id"] for item in targets]
+        if not targets:
+            targets = [net.request(f"http://127.0.0.1:{self.port}/json/new?about:blank", "PUT", timeout=5)]
+        fresh = [item for item in targets if item["id"] not in getattr(self, "known", names)]
+        chosen = fresh[-1] if fresh else next((item for item in targets if item["id"] == self.tab), targets[0])
+        self.known = names
+        if chosen["id"] != self.tab or not self.link or not self.link.open:
+            if self.link:
+                self.link.close()
+            self.link = Link(chosen["webSocketDebuggerUrl"])
+            self.tab = chosen["id"]
+            self.link.call("Page.enable")
+            self.link.call("Page.bringToFront")
+
+    def go(self, url):
+        self.newest()
+        answer = self.link.call("Page.navigate", {"url": url}, 60)
+        if answer.get("errorText"):
+            raise BrowserError(answer["errorText"])
+        for _ in range(80):
+            time.sleep(0.2)
+            if self.run("document.readyState") != "loading":
+                return
+
+    def run(self, code):
+        answer = self.link.call("Runtime.evaluate", {"expression": code, "awaitPromise": True, "returnByValue": True})
+        if answer.get("exceptionDetails"):
+            raise BrowserError(answer["exceptionDetails"].get("text", "Script error"))
+        return answer.get("result", {}).get("value")
+
+    def click(self, x, y, count=1):
+        self.link.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y})
+        for number in range(1, count + 1):
+            for kind in ("mousePressed", "mouseReleased"):
+                self.link.call("Input.dispatchMouseEvent", {"type": kind, "x": x, "y": y, "button": "left", "clickCount": number})
+
+    def keys(self, text, delay=0):
+        special = {self.ENTER: ("Enter", 13, "\r"), self.TAB: ("Tab", 9, ""), self.ESCAPE: ("Escape", 27, ""), self.DELETE: ("Backspace", 8, "")}
+        for char in text:
+            if char in special or char == "\n":
+                name, code, inner = special.get(char, ("Enter", 13, "\r"))
+                self.link.call("Input.dispatchKeyEvent", {"type": "keyDown", "key": name, "code": name, "windowsVirtualKeyCode": code, "text": inner})
+                self.link.call("Input.dispatchKeyEvent", {"type": "keyUp", "key": name, "code": name, "windowsVirtualKeyCode": code})
+            else:
+                self.link.call("Input.insertText", {"text": char})
+            if delay:
+                time.sleep(delay / 1000)
+
+    def history(self, delta):
+        state = self.link.call("Page.getNavigationHistory")
+        index = state["currentIndex"] + delta
+        if 0 <= index < len(state["entries"]):
+            self.link.call("Page.navigateToHistoryEntry", {"entryId": state["entries"][index]["id"]})
+
+    def shot(self):
+        return base64.b64decode(self.link.call("Page.captureScreenshot", {"format": "png"})["data"])
+
+    def upload(self, ref, path):
+        root = self.link.call("DOM.getDocument")["root"]["nodeId"]
+        node = self.link.call("DOM.querySelector", {"nodeId": root, "selector": f'[data-atlas="{ref}"]'})["nodeId"]
+        self.link.call("DOM.setFileInputFiles", {"nodeId": node, "files": [path]})
+
+    ENTER, TAB, ESCAPE, DELETE = "\r", "\t", "\x1b", "\x08"
+
+
+class Browser:
+    def __init__(self, bot_id, audio=None):
+        self.bot_id = bot_id
+        self.name = available()
+        if not self.name:
+            raise BrowserError("No supported browser is installed. Install Firefox, Chromium, Chrome, Brave or Edge")
+        self.port = free_port()
+        self.driver = None
+        label = f"ATLAS-{paths.safe_name(bot_id)}"
+        firefox = self.name in FIREFOX
+        app = packed(self.name)
+        if app:
+            self.profile = Path.home() / ".var/app" / app / "data" / label
+        elif snapped(self.name):
+            self.profile = Path.home() / "snap" / self.name / "common" / label
+        else:
+            self.profile = paths.BOTS / paths.safe_name(bot_id) / f"browser-{self.name}"
+        self.profile.mkdir(parents=True, exist_ok=True)
+        hidden = os.environ.get("ATLAS_HEADLESS_BROWSER")
+        if firefox:
+            self.prefs()
+            command = [self.name, "--no-remote", "--profile", str(self.profile), "--remote-debugging-port", str(self.port)] + (["--headless"] if hidden else []) + ["about:blank"]
+        else:
+            command = [self.name, f"--user-data-dir={self.profile}", f"--remote-debugging-port={self.port}", "--no-first-run", "--no-default-browser-check", "--hide-crash-restore-bubble"] + (["--headless=new"] if hidden else []) + ["about:blank"]
+        env = runtime.clean_environment()
+        env.update(audio or {})
+        if app:
+            command = ["flatpak", "run", "--die-with-parent", *(f"--env={key}={value}" for key, value in (audio or {}).items()), app, *command[1:]]
+        self.process = spawn(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, start_new_session=True)
+        kind = Bidi if firefox else Cdp
+        problem = None
+        for _ in range(120):
+            time.sleep(0.25)
+            try:
+                self.driver = kind(self.port)
+                break
+            except (OSError, ValueError, BrowserError, IndexError) as error:
+                problem = error
+                if self.process.poll() not in (None, 0):
+                    break
+        if not self.driver:
+            self.close()
+            log("browser", repr(problem))
+            raise BrowserError("The browser could not be started. If it was just updated, restart it once")
+
+    def prefs(self):
+        values = {
+            "browser.shell.checkDefaultBrowser": False, "browser.aboutwelcome.enabled": False, "datareporting.policy.dataSubmissionEnabled": False, "toolkit.telemetry.reportingpolicy.firstRun": False,
+            "browser.sessionstore.resume_from_crash": False, "media.navigator.permission.disabled": True, "media.autoplay.default": 0, "browser.startup.homepage_override.mstone": "ignore",
+            "termsofuse.bypassNotification": True, "browser.tabs.warnOnClose": False, "signon.rememberSignons": False,
+        }
+        (self.profile / "user.js").write_text("".join(f"user_pref({json.dumps(key)}, {json.dumps(value)});\n" for key, value in values.items()))
+
+    def alive(self):
+        return self.driver is not None and self.driver.link.open
+
+    def look(self, start=0, size=5000, limit=70):
+        self.driver.newest()
+        raw = None
+        for _ in range(3):
+            try:
+                raw = self.driver.run(LOOK.replace("LIMIT", str(limit)).replace("START", str(start)).replace("SIZE", str(size)))
+                break
+            except BrowserError:
+                time.sleep(0.6)
+        if not raw:
+            raise BrowserError("The page could not be read")
+        return json.loads(raw)
+
+    def open(self, url):
+        if not re.match(r"[a-z]+:", url, re.I):
+            url = "https://" + url
+        if not re.match(r"https?://|file://|about:blank", url, re.I):
+            raise BrowserError("Only web addresses can be opened")
+        self.driver.go(url)
+        time.sleep(0.7)
+
+    def point(self, ref):
+        spot = json.loads(self.driver.run(POINT.replace("REF", str(int(ref)))))
+        if spot.get("missing"):
+            raise BrowserError(f"There is no element [{ref}] anymore. Look at the page again")
+        return spot
+
+    def click(self, ref, count=1):
+        spot = self.point(ref)
+        self.driver.click(spot["x"], spot["y"], count)
+        time.sleep(0.9)
+
+    def type(self, ref, text, submit=False):
+        state = self.driver.run(FOCUS.replace("REF", str(int(ref))).replace("VALUE", json.dumps(text)))
+        if state == "missing":
+            raise BrowserError(f"There is no element [{ref}] anymore. Look at the page again")
+        if state == "no option":
+            raise BrowserError("This choice does not exist in the list")
+        if state == "ready":
+            self.driver.keys(self.driver.DELETE)
+            self.driver.keys(text, 18 if settings.get("human_typing") and len(text) < 300 else 0)
+        if submit:
+            self.driver.keys(self.driver.ENTER)
+            time.sleep(1.2)
+
+    def press(self, key):
+        table = {"enter": self.driver.ENTER, "tab": self.driver.TAB, "escape": self.driver.ESCAPE, "backspace": self.driver.DELETE}
+        self.driver.keys(table.get(key.lower(), key[:1]))
+        time.sleep(0.4)
+
+    def scroll(self, direction):
+        amount = {"up": -0.8, "down": 0.8, "top": -99999, "bottom": 99999}.get(direction, 0.8)
+        self.driver.run(f"scrollBy({{top: innerHeight * {amount}, behavior: 'instant'}})")
+        time.sleep(0.4)
+
+    def back(self):
+        self.driver.history(-1)
+        time.sleep(0.9)
+
+    def close(self):
+        if self.driver:
+            try:
+                if isinstance(self.driver, Bidi):
+                    self.driver.link.call("browser.close", timeout=5)
+                else:
+                    self.driver.link.call("Browser.close", timeout=5)
+            except (BrowserError, OSError):
+                pass
+            self.driver.link.close()
+        if self.process.poll() is None:
+            try:
+                self.process.wait(5)
+            except subprocess.TimeoutExpired:
+                self.process.terminate()
+
+
+class Browsers:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.items = {}
+        self.audio = {}
+
+    def get(self, bot_id, audio=None):
+        with self.lock:
+            current = self.items.get(bot_id)
+            if current and current.alive() and (audio is None or self.audio.get(bot_id) == audio):
+                return current
+            if current:
+                current.close()
+            self.items[bot_id] = Browser(bot_id, audio)
+            self.audio[bot_id] = audio
+            return self.items[bot_id]
+
+    def running(self, bot_id):
+        current = self.items.get(bot_id)
+        return bool(current and current.alive())
+
+    def close(self, bot_id=None):
+        with self.lock:
+            for key in [bot_id] if bot_id else list(self.items):
+                item = self.items.pop(key, None)
+                if item:
+                    item.close()
+
+
+browsers = Browsers()

@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Name=ATLAS
+GenericName=AI Assistants
+Comment=Local assistants that work on your computer
+Exec="@BIN@"
+Icon=io.github.atlas.Atlas
+Terminal=false
+Categories=Utility;
+Keywords=AI;Assistant;Chat;Bot;Agent;Model;LLM;
+StartupNotify=true
+StartupWMClass=io.github.atlas.Atlas
+Actions=background;
+
+[Desktop Action background]
+Name=Start in the background
+Exec="@BIN@" --background

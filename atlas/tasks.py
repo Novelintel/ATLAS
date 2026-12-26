@@ -1,0 +1,261 @@
+import threading
+import time
+
+from . import agent, brain, steps, tools
+from .bus import bus
+from .engine import EngineError, Stopped
+from .errors import explain
+from .log import background, log, trace
+from .permissions import approvals
+from .store import settings, store
+
+BACKOFF = (10, 30, 60, 180, 600, 1800)
+
+
+class Tasks:
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.runs = {}
+        self.keepers = {}
+        self.closing = False
+        self.grants = {}
+
+    def create(self, bot, chat_id, title, instructions, background=True, until=0, origin=None, routine=None):
+        task = store.put("tasks", {
+            "bot_id": bot["id"], "chat_id": chat_id, "state": "running", "updated": time.time(), "title": " ".join(title.split())[:90], "instructions": instructions, "activity": "starting",
+            "started": time.time(), "finished": 0, "reason": "", "background": background, "until": until, "origin": origin, "routine": routine, "tries": 0, "steps": 0, "by_user": False,
+        })
+        bus.emit("task", task=task)
+        return task
+
+    def update(self, task_id, **changes):
+        changes["updated"] = time.time()
+        task = store.change("tasks", task_id, **changes)
+        if task:
+            bus.emit("task", task=task)
+        return task
+
+    def moved(self, old, new, run):
+        with self.lock:
+            if self.runs.get(old) is run:
+                del self.runs[old]
+            self.runs[new] = run
+
+    def running(self, chat_id):
+        return self.runs.get(chat_id)
+
+    def of_bot(self, bot_id):
+        return [run for run in self.runs.values() if run.bot["id"] == bot_id]
+
+    def new_chat(self, bot, title="New chat", kind="chat", **extra):
+        chat = store.put("chats", {"bot_id": bot["id"], "title": title, "archived": 0, "updated": time.time(), "memory": True, "effort": bot.get("effort") or "medium", "thinking": True, "kind": kind, **extra})
+        bus.emit("chats")
+        return chat
+
+    def send(self, chat_id, text, files=(), kind=None, speak=None, hidden=False, on_done=None):
+        chat = store.get("chats", chat_id)
+        if not chat:
+            raise ValueError("This chat does not exist anymore")
+        bot = store.get("bots", chat["bot_id"])
+        keeper = self.keepers.pop(chat_id, None)
+        if keeper:
+            keeper.cancel.set("new message")
+        row = agent.user_row(brain.of_chat(chat), text, files, hidden)
+        with self.lock:
+            run = self.runs.get(chat_id)
+            if run and not run.cancel.is_set():
+                waiting = approvals.pending_for(chat_id)
+                run.steer(row)
+                bus.emit("queued", chat_id=chat_id, text=text)
+                return run, bool(waiting)
+        while self.runs.get(chat_id):
+            time.sleep(0.02)
+        earlier = []
+        for task in store.all("tasks", "chat_id=? and state='failed'", (chat_id,)):
+            earlier += steps.load(task["id"])
+            self.repair(chat_id)
+            self.update(task["id"], state="stopped", by_user=True, reason="You went on in the chat")
+        return self.launch(chat, bot, row, kind or chat.get("kind") or "chat", speak=speak, on_done=on_done, earlier=earlier), False
+
+    def launch(self, chat, bot, row=None, kind="chat", task=None, speak=None, on_done=None, earlier=()):
+        run = agent.Run(chat, bot, kind, task, speak)
+        run.earlier = list(earlier)
+        run.granted = self.grants.setdefault(chat["id"], set())
+        with self.lock:
+            if self.runs.get(chat["id"]):
+                raise ValueError("This chat is already busy")
+            self.runs[chat["id"]] = run
+        if row:
+            run.add(row)
+        background(self.body, run, on_done, name=f"run-{bot['name']}")
+        return run
+
+    def body(self, run, on_done=None):
+        state, reason, answer = "completed", "", ""
+        run.show("thinking", "")
+        try:
+            answer = run.work()
+        except Stopped as stop:
+            state = "stopped"
+            reason = {"closed": "ATLAS was closed", "interrupted": "You interrupted"}.get(str(stop), "You stopped it")
+        except EngineError as error:
+            state, reason = "failed", str(error)
+        except Exception as error:
+            trace("run")
+            state, reason = "failed", explain(error)
+        live = run.live
+        if live and live["text"].strip() and state != "completed":
+            run.add({"role": "assistant", "content": live["text"].strip(), "cut": True})
+        run.live = None
+        self.settle(run, state, reason, answer)
+        with self.lock:
+            for key in [key for key, value in self.runs.items() if value is run]:
+                del self.runs[key]
+            late, run.inbox = run.inbox, []
+        run.show("idle", "")
+        if on_done:
+            try:
+                on_done(run, state, answer, reason)
+            except Exception:
+                trace("run")
+        if late and state != "failed" and not self.closing:
+            chat = store.get("chats", run.chat_id)
+            for row in late[:-1]:
+                store.add_message(run.chat_id, row)
+            self.launch(chat, run.bot, late[-1], run.kind, speak=run.speak, on_done=on_done)
+            return
+        if state == "completed" and not self.closing:
+            run.cancel = agent.Cancel()
+            self.keepers[run.chat_id] = run
+            try:
+                if len(answer) + run.used_tools * 100 > 40:
+                    agent.reflect(run)
+            except (Stopped, EngineError):
+                pass
+            finally:
+                if self.keepers.get(run.chat_id) is run:
+                    del self.keepers[run.chat_id]
+
+    def settle(self, run, state, reason, answer):
+        task = store.get("tasks", run.task_id) if run.task_id else None
+        if state == "failed":
+            run.add({"role": "error", "content": reason})
+        if not task:
+            return
+        tries = task.get("tries", 0)
+        if run.used_tools > 2:
+            tries = 0
+        changes = {"state": state, "reason": reason, "activity": "", "finished": time.time(), "by_user": state == "stopped", "result": (answer or "")[:1200]}
+        if state == "failed":
+            changes["tries"] = tries + 1
+            changes["retry_at"] = time.time() + BACKOFF[min(tries, len(BACKOFF) - 1)]
+        task = self.update(task["id"], **changes)
+        try:
+            run.progress(True)
+            run.brain.log({"completed": f"Completed: {task['title']}", "failed": f"Failed: {task['title']} ({reason})", "stopped": f"Stopped: {task['title']} ({reason})"}[state])
+        except OSError:
+            trace("task")
+        if state == "completed":
+            bus.emit("finished", task=task, bot=run.bot, text=answer)
+        elif state == "failed":
+            bus.emit("failed", task=task, bot=run.bot, text=reason)
+        origin = task.get("origin")
+        if origin and store.get("chats", origin) and state in ("completed", "failed"):
+            text = answer if state == "completed" else f"I could not finish it: {reason}"
+            row = store.add_message(origin, {"role": "assistant", "content": text, "about": task["title"], "task_id": task["id"], "files": [path for path in run.files][-12:]})
+            bus.emit("message", chat_id=origin, message=row)
+            bus.emit("report", chat_id=origin, task=task, text=text, state=state)
+
+    def start(self, bot, title, instructions, until=0, origin=None, routine=None, channel=None, files=()):
+        source = store.get("chats", origin) if origin else None
+        chat = self.new_chat(bot, title[:60], "task", titled=True, memory=source.get("memory", True) if source else True, brain_id=(source.get("brain_id") or source["id"]) if source else None, model=source.get("model") if source else None, channel=channel)
+        task = self.create(bot, chat["id"], title, instructions, True, until, origin, routine)
+        extra = f"\n\nWork on this until {time.strftime('%A %H:%M', time.localtime(until))}." if until else ""
+        self.launch(chat, bot, agent.user_row(brain.of_chat(chat), instructions + extra, files), "task", task)
+        return task
+
+    def stop(self, chat_id=None, task_id=None, reason="stopped"):
+        task = store.get("tasks", task_id) if task_id else None
+        run = self.runs.get(chat_id or (task or {}).get("chat_id"))
+        if run:
+            run.cancel.set(reason)
+            return True
+        if task and task["state"] in ("running", "waiting", "failed"):
+            self.update(task_id, state="stopped", reason="You stopped it", by_user=True, finished=time.time())
+        return False
+
+    def resume(self, task_id, automatic=False):
+        with self.lock:
+            return self.pick_up(task_id, automatic)
+
+    def pick_up(self, task_id, automatic):
+        task = store.get("tasks", task_id)
+        if not task or task["state"] in ("running", "waiting", "completed"):
+            return task
+        chat, bot = store.get("chats", task["chat_id"]), store.get("bots", task["bot_id"])
+        if not chat or not bot:
+            raise ValueError("The chat of this task was deleted")
+        if self.runs.get(chat["id"]):
+            raise ValueError("This chat is busy at the moment")
+        cause = task.get("reason") or "an interruption"
+        known, earlier = steps.summary(task_id)
+        self.repair(chat["id"])
+        task = self.update(task_id, state="running", activity="picking up where it stopped", reason="", finished=0, tries=task.get("tries", 0) if automatic else 0)
+        note = f"Your work was interrupted ({cause}). The steps above are already done. Check the current state shortly and continue until the task is finished: {task.get('instructions') or task['title']}" + (f"\n\n{known}" if known else "")
+        store.add_message(chat["id"], {"role": "note", "content": "Resumed automatically" if automatic else "Resumed"})
+        self.launch(chat, bot, {"role": "user", "content": note, "hidden": True}, "task" if task.get("background") else chat.get("kind") or "chat", task, earlier=earlier)
+        return task
+
+    def repair(self, chat_id):
+        rows = store.messages(chat_id)
+        answered = {row.get("call_id") for row in rows if row["role"] == "tool"}
+        known = {step["call_id"]: step for task in store.all("tasks", "chat_id=?", (chat_id,)) for step in store.all("steps", "task_id=?", (task["id"],)) if step.get("call_id")}
+        for row in rows:
+            for call in row.get("calls") or []:
+                if call["id"] not in answered:
+                    step = known.get(call["id"])
+                    if step and step["state"] == "done":
+                        text = f"This step was finished before the interruption. {step.get('result') or ''}".strip()
+                    elif step:
+                        text = "Interrupted in the middle, it is unknown whether this step was finished"
+                    else:
+                        text = "Interrupted before this step did anything"
+                    store.add_message(chat_id, {"role": "tool", "call_id": call["id"], "name": call["name"], "ok": bool(step and step["state"] == "done"), "content": text, "label": tools.label(call["name"], {})})
+
+    def replace(self, task, title):
+        if task["state"] == "failed" and not task.get("by_user"):
+            self.update(task["id"], state="stopped", by_user=True, reason=f"Replaced by the next run of {title}")
+
+    def recover(self):
+        steps.clean()
+        found = 0
+        for task in store.all("tasks", "state in ('running','waiting')"):
+            self.update(task["id"], state="failed", reason="ATLAS ended unexpectedly while the task was running", by_user=False, retry_at=time.time() + 8, finished=time.time())
+            log("tasks", f"found interrupted task {task['title']}")
+            found += 1
+        return found
+
+    def tick(self):
+        if self.closing or not settings.get("auto_resume"):
+            return
+        now = time.time()
+        for task in store.all("tasks", "state='failed'"):
+            if task.get("by_user") or task.get("tries", 0) > len(BACKOFF) or task.get("retry_at", 0) > now or now - task["updated"] > 86400 * 2:
+                continue
+            if self.runs.get(task["chat_id"]):
+                continue
+            try:
+                self.resume(task["id"], automatic=True)
+            except ValueError as error:
+                self.update(task["id"], tries=99, reason=str(error))
+
+    def close(self):
+        self.closing = True
+        for run in list(self.runs.values()) + list(self.keepers.values()):
+            run.cancel.set("closed")
+        limit = time.time() + 5
+        while self.runs and time.time() < limit:
+            time.sleep(0.05)
+
+
+tasks = Tasks()
