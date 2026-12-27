@@ -65,7 +65,7 @@ class WebSocket:
             self.sock.sendall(head + mask + body)
 
     def send(self, text):
-        self._frame(1, text.encode())
+        self._frame(*((2, text) if isinstance(text, bytes) else (1, text.encode())))
 
     def receive(self):
         message, kind = b"", 1

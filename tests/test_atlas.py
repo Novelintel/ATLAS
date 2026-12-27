@@ -24,7 +24,7 @@ os.environ["ATLAS_DATA"] = str(PLACE / "data")
 
 import stand_in
 from PIL import Image
-from atlas import agent, api, bots, brain, catalog, channels, desktop, documents, events, found, hub, jobs, lab, log, main, mcp, net, network, paths, permissions, planner, plugins, quick, routines, runtime, shortcut, sound, starters, steps, teach, tools, undo, updates, wake, windows
+from atlas import agent, api, bots, brain, call, catalog, channels, desktop, discord_voice, documents, events, found, hub, jobs, lab, log, main, mcp, net, network, page_calls, paths, permissions, planner, plugins, quick, routines, runtime, shortcut, sound, starters, steps, teach, tools, undo, updates, wake, windows
 from atlas.bus import bus
 from atlas.permissions import approvals
 from atlas.errors import explain
@@ -797,7 +797,7 @@ class ChatWebsiteTests(Base):
         self.assertEqual(self.channel.state, "waiting")
 
     def test_named_messengers_are_websites(self):
-        for kind in ("whatsapp", "messenger", "instagram", "teams", "messages"):
+        for kind in ("whatsapp", "messenger", "instagram", "teams", "messages", "telegram-account"):
             info = next(item for item in channels.KINDS if item["id"] == kind)
             self.assertEqual((info["as"], info["fields"]), ("website", []))
         kept, channels.Channels.open = channels.Channels.open, lambda *values: None
@@ -806,6 +806,127 @@ class ChatWebsiteTests(Base):
         finally:
             channels.Channels.open = kept
         self.assertEqual((item["kind"], item["name"], item["url"]), ("website", "WhatsApp", "https://web.whatsapp.com"))
+
+
+class AutoCallTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.item = bots.add_part(self.bot["id"], "channels", {"kind": "discord", "name": "Discord", "code": "x", "url": "", "owner": "7", "place": "70", "calls": True}, {"token": "x"})
+        self.channel = channels.CLASSES["discord"](self.bot["id"], self.item)
+        self.channel.me, self.channel.gate = "1", unittest.mock.Mock()
+        self.told, self.joined = [], []
+        self.channel.deliver = lambda text, files=(), place=None, voice=False: self.told.append(text)
+        self.rooms = self.channel.rooms
+        self.rooms.join = lambda place, chat, opening: self.joined.append((place, opening))
+        self.rooms.event("GUILD_CREATE", {"id": "4", "channels": [{"id": "50", "type": 2, "name": "Talk", "position": 1}, {"id": "51", "type": 2, "name": "Work", "position": 0}, {"id": "52", "type": 0, "name": "chat"}], "voice_states": []})
+
+    def move(self, user, room, robot=False):
+        self.rooms.event("VOICE_STATE_UPDATE", {"guild_id": "4", "user_id": user, "channel_id": room, "member": {"user": {"id": user, "bot": robot}}})
+        time.sleep(0.05)
+
+    def test_bot_joins_its_owner_once_and_only_alone(self):
+        self.move("8", "50")
+        self.assertEqual(self.joined, [])
+        self.move("7", "50")
+        self.assertEqual(self.joined, [])
+        self.move("8", None)
+        self.move("7", "50")
+        self.assertEqual(self.joined, [(("4", "50"), "Hello!")])
+        self.move("7", None)
+        self.move("9", "51", True)
+        self.move("7", "51")
+        self.assertEqual(len(self.joined), 2)
+
+    def test_only_the_chosen_voice_channel_counts(self):
+        bots.add_part(self.bot["id"], "channels", {**self.item, "room": "work"})
+        self.move("7", "50")
+        self.assertEqual(self.joined, [])
+        self.move("7", "51")
+        self.assertEqual(self.joined, [(("4", "51"), "Hello!")])
+
+    def test_calling_the_user_waits_in_front_of_the_channel(self):
+        self.channel.member = lambda guild: True
+        cancel, answers = unittest.mock.Mock(), []
+        thread = threading.Thread(target=lambda: answers.append(self.rooms.ring("c1", "The search is done.", cancel, 5)))
+        thread.start()
+        self.assertTrue(wait(lambda: self.told))
+        self.assertIn("discord.com/channels/4/51", self.told[0])
+        self.move("8", "51")
+        self.move("7", "51")
+        thread.join(5)
+        self.assertEqual(self.joined, [(("4", "51"), "The search is done.")])
+        self.assertIn("picked up", answers[0])
+        self.move("7", None)
+        self.assertIn("did not pick up", self.rooms.ring("c1", "Again.", cancel, 0.3))
+        self.assertTrue(self.rooms.wish)
+
+    def test_a_refused_call_is_explained(self):
+        def refuse(*values):
+            raise sound.VoiceError("I am on another call right now")
+        self.rooms.join = refuse
+        self.move("7", "50")
+        self.assertTrue(wait(lambda: self.told))
+        self.assertIn("another call", self.told[0])
+
+    def test_sound_is_encrypted_and_stretched(self):
+        key = bytes(range(32))
+        self.assertEqual(discord_voice.narrow(key, bytes.fromhex("000000090000004a0000000031415927")).hex(), "82413b4227b27bfed30e42508a877d73a0f9e4d58a74a853c12ec41326d3ecdc")
+        for mode in discord_voice.MODES:
+            one, two = discord_voice.Cipher(mode, key), discord_voice.Cipher(mode, key)
+            head = struct.pack(">BBHII", 0x90, 0x78, 1, 2, 3) + b"\xbe\xde\0\1"
+            packet = one.seal(head, b"ABCDsound")
+            self.assertNotIn(b"sound", packet)
+            self.assertEqual(two.open(packet), b"sound")
+        wide, last = discord_voice.widen(struct.pack("<882h", *range(882)), -1)
+        values = struct.unpack("<960h", wide)
+        self.assertEqual((last, values[0], sorted(values) == list(values), values[-1]), (881, -1, True, 880))
+
+    def test_the_caller_is_checked_by_name(self):
+        self.assertTrue(page_calls.same("Alex  Miller", "Incoming call\nalex miller\nDecline"))
+        for name, text in (("", "anybody"), ("Alex", "Alexander calls"), ("Alex Miller", "Alex")):
+            self.assertFalse(page_calls.same(name, text))
+
+    def test_call_buttons_are_recognised(self):
+        def fits(words, text):
+            return bool(channels.re.search(words, text, channels.re.I))
+        for words, good, bad in (
+            (page_calls.ACCEPT, ("Accept", "Answer call", "Annehmen", "accept-call", "Aceptar", "Répondre"), ("Accept my apology for yesterday is not it"[7:], "Unanswered", "Settings")),
+            (page_calls.DECLINE, ("Decline", "Ablehnen", "Rechazar", "reject_call"), ("Declined offers"[3:], "Send")),
+            (page_calls.CALL, ("Voice call", "Start voice call", "Call", "Anrufen", "audio-call"), ("Calls", "Callum", "Recall")),
+            (page_calls.HANG, ("End call", "Hang up", "Leave", "Auflegen", "Colgar"), ("Ending soon", "Send")),
+        ):
+            for text in good:
+                self.assertTrue(fits(words, text), text)
+            for text in bad:
+                self.assertFalse(fits(words, text), text)
+
+    def test_calls_need_a_name_and_a_fitting_app(self):
+        place = bots.add_part(self.bot["id"], "channels", {"kind": "website", "name": "Chat", "code": "y", "url": "https://chat.example"})
+        mail = bots.add_part(self.bot["id"], "channels", {"kind": "email", "name": "Email", "code": "z", "url": ""})
+        with unittest.mock.patch.object(channels.voice, "check"), unittest.mock.patch.object(channels.Channels, "open") as opened, unittest.mock.patch.object(main.lines, "tick"):
+            for item, values in ((place, {}), (mail, {"caller": "Alex"})):
+                with self.assertRaises(ValueError):
+                    channels.channels.let_call(self.bot["id"], item["id"], True, values)
+            opened.assert_not_called()
+            self.assertIsNone(channels.channels.sound_of(self.bot["id"]))
+            channels.channels.let_call(self.bot["id"], place["id"], True, {"caller": " Alex Miller "})
+            kept = next(item for item in bots.get(self.bot["id"])["channels"] if item["id"] == place["id"])
+            self.assertEqual((kept["calls"], kept["caller"]), (True, "Alex Miller"))
+            self.assertEqual(channels.channels.sound_of(self.bot["id"]), sound.Bridge.ENV)
+            channels.channels.let_call(self.bot["id"], place["id"], False, {})
+            self.assertIsNone(channels.channels.sound_of(self.bot["id"]))
+
+    def test_a_goodbye_ends_the_call(self):
+        for text in ("Okay thank you, that is all. Bye!", "You can hang up now.", "Danke, tschüss!", "Great, talk to you later.", "Hasta luego.", "Bye bye."):
+            self.assertTrue(call.goodbye(text), text)
+        for text in ("Please don't hang up.", "How do you say goodbye?", "Buy a present for Ann", "Tell the team we meet later", "Translate this and say goodbye", "What did Bob say when he said bye to them in the long mail from last week please"):
+            self.assertFalse(call.goodbye(text), text)
+
+    def test_call_lines_on_a_page_are_not_messages(self):
+        for line in ("Voice call", "Missed voice call at 10:42", "Sprachanruf", "12 secs", "0:17 x", "Llamada perdida"):
+            self.assertTrue(channels.re.fullmatch(channels.CALLED, line), line)
+        for line in ("Find me a good laptop", "12 laptops please"):
+            self.assertFalse(channels.re.fullmatch(channels.CALLED, line), line)
 
 
 class RoutineTests(Base):
@@ -1477,7 +1598,7 @@ class OtherTests(Base):
         for item in listed:
             self.assertTrue((paths.UI / "icons" / f"{item}.svg").is_file(), item)
         for item in catalog.APPS + channels.KINDS:
-            self.assertIn(item["id"], listed)
+            self.assertIn(item["id"].removesuffix("-account"), listed)
 
     def test_missing_speaker_falls_back(self):
         kept, sound.speakers = sound.speakers, lambda: [{"id": "desk", "name": "Desk"}]

@@ -14,7 +14,7 @@ SITE = "https://github.com/Novelintel/ATLAS"
 SINGLE = ("atlas.py", "install.sh", "uninstall.sh", "INSTALL.md", "LICENSE", "README.md")
 GROUPS = ("atlas/**/*.py", "ui/**/*", "assets/*", "docs/*")
 PROGRAMS = ("install.sh", "uninstall.sh", "assets/atlas")
-NEEDS = "python3 (>= 3.10), python3-gi, python3-pil, python3-cryptography, gir1.2-gtk-3.0, gir1.2-webkit2-4.1, gir1.2-atspi-2.0, gir1.2-gst-plugins-base-1.0, gstreamer1.0-pipewire, gstreamer1.0-tools, gstreamer1.0-plugins-good, libgtk-3-bin, pipewire-bin, pulseaudio-utils, poppler-utils, xdg-utils, ca-certificates"
+NEEDS = "python3 (>= 3.10), python3-gi, python3-pil, python3-cryptography, gir1.2-gtk-3.0, gir1.2-webkit2-4.1, gir1.2-atspi-2.0, gir1.2-gst-plugins-base-1.0, gstreamer1.0-pipewire, gstreamer1.0-tools, gstreamer1.0-plugins-good, libgtk-3-bin, pipewire-bin, pulseaudio-utils, poppler-utils, xdg-utils, libopus0, ca-certificates"
 STARTER = '#!/bin/sh\nATLAS_FOLDER=/opt/ATLAS exec /opt/ATLAS/assets/atlas "$@"\n'
 
 HEAD = '''#!/bin/sh

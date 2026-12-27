@@ -49,7 +49,7 @@ def system_prompt(run):
     home = Path.home()
     apps = [f"{app['name']} (id {app['id']})" for app in bot.get("apps", [])]
     accounts = [f"{item['name']} as {item.get('user', '')} at {item.get('url') or 'app'} (id {item['id']})" for item in bot.get("accounts", [])]
-    channels = [f"{item['name']} (id {item['id']})" for item in bot.get("channels", [])]
+    channels = [f"{item['name']} (id {item['id']}{', live calls are on' if item.get('calls') else ''})" for item in bot.get("channels", [])]
     parts = [
         f"You are {bot['name']}, a personal assistant inside the ATLAS app on your user's Linux computer." + (f" {bot['bio']}" if bot.get("bio") else ""),
         persona_text(bot),
@@ -74,7 +74,7 @@ def system_prompt(run):
     if not network.online():
         parts.append("## No internet\nThis computer is offline right now. Everything on the computer itself works. Web pages, web search, online apps and messaging do not. If a job needs them, do what is possible, say clearly what is left and why.")
     if run.kind == "call":
-        parts.append("## You are on a live voice call\nYour text is spoken aloud. Answer in one to three short spoken sentences. No lists, no markdown, no emojis, no addresses read out letter by letter. For anything that takes more than a few seconds use start_task, say in a few words that you are on it and stay in the conversation. If your user corrects or redirects running work, for example says go back, use manage_task with steer. When your user says goodbye, use hang_up.")
+        parts.append("## You are on a live voice call\nYour text is spoken aloud. Answer in one to three short spoken sentences. No lists, no markdown, no emojis, no addresses read out letter by letter. For anything that takes more than a few seconds use start_task, say in a few words that you are on it and stay in the conversation. If your user corrects or redirects running work, for example says go back, use manage_task with steer. When your user says goodbye, thanks you at the end or wants to stop the call, call the tool hang_up right away together with one short goodbye. Otherwise the line stays open.")
     elif run.kind == "channel":
         parts.append("## You are chatting over a messaging app\nKeep messages short and plain, without tables. You can do tasks as usual and send files with message_user.")
     elif run.kind == "task":
@@ -84,7 +84,7 @@ def system_prompt(run):
     if accounts:
         parts.append("## Your own accounts\nSign in with browser_login. You never see the passwords.\n" + "\n".join(accounts))
     if channels:
-        parts.append("## Messaging apps that reach your user\n" + "\n".join(channels))
+        parts.append("## Messaging apps that reach your user\nWith call_user you can call them there, for example when they asked for a call as soon as a job is done.\n" + "\n".join(channels))
     memory = core_memory(run.brain)
     if memory:
         parts.append("## Your Second Brain\n" + memory)

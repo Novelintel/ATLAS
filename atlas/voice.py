@@ -336,12 +336,7 @@ class Player:
     def __init__(self, rate=44100, target=None):
         self.rate = rate
         self.step = int(rate * 0.02) * 2
-        self.process = spawn(sound.player(rate, target), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=runtime.clean_environment())
-        try:
-            import fcntl
-            fcntl.fcntl(self.process.stdin.fileno(), 1031, 4096)
-        except (ImportError, OSError):
-            pass
+        self.connect(target)
         self.lock = threading.Lock()
         self.pieces = []
         self.offset = 0
@@ -351,6 +346,18 @@ class Player:
         self.heard = []
         self.thread = threading.Thread(target=self.pump, daemon=True, name="player")
         self.thread.start()
+
+    def connect(self, target):
+        self.process = spawn(sound.player(self.rate, target), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=runtime.clean_environment())
+        try:
+            import fcntl
+            fcntl.fcntl(self.process.stdin.fileno(), 1031, 4096)
+        except (ImportError, OSError):
+            pass
+
+    def write(self, block, quiet):
+        self.process.stdin.write(block)
+        self.process.stdin.flush()
 
     def add(self, audio, text=""):
         with self.lock:
@@ -391,8 +398,7 @@ class Player:
                         block = block.ljust(self.step, b"\0")
             self.level = 0.0 if block is silence else loudness(block)
             try:
-                self.process.stdin.write(block)
-                self.process.stdin.flush()
+                self.write(block, block is silence)
             except OSError:
                 self.open = False
                 return

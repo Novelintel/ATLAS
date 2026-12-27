@@ -13,6 +13,7 @@ No account. No subscription. No ATLAS server. Once a model is downloaded, ATLAS 
 - Switch the model, the effort and thinking at any time
 - Dictation, files and images, copy, read aloud, archive, delete, search
 - Live calls that you can interrupt, also while a task is running
+- Optional: call your bot from your phone while you are away. It picks up by itself in Discord voice channels and in messengers on the web, talks with you, hangs up, and calls you when you ask for it
 - **Quick bar:** press a shortcut in any program, ask, and it is gone again. It can look at your screen, for example to explain an error message
 - **Wake word:** say "Hey Fred" and talk. Off by default, and only your own computer listens
 - Eight ready-made bots to start with, for example for studying, files, writing or code
@@ -112,7 +113,7 @@ They ran in containers on one computer, so graphics cards of AMD and Intel, real
 
 ## Limits
 
-- Telegram, Discord and Slack do not let bots make normal phone calls. Bots send voice messages there. Real calls work inside ATLAS, on chat websites that offer them, and in other apps through the call microphone
+- Automatic calls work in Discord voice channels and on chat websites that offer calls. Bot accounts of Telegram and Slack cannot call, so bots send voice messages in Telegram. Many messengers do not allow accounts that are run by a program, so you use calls there at your own risk
 - The Matrix connection works only in rooms without encryption
 - Undo covers the file tools of the bots. What they do in the terminal or inside other programs cannot be taken back
 - The shortcut of the quick bar is set up automatically on GNOME. Other desktops need one entry in their keyboard settings
@@ -145,6 +146,7 @@ ATLAS downloads these projects when you first need them. They keep their own lic
 - [llama.cpp](https://github.com/ggml-org/llama.cpp) runs the language models
 - [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) creates pictures and videos
 - [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) with Supertonic, Parakeet, Moonshine, Silero and a small keyword model does speech
+- [davey](https://github.com/Snazzah/davey) encrypts calls on Discord. Only loaded when you switch calls on there
 
 The app icons in `ui/icons` come from [Simple Icons](https://simpleicons.org) and [SVG Logos](https://github.com/gilbarbara/logos), both CC0. The names and logos belong to their owners. ATLAS is not connected with these companies.
 

@@ -51,6 +51,19 @@ def server():
     return _known["server"]
 
 
+def used(name):
+    if server() == "pipewire":
+        try:
+            found = json.loads(ask("pw-dump") or "[]")
+        except ValueError:
+            return False
+        about = {item["id"]: (item.get("info") or {}).get("props") or {} for item in found if str(item.get("type", "")).endswith("Node")}
+        ends = [(item.get("info") or {}) for item in found if str(item.get("type", "")).endswith("Link")]
+        return any(about.get(link.get("output-node-id"), {}).get("node.name") == name and about.get(link.get("input-node-id"), {}).get("media.class") == "Stream/Input/Audio" and not about[link["input-node-id"]].get("stream.monitor") for link in ends)
+    number = next((line.split("\t")[0] for line in ask("pactl", "list", "short", "sources").splitlines() if line.split("\t")[1:2] == [name]), None)
+    return bool(number) and any(line.split("\t")[1:2] == [number] for line in ask("pactl", "list", "short", "source-outputs").splitlines())
+
+
 def microphones():
     if server() == "pipewire":
         return [{"id": node.get("node.name"), "name": node.get("node.description") or node.get("node.name")} for node in nodes() if node["media.class"] in ("Audio/Source", "Audio/Source/Virtual", "Audio/Duplex") and not str(node.get("node.name", "")).startswith("atlas_")]

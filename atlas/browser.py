@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import threading
 import time
+import urllib.parse
 from pathlib import Path
 
 from . import net, paths, runtime
@@ -377,6 +378,24 @@ class Link:
         self.socket.close()
 
 
+VOICE = r"""() => {
+  if (!window.MediaDevices) return;
+  const real = MediaDevices.prototype.getUserMedia;
+  MediaDevices.prototype.getUserMedia = async function (wish) {
+    if (!wish?.audio) return real.call(this, wish);
+    const seek = async () => (await this.enumerateDevices()).find(item => item.kind === 'audioinput' && /ATLAS.call.microphone/.test(item.label));
+    let found = await seek();
+    if (!found) {
+      const probe = await real.call(this, {audio: true});
+      found = await seek();
+      probe.getTracks().forEach(track => track.stop());
+    }
+    if (!found) throw new DOMException('The ATLAS microphone is not there', 'NotFoundError');
+    return real.call(this, {...wish, audio: {...(wish.audio === true ? {} : wish.audio), deviceId: {exact: found.deviceId}}});
+  };
+}"""
+
+
 class Bidi:
     def __init__(self, port):
         self.link = Link(f"ws://127.0.0.1:{port}/session")
@@ -385,6 +404,24 @@ class Bidi:
 
     def tabs(self):
         return [item["context"] for item in self.link.call("browsingContext.getTree", {"maxDepth": 0})["contexts"]]
+
+    def allow(self, url):
+        pass
+
+    def tie(self):
+        self.link.call("script.addPreloadScript", {"functionDeclaration": VOICE})
+
+    def fresh(self):
+        self.link.call("browsingContext.create", {"type": "tab"})
+        self.newest()
+
+    def turn(self, tab):
+        self.known = self.tabs()
+        if tab not in self.known:
+            return False
+        self.tab = tab
+        self.link.call("browsingContext.activate", {"context": tab})
+        return True
 
     def newest(self):
         tabs = self.tabs()
@@ -471,6 +508,21 @@ class Cdp:
         fresh = [item for item in targets if item["id"] not in getattr(self, "known", names)]
         chosen = fresh[-1] if fresh else next((item for item in targets if item["id"] == self.tab), targets[0])
         self.known = names
+        self.attach(chosen)
+
+    def fresh(self):
+        net.request(f"http://127.0.0.1:{self.port}/json/new?about:blank", "PUT", timeout=5)
+        self.newest()
+
+    def turn(self, tab):
+        targets = self.targets()
+        self.known = [item["id"] for item in targets]
+        chosen = next((item for item in targets if item["id"] == tab), None)
+        if chosen:
+            self.attach(chosen)
+        return bool(chosen)
+
+    def attach(self, chosen):
         if chosen["id"] != self.tab or not self.link or not self.link.open:
             if self.link:
                 self.link.close()
@@ -478,6 +530,17 @@ class Cdp:
             self.tab = chosen["id"]
             self.link.call("Page.enable")
             self.link.call("Page.bringToFront")
+
+    root = None
+
+    def tie(self):
+        pass
+
+    def allow(self, url):
+        parts = urllib.parse.urlsplit(url)
+        if not self.root or not self.root.open:
+            self.root = Link(net.request(f"http://127.0.0.1:{self.port}/json/version", timeout=5)["webSocketDebuggerUrl"])
+        self.root.call("Browser.grantPermissions", {"origin": f"{parts.scheme}://{parts.netloc}", "permissions": ["audioCapture"]})
 
     def go(self, url):
         self.newest()
@@ -586,6 +649,8 @@ class Browser:
             self.close()
             log("browser", repr(problem))
             raise BrowserError("The browser could not be started. If it was just updated, restart it once")
+        if audio:
+            self.driver.tie()
 
     def prefs(self):
         values = {
@@ -626,6 +691,8 @@ class Browser:
             url = "https://" + url
         if not re.match(r"https?://|file://|about:blank", url, re.I):
             raise BrowserError("Only web addresses can be opened")
+        if self.keep and self.driver.tab == self.keep:
+            self.driver.fresh()
         self.driver.go(url)
         time.sleep(0.7)
 
@@ -641,6 +708,7 @@ class Browser:
         time.sleep(0.9)
 
     marked = False
+    keep = None
 
     def unmark(self):
         if self.marked:
@@ -719,6 +787,9 @@ class Browsers:
     def get(self, bot_id, audio=None):
         with self.lock:
             current = self.items.get(bot_id)
+            if not audio and not (current and current.alive()):
+                from .channels import channels
+                audio = channels.sound_of(bot_id)
             if current and current.alive() and (audio is None or self.audio.get(bot_id) == audio):
                 return current
             if current:

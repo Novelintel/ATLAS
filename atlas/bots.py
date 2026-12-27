@@ -84,7 +84,8 @@ def add_part(bot_id, kind, item, secret=None):
     bot = get(bot_id)
     item.setdefault("id", new_id())
     item.setdefault("created", time.time())
-    parts = [part for part in bot.get(kind, []) if part["id"] != item["id"]] + [item]
+    kept = bot.get(kind, [])
+    parts = [item if part["id"] == item["id"] else part for part in kept] + ([] if any(part["id"] == item["id"] for part in kept) else [item])
     if secret is not None:
         vault.set(f"{kind}:{item['id']}", secret)
     store.change("bots", bot_id, **{kind: parts})

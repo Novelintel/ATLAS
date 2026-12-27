@@ -296,6 +296,11 @@ def channel_add(bot_id, kind, values):
     return channels.add(bot_id, kind, values)
 
 
+@action("channel.calls")
+def channel_calls(bot_id, id, on, values=None):
+    channels.let_call(bot_id, id, on, values or {})
+
+
 @action("channel.remove")
 def channel_remove(bot_id, id):
     channels.close(id)

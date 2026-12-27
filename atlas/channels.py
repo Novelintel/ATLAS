@@ -16,34 +16,40 @@ from collections import Counter
 from difflib import SequenceMatcher
 from pathlib import Path
 
-from . import bots, connectors, documents, net, paths
+from . import bots, connectors, discord_voice, documents, net, page_calls, paths, runtime
 from .bus import bus
 from .errors import explain
 from .log import background, trace
+from .jobs import jobs
 from .permissions import approvals
+from .sound import Bridge
 from .store import marks, settings, store, vault
+from .voice import voice
 from .ws import Closed, WebSocket
 
 KINDS = [
     {"id": "telegram", "name": "Telegram", "about": "Chat, files and voice messages", "fields": [{"id": "token", "name": "Bot token", "secret": True}], "link": "https://t.me/BotFather", "help": "Write to BotFather in Telegram, send /newbot and paste the token you get."},
-    {"id": "discord", "name": "Discord", "about": "Private messages with your bot", "fields": [{"id": "token", "name": "Bot token", "secret": True}], "link": "https://discord.com/developers/applications", "help": "Create an application, open Bot, copy the token and invite the bot to one of your servers so that you can write to it."},
+    {"id": "discord", "name": "Discord", "about": "Private messages and voice channels", "calls": True, "fields": [{"id": "token", "name": "Bot token", "secret": True}], "link": "https://discord.com/developers/applications", "help": "Create an application, open Bot, copy the token and invite the bot to one of your servers so that you can write to it."},
     {"id": "slack", "name": "Slack", "about": "Private messages in your workspace", "fields": [{"id": "token", "name": "Bot token (xoxb)", "secret": True}, {"id": "app", "name": "App token (xapp)", "secret": True}], "link": "https://api.slack.com/apps", "help": "Create an app, switch on Socket Mode and the event message.im, add the scopes chat:write, im:history and files:write."},
     {"id": "matrix", "name": "Matrix", "about": "Element and other Matrix apps, rooms without encryption", "fields": [{"id": "url", "name": "Home server, for example https://matrix.org"}, {"id": "token", "name": "Access token", "secret": True}], "link": "https://app.element.io", "help": "Create an account for the bot and copy its access token from the settings."},
     {"id": "email", "name": "Email", "about": "Write mails to your bot", "fields": [{"id": "user", "name": "Email address of the bot"}, {"id": "key", "name": "App password", "secret": True}, {"id": "owner", "name": "Your own email address"}, {"id": "imap", "name": "IMAP server (empty = automatic)", "optional": True}, {"id": "smtp", "name": "SMTP server (empty = automatic)", "optional": True}], "link": "", "help": "The bot answers mails from your address that have the pairing code in the subject."},
-    *({"id": id, "name": name, "about": about, "as": "website", "url": url, "fields": [], "link": "", "help": f"ATLAS opens {name} in the browser of the bot. {how}, and open your conversation with it. From then on the bot reads new messages there and answers. Use an own account for the bot and leave the conversation open."} for id, name, about, url, how in (
+    *({"id": id, "name": name, "about": about, "as": "website", "url": url, "calls": id != "messages", "fields": [], "link": "", "help": f"ATLAS opens {name} in the browser of the bot. {how}, and open your conversation with it. From then on the bot reads new messages there and answers. Use an own account for the bot and leave the conversation open."} for id, name, about, url, how in (
+        ("telegram-account", "Telegram with own account", "In the browser, also for calls", "https://web.telegram.org/a/", "Sign in there once with a second Telegram account, not with your own"),
         ("whatsapp", "WhatsApp", "In the browser of your bot", "https://web.whatsapp.com", "Link it once with the phone of the bot's account"),
         ("messenger", "Messenger", "In the browser of your bot", "https://www.facebook.com/messages", "Sign in there once with the account of the bot"),
         ("instagram", "Instagram", "In the browser of your bot", "https://www.instagram.com/direct/inbox/", "Sign in there once with the account of the bot"),
         ("teams", "Microsoft Teams", "In the browser of your bot", "https://teams.microsoft.com", "Sign in there once with the account of the bot"),
         ("messages", "Google Messages", "SMS and RCS in the browser", "https://messages.google.com/web", "Link it once with the phone of the bot"),
     )),
-    {"id": "website", "name": "Any other chat", "about": "Every messenger that has a website", "fields": [{"id": "name", "name": "Name"}, {"id": "url", "name": "Address of the conversation"}], "link": "", "help": "ATLAS opens the page in the browser of the bot. Sign in there once with the account of the bot and open your conversation. The bot reads new messages and answers on the page. Voice calls work too if the website offers them."},
+    {"id": "website", "name": "Any other chat", "about": "Every messenger that has a website", "calls": True, "fields": [{"id": "name", "name": "Name"}, {"id": "url", "name": "Address of the conversation"}], "link": "", "help": "ATLAS opens the page in the browser of the bot. Sign in there once with the account of the bot and open your conversation. The bot reads new messages and answers on the page. Calls work too if the website offers them."},
 ]
 
 
 YES, ALWAYS, NO = ("yes", "y", "ja", "ok", "okay", "allow", "si", "oui"), ("always", "immer"), ("no", "n", "nein", "deny", "non", "stop")
 REPEATED = YES + ALWAYS + NO + ("stopp", "again", "nochmal", "next", "continue", "goon", "weiter", "hi", "hello", "hallo")
 MOMENT = r"\W*\d{1,2}[:.]\d{2}(?:[:.]\d{2})?\s*(?:[AaPp]\.?\s?[Mm]\.?)?\W*|.{0,40}(?:is typing|typing|schreibt|escribiendo|écrit|scrivendo)\W*|\W*(?i:delivered|sent|seen|read|today|yesterday|online|you sent|zugestellt|gesendet|gesehen|gelesen|heute|gestern)\W*"
+
+CALLED = r"(?i).{0,40}\b(?:calls?|anrufe?|sprachanruf|videoanruf|llamadas?|appels?|chiamat[ae]|chamadas?|oproep(?:en)?|połączenie|arama|samtal|звонок)\b.{0,40}|\W*\d{1,3}\s?(?:s|m|min|sec|sek|secs?|seconds?|minutes?|sekunden?|minuten?)\b.{0,12}|\W*\d{1,2}:\d{2}\b.{0,12}"
 
 
 class Channel:
@@ -172,7 +178,6 @@ class Channel:
     def answer(self, text, files, sound):
         if sound:
             try:
-                from .voice import voice
                 bot = store.get("bots", self.bot_id)
                 self.deliver("", [str(voice.record(text, bot.get("voice"), bot.get("voice_speed") or 1))], voice=True)
                 if files:
@@ -246,7 +251,6 @@ class Telegram(Channel):
                 sender = message.get("from", {})
                 text = message.get("text") or message.get("caption") or ""
                 if sound and not text:
-                    from .voice import voice
                     try:
                         text = voice.transcribe_file(files[-1])
                         files = files[:-1]
@@ -282,12 +286,28 @@ class Telegram(Channel):
 class Discord(Channel):
     API = "https://discord.com/api/v10"
 
+    def __init__(self, bot_id, item):
+        super().__init__(bot_id, item)
+        self.rooms = discord_voice.Rooms(self)
+        self.me = self.gate = None
+
+    def member(self, guild):
+        try:
+            net.request(f"{self.API}/guilds/{guild}/members/{self.owner()['owner']}", None, self.head())
+            return True
+        except urllib.error.HTTPError:
+            return False
+
+    def close(self):
+        super().close()
+        self.rooms.close()
+
     def head(self):
         return {"Authorization": f"Bot {self.secret['token']}", "User-Agent": "DiscordBot (https://github.com, 1.0)"}
 
     def connect(self):
         address = net.request(f"{self.API}/gateway/bot", None, self.head())["url"]
-        link = WebSocket(address + "/?v=10&encoding=json")
+        link = self.gate = WebSocket(address + "/?v=10&encoding=json")
         link.settimeout(90)
         self.count = None
         try:
@@ -303,7 +323,7 @@ class Discord(Channel):
                         return
                     time.sleep(beat)
             background(pulse, name="discord-pulse")
-            link.send(json.dumps({"op": 2, "d": {"token": self.secret["token"], "intents": 1 << 12, "properties": {"os": "linux", "browser": "atlas", "device": "atlas"}}}))
+            link.send(json.dumps({"op": 2, "d": {"token": self.secret["token"], "intents": 1 << 12 | (1 | 1 << 7 if self.owner().get("calls") else 0), "properties": {"os": "linux", "browser": "atlas", "device": "atlas"}}}))
             while self.live:
                 event = json.loads(link.receive())
                 self.count = event.get("s") or self.count
@@ -313,6 +333,8 @@ class Discord(Channel):
                     self.me = event["d"]["user"]["id"]
                     self.tell("online" if self.owner().get("owner") else "pairing")
                     self.missed()
+                if self.owner().get("calls") and event["op"] == 0 and self.me:
+                    self.rooms.event(event["t"], event["d"])
                 if event.get("t") == "MESSAGE_CREATE" and not event["d"].get("guild_id"):
                     data = event["d"]
                     if data["author"].get("bot") or data["author"]["id"] == self.me or not self.fresh(data):
@@ -524,14 +546,18 @@ class Website(Channel):
         super().__init__(bot_id, item)
         self.sent, self.shown = [], []
         self.landed = None
-        self.patience = 0
+        self.patience = self.sought = 0
+        self.calls = page_calls.PageCalls(self)
 
     def host(self, page):
         return urllib.parse.urlsplit(page.driver.run("location.href") or "").netloc
 
+    def here(self, page):
+        return self.host(page) in (urllib.parse.urlsplit(self.item["url"]).netloc, self.landed)
+
     def page(self, audio=None):
         from .browser import browsers
-        page = browsers.get(self.bot_id, audio)
+        page = browsers.get(self.bot_id, audio or channels.sound_of(self.bot_id))
         wanted = urllib.parse.urlsplit(self.item["url"]).netloc
         with page_lock(self.bot_id):
             here = self.host(page)
@@ -557,17 +583,23 @@ class Website(Channel):
             while self.live:
                 if tasks.of_bot(self.bot_id):
                     self.patience = 0
-                else:
+                elif not self.calls.busy:
                     known = self.look(known)
-                for _ in range(16):
+                for step in range(16):
                     if not self.live:
                         return
+                    if step % 3 == 0 and self.owner().get("calls"):
+                        self.calls.watch()
                     time.sleep(0.5)
         except BrowserError as error:
             raise ValueError(str(error)) from error
 
     def look(self, known):
-        text = self.page().driver.run(self.READ)
+        page = self.page()
+        text = page.driver.run(self.READ)
+        if text is None and self.owner().get("caller") and time.time() > self.sought:
+            self.sought = time.time() + 300
+            text = page.driver.run(self.READ) if self.calls.open_talk(page) else None
         if text is None:
             self.tell("waiting", "Open the browser, sign in there and open your conversation")
             return known
@@ -579,7 +611,7 @@ class Website(Channel):
         more = Counter(view) - Counter(self.shown)
         if known and len(known & set(view)) >= min(3, len(set(view)), len(known)):
             added = {place for tag, start, _, low, high in SequenceMatcher(None, self.shown, view, False).get_opcodes() if tag in ("insert", "replace") and self.shown and start >= len(self.shown) - 4 for place in range(low, high)}
-            fresh = [line for place, (key, line) in enumerate(lines) if (key not in known or place in added and more[key] and plain(line) in REPEATED) and not re.fullmatch(MOMENT, line) and not self.own(line)]
+            fresh = [line for place, (key, line) in enumerate(lines) if (key not in known or place in added and more[key] and plain(line) in REPEATED) and not re.fullmatch(MOMENT, line) and not self.own(line) and not (time.time() < self.calls.rest and re.fullmatch(CALLED, line))]
             if fresh:
                 background(self.handle, "\n".join(fresh[-12:]), [], False, name="website-message")
         if view != self.shown:
@@ -674,6 +706,42 @@ class Channels:
         item = bots.add_part(bot_id, "channels", item, values)
         self.open(bot_id, item)
         return item
+
+    def wants_line(self):
+        return any(channel.item["kind"] == "website" and channel.owner().get("calls") for channel in list(self.items.values()))
+
+    def sound_of(self, bot_id):
+        return Bridge.ENV if any(item["kind"] == "website" and item.get("calls") for item in (store.get("bots", bot_id) or {}).get("channels", [])) else None
+
+    def let_call(self, bot_id, identity, on, values):
+        item = next(item for item in bots.get(bot_id).get("channels", []) if item["id"] == identity)
+        if not self.can_call(item):
+            raise ValueError(f"{item['name']} does not offer calls for bots")
+        caller, room = str(values.get("caller") or "").strip()[:80], str(values.get("room") or "").strip()[:100]
+        if on:
+            voice.check()
+            if item["kind"] == "website" and not caller:
+                raise ValueError("Enter your name as the app shows it when you call. Only you are answered")
+            if item["kind"] == "discord":
+                discord_voice.opus()
+        change = {"calls": bool(on), **({"caller": caller, "room": room} if on else {})}
+
+        def work(job=None):
+            from .call import lines
+            if job:
+                runtime.ensure_shield(job)
+            current = next((part for part in bots.get(bot_id).get("channels", []) if part["id"] == identity), None)
+            if current:
+                self.open(bot_id, bots.add_part(bot_id, "channels", {**current, **change}))
+                if item["kind"] == "website":
+                    lines.tick(True)
+        if on and item["kind"] == "discord" and not runtime.shield_ready():
+            jobs.start("shield", "Encryption for calls", work)
+        else:
+            work()
+
+    def can_call(self, item):
+        return item["kind"] == "discord" or item["kind"] == "website" and "messages.google" not in item.get("url", "")
 
     def close(self, identity):
         channel = self.items.pop(identity, None)

@@ -115,9 +115,30 @@ A bot can also talk in calls of Telegram Desktop, Discord, Zoom, a game or any o
 
 A bot that may use your desktop can do these steps itself when you ask it to join a call.
 
-You cannot call the bot accounts of Telegram and Discord. Telegram offers no calls for bots, and Discord encrypts all calls in its own way. Send a voice message there instead. The bot understands it and answers with its voice.
 
 The bot hears everything the app plays, and you do not hear that call on this computer. Your normal microphone and speakers are not touched. When you are done, switch the app back to your own devices. Some services forbid accounts that are run by a program, and people should know that they talk to a bot.
+
+### Automatic calls
+
+A bot can pick up by itself while you are away, and call you when you ask for it, for example "call me on Discord once your search is done". ATLAS has to run for this, so switch on **Always reachable**. Open the profile, **Messaging**, and press **Calls** next to the app. Calls are off until you do that.
+
+**Discord, with the bot account.** Enter a voice channel on a server that you share with the bot, from your phone or computer. The bot notices it, joins and talks with you. It leaves when you leave, or when you ask it to hang up. Discord bots cannot make a phone ring, so when the bot calls you, it sends an invitation as a message and comes in as soon as you join.
+
+- The bot comes only when you are alone in the channel, or in the one channel whose name you entered. With others there, write "call me here"
+- It listens only to you. Others in the channel hear it, but cannot give it orders
+- It needs the permissions **Connect** and **Speak** in the channel. They are normally there already
+- ATLAS loads a small encryption part (about 1 MB) the first time, because Discord encrypts all calls from end to end
+
+**Messengers in the browser of the bot,** such as WhatsApp, Telegram with an own account, Messenger, Instagram, Teams, or any other chat website that offers calls. The bot has its own account there. When you call that account, ATLAS sees the call on the page and picks up. When the bot calls you, your phone rings normally. If you do not pick up, you get the reason as a message.
+
+- Enter your name exactly as the app shows it when you call. Calls from everybody else keep ringing and are not answered. A name can be copied by others, so keep the account of the bot private
+- Chrome, Chromium, Brave or Edge work best. Some websites offer no calls in Firefox. The browser of the bots is chosen under Settings
+- While the bot works on another website for a task, it does not see calls. It can open other pages during a call
+- Websites change their buttons from time to time. If a call is not picked up, please open an issue on GitHub with the name of the app
+
+**At your own risk:** many messengers do not allow accounts that are run by a program, and may block or delete them. Discord forbids it for normal accounts, so use the bot account there. Never use your main account for a bot, and tell other people that they talk to a program.
+
+Say goodbye to end a call, or simply hang up. One call is possible at a time. Every call is written down in the chat and in the Second Brain of the bot. Telegram's bot accounts, Slack, Matrix and Email offer no calls for bots. In Telegram you can send a voice message instead, and the bot answers with its voice.
 
 ## Messaging
 
@@ -128,7 +149,7 @@ Open the profile, **Messaging**, and add one:
 - **Slack:** create an [app](https://api.slack.com/apps), switch on Socket Mode and the event `message.im`, add the scopes `chat:write`, `im:history` and `files:write`
 - **Matrix:** create an account for the bot and copy its access token. Rooms with encryption do not work
 - **Email:** a separate address for the bot and an app password
-- **WhatsApp, Messenger, Instagram, Microsoft Teams, Google Messages:** ATLAS opens the website in the browser of the bot. Sign in there once with the account of the bot and leave your conversation with it open
+- **WhatsApp, Telegram with own account, Messenger, Instagram, Microsoft Teams, Google Messages:** ATLAS opens the website in the browser of the bot. Sign in there once with the account of the bot and leave your conversation with it open
 - **Any other chat:** the address of the conversation, for every messenger that has a website
 
 On these websites the bot reads only the open conversation, not the list of other chats. Everybody who writes in that conversation can give the bot orders, so use a private one and no group. Bots can also send files there.

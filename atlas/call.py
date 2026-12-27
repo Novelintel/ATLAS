@@ -1,4 +1,5 @@
 import queue
+import re
 import shutil
 import threading
 import time
@@ -32,6 +33,12 @@ context.modules = [
   }}
 ]
 """
+
+GOODBYE = r"\b(good ?bye|bye|bye bye|see you|see you (?:later|soon|tomorrow)|talk to you (?:later|soon|tomorrow)|hang up|end the call|tschüss|tschüß|tschau|auf wiederhören|auf wiedersehen|bis (?:später|bald|dann|morgen)|leg auf|auflegen|beende den anruf|adiós|hasta (?:luego|pronto|mañana)|cuelga|au revoir|à (?:bientôt|plus tard|demain)|raccroche|arrivederci|ciao|a (?:dopo|presto|domani)|riattacca|tchau|até (?:logo|mais|amanhã)|desliga|doei|tot ziens|hang op|do widzenia|pa pa|rozłącz się|hej då|hejdå|farvel|до свидания|пока|再见|さようなら|안녕히 계세요)(?: (?:now|then|please|jetzt|bitte|dann|ahora|por favor|maintenant|ora|agora|nu))?\W*$"
+
+
+def goodbye(text):
+    return "?" not in text and len(text.split()) < 13 and bool(re.search(GOODBYE, text.strip(), re.I)) and not re.search(r"\b(don't|do not|never|say|nicht|no|ne|non|sag)\b.{0,30}$", text, re.I)
 
 
 class Local:
@@ -72,7 +79,8 @@ class Lines:
         return bool(self.bridge and self.bridge.alive())
 
     def tick(self, force=False):
-        wanted = bool(settings.get("call_bridge"))
+        from .channels import channels
+        wanted = bool(settings.get("call_bridge")) or channels.wants_line()
         if wanted == self.on() or not wanted and calls.current and calls.current.live and isinstance(calls.current.device, Shared) or not force and time.time() < self.rest:
             return
         with self.lock:
@@ -100,7 +108,7 @@ class Lines:
 
 
 class Call:
-    def __init__(self, chat_id, device, opening="", on_end=None, place="ATLAS", lead=None, rest=0):
+    def __init__(self, chat_id, device, opening="", on_end=None, place="ATLAS", lead=None, rest=0, quiet=0, hold=False):
         self.id = new_id()
         self.chat_id = chat_id
         self.chat = store.get("chats", chat_id)
@@ -128,7 +136,8 @@ class Call:
         self.lock = threading.RLock()
         self.words = 0
         self.lead = lead
-        self.rest = rest
+        self.rest, self.quiet = rest, quiet
+        self.hold = hold and bool(opening)
         self.active = time.time()
 
     def view(self):
@@ -144,8 +153,8 @@ class Call:
             voice.stop_reading()
             engine.warm(self.model())
             voice.warm(self.bot.get("voice") or settings.get("voice"), float(settings.get("call_wait") or 0.55))
-            self.player = Player(44100, self.device.sink)
-            self.source = Microphone(self.device.source)
+            self.player = self.device.player(44100) if hasattr(self.device, "player") else Player(44100, self.device.sink)
+            self.source = self.device.microphone() if hasattr(self.device, "microphone") else Microphone(self.device.source)
         except (VoiceError, OSError) as error:
             bus.emit("toast", text=str(error), kind="error")
             self.finish()
@@ -154,10 +163,14 @@ class Call:
         for work in (self.hear, self.talk, self.pulse):
             background(self.guard, work, name=f"call-{work.__name__}")
         self.show("listening")
-        if self.opening:
-            self.say(self.opening)
-            row = store.add_message(self.chat_id, {"role": "assistant", "content": self.opening, "call": True})
-            bus.emit("message", chat_id=self.chat_id, message=row)
+        if self.opening and not self.hold:
+            self.greet()
+
+    def greet(self):
+        self.hold = False
+        self.say(self.opening)
+        row = store.add_message(self.chat_id, {"role": "assistant", "content": self.opening, "call": True})
+        bus.emit("message", chat_id=self.chat_id, message=row)
 
     def model(self):
         from .agent import model_for
@@ -214,13 +227,16 @@ class Call:
                 if self.busy():
                     self.interrupt()
                 paused = False
-                self.ask(text)
+                if self.hold:
+                    self.greet()
+                else:
+                    self.ask(text)
 
     def idle(self):
         from .tasks import tasks
         if self.busy() or self.user_talks or self.reports or tasks.running(self.chat_id):
             self.active = time.time()
-        return time.time() - self.active > self.rest
+        return time.time() - self.active > (self.rest or self.quiet)
 
     def interrupt(self):
         from .tasks import tasks
@@ -265,6 +281,8 @@ class Call:
                 self.say("Sorry, something went wrong. " + spoken(reason)[:150])
             elif not self.busy() and self.turn == turn:
                 self.show("listening")
+            if not hidden and self.turn == turn and goodbye(text):
+                self.hang_up()
         run, _ = tasks.send(self.chat_id, text, kind="call", speak=piece, hidden=hidden, on_done=done)
         if run:
             run.speak = piece
@@ -299,7 +317,7 @@ class Call:
                     from .tasks import tasks
                     self.show("thinking" if tasks.running(self.chat_id) else "listening")
                     self.player.heard = []
-                if self.rest and self.idle():
+                if (self.rest or self.quiet) and self.idle():
                     self.finish()
                     return
                 if self.reports and not self.busy() and not self.user_talks:
@@ -374,12 +392,12 @@ class Calls:
         if self.current and self.current.live:
             self.current.report(event)
 
-    def start(self, chat_id, opening="", device=None, on_end=None, place="ATLAS", lead=None, rest=0):
+    def start(self, chat_id, opening="", device=None, on_end=None, place="ATLAS", lead=None, rest=0, quiet=0, hold=False):
         voice.check()
         with self.lock:
             if self.current and self.current.live:
                 raise VoiceError("There is already a call")
-            self.current = Call(chat_id, device or Local(), opening, on_end, place, lead, rest)
+            self.current = Call(chat_id, device or Local(), opening, on_end, place, lead, rest, quiet, hold)
         call = self.current
         bus.emit("call", call=call.view())
         background(call.run, name="call")

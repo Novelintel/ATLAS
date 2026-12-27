@@ -18,6 +18,7 @@ from .log import log
 LLAMA = ("ggml-org/llama.cpp", "b13713")
 DIFFUSION = ("leejet/stable-diffusion.cpp", "master-1307-0a45f1e")
 SPEECH_VERSION = "2.0.4"
+SHIELD_VERSION = "0.2.1"
 
 
 def release(repo, tag=None):
@@ -337,13 +338,29 @@ def ensure_speech(job):
         return
     if platform.libc_ver()[0] != "glibc":
         raise RuntimeError("Voice needs a system with glibc. This one uses another C library, so dictation and calls are not available here")
-    folder = speech_folder()
+    _place(job, "Speech engine", speech_folder(), (("sherpa-onnx", SPEECH_VERSION), ("sherpa-onnx-core", SPEECH_VERSION), ("numpy", None)), "numpy, sherpa_onnx")
+
+
+def shield_folder():
+    return paths.RUNTIME / f"shield-py{sys.version_info[0]}{sys.version_info[1]}"
+
+
+def shield_ready():
+    return (shield_folder() / "ready").exists()
+
+
+def ensure_shield(job):
+    if not shield_ready():
+        _place(job, "Encryption for calls", shield_folder(), (("davey", SHIELD_VERSION),), "davey")
+
+
+def _place(job, stage, folder, packages, names):
     fresh = folder.with_name(folder.name + ".new")
     shutil.rmtree(fresh, ignore_errors=True)
     fresh.mkdir(parents=True)
-    for package, version in (("sherpa-onnx", SPEECH_VERSION), ("sherpa-onnx-core", SPEECH_VERSION), ("numpy", None)):
+    for package, version in packages:
         item = _wheel(package, version)
-        job.stage = "Speech engine"
+        job.stage = stage
         target = paths.RUNTIME / item["filename"]
         net.fetch(item["url"], target, item["size"], item["digests"]["sha256"], jobs.tracker(job), job.cancel)
         with zipfile.ZipFile(target) as box:
@@ -351,11 +368,11 @@ def ensure_speech(job):
                 paths.inside(fresh, entry.filename)
             box.extractall(fresh)
         target.unlink()
-    trial = subprocess.run([sys.executable, "-B", "-c", "import sys; sys.path.insert(0, sys.argv[1]); import numpy, sherpa_onnx", str(fresh)], capture_output=True, text=True, timeout=120, env=clean_environment())
+    trial = subprocess.run([sys.executable, "-B", "-c", "import sys; sys.path.insert(0, sys.argv[1]); import " + names, str(fresh)], capture_output=True, text=True, timeout=120, env=clean_environment())
     if trial.returncode:
-        log("runtime", f"speech: {trial.stderr[-600:]}")
+        log("runtime", f"{names}: {trial.stderr[-600:]}")
         shutil.rmtree(fresh, ignore_errors=True)
-        raise RuntimeError("The speech engine does not run on this computer. The log shows why")
-    (fresh / "ready").write_text(SPEECH_VERSION)
+        raise RuntimeError(f"The part “{stage}” does not run on this computer. The log shows why")
+    (fresh / "ready").write_text(packages[0][1])
     shutil.rmtree(folder, ignore_errors=True)
     fresh.replace(folder)

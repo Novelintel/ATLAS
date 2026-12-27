@@ -1,4 +1,3 @@
-import re
 import time
 
 from .. import routines, steps
@@ -97,10 +96,9 @@ def message_user(run, channel, text, file=""):
     return f"Sent on {link.item['name']}"
 
 
-@tool("call_user", "Call your user and talk with them live. Without a channel it rings in ATLAS on this computer. With a chat website it starts a real voice call there. In other messaging apps it sends a voice message.", {"reason": "The first sentences you say when they pick up", "channel?": "Name or id of the messaging app"}, "messages", lambda a: "calling you", lambda run: run.kind != "call")
+@tool("call_user", "Call your user and talk with them live. Without a channel it rings in ATLAS on this computer. With a chat website it starts a real voice call there. On Discord it invites them into a voice channel and talks there. In other messaging apps it sends a voice message.", {"reason": "The first sentences you say when they pick up", "channel?": "Name or id of the messaging app"}, "messages", lambda a: "calling you", lambda run: run.kind != "call")
 def call_user(run, reason, channel=""):
-    from ..call import calls, lines
-    from ..sound import Bridge
+    from ..call import calls
     from ..voice import voice
     bot = store.get("bots", run.bot["id"])
     require(run, "messages", f"Call you{' on ' + channel if channel else ''}", reason)
@@ -115,28 +113,18 @@ def call_user(run, reason, channel=""):
     link = channels.find(bot, channel)
     if not link:
         raise ValueError("Unknown messaging app. Yours: " + ", ".join(item["name"] for item in bot.get("channels", [])))
-    if link.item["kind"] != "website":
-        if link.item["kind"] in ("slack", "email", "matrix"):
-            link.deliver(reason)
-            return "This app does not offer calls for bots, so you sent the text as a message instead"
-        link.deliver("", [str(voice.record(reason, bot.get("voice"), bot.get("voice_speed") or 1))], voice=True)
-        return f"{link.item['name']} does not offer live calls for bots, so you sent a voice message in your own voice instead"
-    from ..browser import browsers
-    from .browsing import page_text
-    bridge = lines.take()
-    try:
-        page = browsers.get(bot["id"], Bridge.ENV)
-        page.open(link.item["url"])
-        time.sleep(4)
-        found = next((line for line in page.look()["items"] if re.search(r"\b(voice|audio|start|video)?[ -]?(call|anruf\w*|anrufen|llamar|appel\w*|chiama\w*)\b", line, re.I)), None)
-        if found:
-            page.click(int(re.match(r"\[(\d+)\]", found).group(1)))
-        calls.start(talk, reason if found else "", bridge, on_end=None, place=link.item["name"])
-    except Exception:
-        bridge.close()
-        raise
-    state = "The call button was pressed and you are connected to the sound of the page." if found else "You are connected to the sound of the page, but no call button was found. Start the call with browser_act."
-    return f"{state} The conversation runs by itself now.\n" + page_text(page)[:2500]
+    kind = link.item["kind"]
+    if kind == "website":
+        return link.calls.dial(talk, reason, run.cancel)
+    if kind == "discord" and link.owner().get("calls"):
+        return link.rooms.ring(talk, reason, run.cancel)
+    if kind in ("slack", "email", "matrix"):
+        link.deliver(reason)
+        return "This app does not offer calls for bots, so you sent the text as a message instead"
+    link.deliver("", [str(voice.record(reason, bot.get("voice"), bot.get("voice_speed") or 1))], voice=True)
+    if kind == "discord":
+        return "You sent a voice message in your own voice, because calls are off for Discord. Tell your user that they can switch them on in your profile under Messaging"
+    return f"{link.item['name']} does not offer live calls for bots, so you sent a voice message in your own voice instead"
 
 
 @tool("join_call", "Connect your voice to a call in any app on this computer, for example Discord or Telegram Desktop. First open the app and choose 'ATLAS call microphone' as its microphone and 'ATLAS call speaker' as its speaker, then use this and join or accept the call there.", {"app": "Name of the app", "first?": "First sentence you say"}, "messages", lambda a: f"joining a call in {a.get('app', 'an app')}", lambda run: run.kind != "call" and bool(settings.get("call_bridge")))
