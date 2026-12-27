@@ -1,17 +1,21 @@
 import contextlib
 import ctypes
+import json
 import os
 import random
 import re
 import select
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 
 from . import paths, runtime
 from .log import log, trace
+from .process import spawn
+from .screen_worker import matching
 from .store import new_id, settings
 
 KEYS = {
@@ -377,159 +381,92 @@ class XServer:
 
 
 class Elements:
-    WANTED = {"push button", "button", "toggle button", "check box", "radio button", "menu item", "menu", "entry", "text", "password text", "link", "list item", "page tab", "combo box", "spin button", "slider", "switch", "table cell", "tree item", "icon", "check menu item", "radio menu item", "terminal", "document web", "label", "heading", "paragraph"}
+    PATIENCE = 25
 
     def __init__(self):
-        import gi
-        gi.require_version("Atspi", "2.0")
-        from gi.repository import Atspi, Gio, GLib
-        self.A = Atspi
+        self.lock = threading.Lock()
+        self.process = None
+        self.over = False
+        self.start()
+
+    def start(self):
+        with open(paths.LOGS / "screen.log", "wb") as record:
+            self.process = spawn([sys.executable, "-B", str(paths.ROOT / "atlas" / "screen_worker.py")], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=record, env=runtime.clean_environment())
+        self.rest = b""
         try:
-            bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
-            bus.call_sync("org.a11y.Bus", "/org/a11y/bus", "org.freedesktop.DBus.Properties", "Set", GLib.Variant("(ssv)", ("org.a11y.Status", "IsEnabled", GLib.Variant("b", True))), None, Gio.DBusCallFlags.NONE, 3000, None)
-        except GLib.Error as error:
-            log("desktop", f"accessibility: {error}")
-        Atspi.init()
-        Atspi.set_timeout(800, 3000)
-        self.kept = {}
+            self.receive()
+        except (OSError, EOFError, ValueError):
+            self.close()
+            raise
+
+    def receive(self):
+        limit, pipe = time.time() + self.PATIENCE, self.process and self.process.stdout
+        while b"\n" not in self.rest:
+            if not pipe:
+                raise EOFError
+            if not select.select([pipe], [], [], max(0, limit - time.time()))[0]:
+                raise TimeoutError
+            block = os.read(pipe.fileno(), 1 << 16)
+            if not block:
+                raise EOFError
+            self.rest += block
+        line, self.rest = self.rest.split(b"\n", 1)
+        return json.loads(line)
+
+    def close(self):
+        process, self.process = self.process, None
+        if process:
+            process.kill()
+            process.wait()
+            process.stdin.close()
+            process.stdout.close()
+
+    def ask(self, name, *values):
+        with self.lock:
+            if self.over:
+                raise DesktopError("ATLAS is closing")
+            for again in (name in ("windows", "describe"), False):
+                try:
+                    if not self.process:
+                        self.start()
+                        if name not in ("windows", "describe"):
+                            raise DesktopError("The screen has to be read again first. Look at the elements again")
+                    self.process.stdin.write(json.dumps([name, values]).encode() + b"\n")
+                    self.process.stdin.flush()
+                    answer = self.receive()
+                    break
+                except (OSError, EOFError, ValueError) as error:
+                    log("desktop", f"the screen reader stopped: {error.__class__.__name__} {(paths.LOGS / 'screen.log').read_text('utf-8', 'replace')[-1500:]}")
+                    self.close()
+                    if isinstance(error, TimeoutError) or not again:
+                        raise DesktopError("A program did not answer while the screen was read. Use a screenshot instead" if isinstance(error, TimeoutError) else "The screen reader had to start again. Look at the elements again") from error
+        if not answer["ok"]:
+            raise DesktopError(answer["error"])
+        return answer["value"]
 
     def windows(self):
-        found = []
-        root = self.A.get_desktop(0)
-        for index in range(root.get_child_count()):
-            try:
-                app = root.get_child_at_index(index)
-                if not app or app.get_name() in ("gnome-shell", "ibus-extension-gtk3", "xdg-desktop-portal-gtk", "mutter-x11-frames"):
-                    continue
-                for place in range(app.get_child_count()):
-                    window = app.get_child_at_index(place)
-                    if window and not (window.get_name() or "").startswith("Desktop Icons") and window.get_role_name() in ("frame", "window", "dialog", "alert", "file chooser"):
-                        states = window.get_state_set()
-                        if states.contains(self.A.StateType.SHOWING) or states.contains(self.A.StateType.VISIBLE):
-                            found.append({"app": app.get_name() or "", "title": window.get_name() or "", "active": states.contains(self.A.StateType.ACTIVE), "node": window})
-            except Exception:
-                continue
-        return found
+        return self.ask("windows")
 
     def describe(self, wanted="", limit=110):
-        windows = self.windows()
-        if not windows:
-            return "No readable windows. Use a screenshot instead."
-        chosen = None
-        if wanted:
-            chosen = next(iter(matching(windows, wanted)), None)
-            if not chosen:
-                return "No window matches. Open windows: " + "; ".join(f"{item['app']} - {item['title']}" for item in windows)
-        chosen = chosen or next((item for item in windows if item["active"]), windows[0])
-        self.kept = {}
-        lines = ["Open windows: " + "; ".join(f"{item['app']} - {item['title']}{' (active)' if item['active'] else ''}" for item in windows), f"Elements of {chosen['app']} - {chosen['title']}:"]
-        limit_time = time.time() + 7
-        queue = [(chosen["node"], 0, "")]
-        while queue and len(self.kept) < limit and time.time() < limit_time:
-            node, depth, above = queue.pop(0)
-            try:
-                role = node.get_role_name()
-                states = node.get_state_set()
-                if depth and not states.contains(self.A.StateType.SHOWING):
-                    continue
-                name = (node.get_name() or node.get_description() or "").strip()
-                text = ""
-                if role in ("entry", "text", "password text", "terminal", "document web", "spin button") or not name:
-                    interface = node.get_text_iface()
-                    if interface and role != "password text":
-                        length = self.A.Text.get_character_count(node)
-                        text = self.A.Text.get_text(node, max(0, length - 300), length).strip() if length else ""
-                if role in self.WANTED and (name or text or role in ("entry", "text")) and not (role == "label" and name == above):
-                    number = len(self.kept) + 1
-                    self.kept[number] = node
-                    extra = f' = "{text[:300]}"' if text and text != name else ""
-                    marks = [word for word, state in (("on", self.A.StateType.CHECKED), ("focused", self.A.StateType.FOCUSED), ("selected", self.A.StateType.SELECTED)) if states.contains(state)]
-                    lines.append(f"[{number}] {role} {name[:100]}{extra}{' (' + ', '.join(marks) + ')' if marks else ''}")
-                for index in range(min(node.get_child_count(), 80)):
-                    child = node.get_child_at_index(index)
-                    if child:
-                        queue.append((child, depth + 1, name))
-            except Exception:
-                continue
-        if len(lines) == 2:
-            lines.append("This app does not describe its elements. Use a screenshot instead.")
-        return "\n".join(lines)
+        return self.ask("describe", wanted, limit)
 
     def name(self, number):
-        node = self.kept.get(int(number))
-        if not node:
-            raise DesktopError(f"There is no element [{number}]. Look at the elements again")
-        try:
-            return node.get_name() or node.get_role_name()
-        except Exception:
-            return "element"
+        return self.ask("name", number)
 
     def size(self, node):
-        try:
-            box = self.A.Component.get_extents(node, self.A.CoordType.WINDOW)
-            return max(0, box.width), max(0, box.height)
-        except Exception:
-            return 0, 0
+        return tuple(self.ask("size", node))
 
     def middle(self, number):
-        try:
-            box = self.A.Component.get_extents(self.kept[int(number)], self.A.CoordType.SCREEN)
-        except Exception:
-            return None
-        return (box.x + box.width / 2, box.y + box.height / 2) if box.width > 0 and box.height > 0 else None
+        return self.ask("middle", number)
 
     def press(self, number):
-        node = self.kept[int(number)]
-        try:
-            interface = node.get_action_iface()
-            count = self.A.Action.get_n_actions(node) if interface else 0
-            names = [(self.A.Action.get_action_name(node, index) or "").lower() for index in range(count)]
-            order = [index for wanted in ("click", "press", "activate", "toggle", "jump", "open") for index, name in enumerate(names) if wanted in name] or list(range(count))
-            if order and self.A.Action.do_action(node, order[0]):
-                return "pressed"
-        except Exception:
-            trace("desktop")
-        try:
-            parent = node.get_parent()
-            if parent and parent.get_selection_iface() and self.A.Selection.select_child(parent, node.get_index_in_parent()):
-                return "selected"
-        except Exception:
-            pass
-        return "focused" if self.focus(number) else ""
+        return self.ask("press", number)
 
     def focus(self, number):
-        node = self.kept[int(number)]
-        try:
-            return bool(node.get_component_iface() and self.A.Component.grab_focus(node))
-        except Exception:
-            return False
-
-    def written(self, node):
-        return self.A.Text.get_text(node, 0, self.A.Text.get_character_count(node)) if node.get_text_iface() else None
+        return self.ask("focus", number)
 
     def fill(self, number, text):
-        node = self.kept[int(number)]
-        try:
-            if node.get_editable_text_iface():
-                if not self.A.EditableText.set_text_contents(node, text):
-                    return False
-                time.sleep(0.1)
-                return node.get_role_name() == "password text" or self.written(node) in (text, None)
-            if node.get_value_iface() and re.fullmatch(r"-?\d+([.,]\d+)?", text.strip()):
-                return bool(self.A.Value.set_current_value(node, float(text.strip().replace(",", "."))))
-        except Exception:
-            trace("desktop")
-        return False
-
-
-def words(text):
-    return " ".join(re.sub(r"[\W_]+", " ", re.sub(r"\((?:active|in front)\)", "", text.lower())).split())
-
-
-def matching(items, wanted):
-    wanted = words(wanted)
-    exact = [item for item in items if wanted in (words(item["title"]), words(item["app"]), words(f"{item['app']} {item['title']}"))]
-    return exact or [item for item in items if wanted and wanted in words(f"{item['app']} {item['title']}")]
+        return self.ask("fill", number, text)
 
 
 def lettering():
@@ -803,6 +740,13 @@ class Desktop:
                     screen.close()
                 except Exception:
                     trace("desktop")
+
+    def close(self):
+        elements, self.elements = self.elements, None
+        if elements:
+            elements.over = True
+            elements.close()
+        self.release()
 
 
 def installed():

@@ -1634,6 +1634,52 @@ class OtherTests(Base):
         self.assertIn("does not fit", planner.describe(None))
 
 
+class ScreenReaderTests(unittest.TestCase):
+    HELPER = """
+import json, os, sys, time
+print(json.dumps({"ok": True}), flush=True)
+for line in sys.stdin:
+    name, values = json.loads(line)
+    if values and values[0] == "die": os._exit(3)
+    if values and values[0] == "wait": time.sleep(9)
+    print(json.dumps({"ok": name != "press", "value": [os.getpid()], "error": "There is no element"}), flush=True)
+"""
+
+    def setUp(self):
+        self.reader = None
+        starter = desktop.spawn
+        patch = unittest.mock.patch.object(desktop, "spawn", lambda command, **options: starter([sys.executable, "-B", "-c", self.HELPER], **options))
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.reader = desktop.Elements()
+        self.addCleanup(self.reader.close)
+
+    def test_main_program_never_loads_the_accessibility_library(self):
+        for file in (paths.ROOT / "atlas").rglob("*.py"):
+            if file.name not in ("screen_worker.py", "teach_worker.py"):
+                self.assertNotIn('"Atspi"', file.read_text("utf-8"), file.name)
+
+    def test_a_crash_only_ends_the_helper(self):
+        first = self.reader.windows()
+        with self.assertRaises(desktop.DesktopError):
+            self.reader.fill("die", "text")
+        with self.assertRaises(desktop.DesktopError):
+            self.reader.name(1)
+        self.assertNotEqual(self.reader.windows(), first)
+        self.reader.process.kill()
+        self.assertTrue(self.reader.describe(""))
+        with self.assertRaises(desktop.DesktopError):
+            self.reader.press(1)
+        self.assertTrue(self.reader.windows())
+
+    def test_a_frozen_program_does_not_block(self):
+        self.reader.PATIENCE = 0.5
+        with self.assertRaises(desktop.DesktopError):
+            self.reader.focus("wait")
+        self.reader.PATIENCE = 20
+        self.assertTrue(self.reader.windows())
+
+
 class VoiceTests(unittest.TestCase):
     def setUp(self):
         self.home = paths.RUNTIME / "voice"

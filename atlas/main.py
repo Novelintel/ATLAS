@@ -94,7 +94,7 @@ def finish():
 def close_desktop():
     module = sys.modules.get("atlas.desktop")
     if module:
-        module.desktop.release()
+        module.desktop.close()
 
 
 def stop():
