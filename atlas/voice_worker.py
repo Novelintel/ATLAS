@@ -25,24 +25,43 @@ class Worker:
         import sherpa_onnx
         self.np, self.so = numpy, sherpa_onnx
         self.threads = threads
-        self.speech = self.recogniser = self.detector = None
+        self.recogniser = self.detector = None
         self.keys = {}
+        self.voices = {}
+        self.readers = {}
 
-    def load_voice(self, folder):
-        if self.keys.get("voice") == folder:
-            return
+    def voice(self, model):
+        folder = model["folder"]
+        speech = self.voices.pop(folder, None) or self.load_voice(model["kind"], folder)
+        self.voices[folder] = speech
+        while len(self.voices) > 3:
+            self.voices.pop(next(iter(self.voices)))
+        return speech
+
+    def reader(self, model):
+        key = (model["words"], model["accent"])
+        if key not in self.readers:
+            import pronounce
+            self.readers[key] = pronounce.Reader(*key)
+        return self.readers[key]
+
+    def load_voice(self, kind, folder):
         so = self.so
 
         def part(name):
             return os.path.join(folder, name)
-        self.speech = so.OfflineTts(so.OfflineTtsConfig(model=so.OfflineTtsModelConfig(
+        if kind == "kokoro":
+            return so.OfflineTts(so.OfflineTtsConfig(model=so.OfflineTtsModelConfig(kokoro=so.OfflineTtsKokoroModelConfig(model=part("model.onnx"), voices=part("voices.bin"), tokens=part("tokens.txt"), lexicon=part("lexicon-us-en.txt")), num_threads=self.threads)))
+        if kind == "vits":
+            model = next(name for name in sorted(os.listdir(folder)) if name.endswith(".onnx"))
+            return so.OfflineTts(so.OfflineTtsConfig(model=so.OfflineTtsModelConfig(vits=so.OfflineTtsVitsModelConfig(model=part(model), tokens=part("tokens.txt"), noise_scale=0.5, noise_scale_w=0.5), num_threads=self.threads)))
+        return so.OfflineTts(so.OfflineTtsConfig(model=so.OfflineTtsModelConfig(
             supertonic=so.OfflineTtsSupertonicModelConfig(
                 duration_predictor=part("duration_predictor.int8.onnx"), text_encoder=part("text_encoder.int8.onnx"), vector_estimator=part("vector_estimator.int8.onnx"),
                 vocoder=part("vocoder.int8.onnx"), tts_json=part("tts.json"), unicode_indexer=part("unicode_indexer.bin"), voice_style=part("voice.bin"),
             ),
             num_threads=self.threads,
         )))
-        self.keys["voice"] = folder
 
     def load_listener(self, folder):
         if self.keys.get("listener") == folder:
@@ -89,8 +108,6 @@ class Worker:
     def run(self, head, body):
         action = head["do"]
         if action == "load":
-            if head.get("voice"):
-                self.load_voice(head["voice"])
             if head.get("listener"):
                 self.load_listener(head["listener"])
             if head.get("spotter"):
@@ -99,12 +116,23 @@ class Worker:
                 self.load_detector(head["detector"], head.get("silence", 0.5))
             return {"ok": True}, b""
         if action == "speak":
-            style = self.so.GenerationConfig()
-            style.sid, style.speed, style.num_steps = int(head.get("speaker", 0)), float(head.get("speed", 1)) * 1.05, int(head.get("steps", 5))
-            style.extra = {"lang": head.get("language") or "na"}
-            audio = self.speech.generate(head["text"], style)
-            samples = self.np.clip(self.np.asarray(audio.samples, dtype=self.np.float32), -1, 1)
-            return {"ok": True, "rate": audio.sample_rate}, (samples * 32767).astype(self.np.int16).tobytes()
+            import effects
+            model, style = head["model"], self.so.GenerationConfig()
+            speech = self.voice(model)
+            style.sid, style.speed, style.num_steps = int(head.get("speaker", 0)), float(head.get("speed", 1)), int(head.get("steps", 5))
+            if model["kind"] == "supertonic":
+                style.speed *= 1.05
+                style.extra = {"lang": head.get("language") or "na"}
+            else:
+                lines = self.reader(model).read(head["text"])
+                if not lines:
+                    return {"ok": True, "rate": effects.RATE}, bytes(effects.RATE // 5 * 2)
+                style.phoneme_codepoints = [[ord(letter) for letter in line] for line in lines]
+            audio = speech.generate(head["text"], style)
+            if model["kind"] == "supertonic" and not head.get("effect"):
+                samples = self.np.clip(self.np.asarray(audio.samples, dtype=self.np.float32), -1, 1)
+                return {"ok": True, "rate": audio.sample_rate}, (samples * 32767).astype(self.np.int16).tobytes()
+            return {"ok": True, "rate": effects.RATE}, effects.finish(audio.samples, audio.sample_rate or effects.RATE, head.get("effect", ""))
         if action == "listen":
             stream = self.recogniser.create_stream()
             stream.accept_waveform(int(head.get("rate", 16000)), self.floats(body))

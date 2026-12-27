@@ -24,7 +24,7 @@ os.environ["ATLAS_DATA"] = str(PLACE / "data")
 
 import stand_in
 from PIL import Image
-from atlas import agent, api, bots, brain, call, catalog, channels, desktop, discord_voice, documents, events, found, hub, jobs, lab, log, main, mcp, net, network, page_calls, paths, permissions, planner, plugins, quick, routines, runtime, shortcut, sound, starters, steps, teach, tools, undo, updates, wake, windows
+from atlas import agent, api, bots, brain, call, catalog, channels, desktop, discord_voice, documents, events, found, hub, jobs, lab, log, main, mcp, net, network, page_calls, paths, permissions, planner, plugins, pronounce, quick, routines, runtime, shortcut, sound, starters, steps, teach, tools, undo, updates, voice, wake, windows
 from atlas.bus import bus
 from atlas.permissions import approvals
 from atlas.errors import explain
@@ -1632,6 +1632,91 @@ class OtherTests(Base):
 
     def test_planner_uses_the_graphics_card(self):
         self.assertIn("does not fit", planner.describe(None))
+
+
+class VoiceTests(unittest.TestCase):
+    def setUp(self):
+        self.home = paths.RUNTIME / "voice"
+        self.home.mkdir(parents=True, exist_ok=True)
+
+    def tearDown(self):
+        shutil.rmtree(self.home, ignore_errors=True)
+
+    def fill(self, pack):
+        for part in (voice.VOICE_PACK, *voice.PACKS[pack]["parts"]):
+            target = voice.place(part)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.mkdir(exist_ok=True) if part.get("folder") else target.write_text("x")
+
+    def test_every_voice_is_complete(self):
+        known = {item["id"]: item for item in voice.VOICES}
+        self.assertEqual(len(known), len(voice.VOICES))
+        for item in voice.VOICES:
+            if voice.PACKS[item["pack"]]["parts"]:
+                near = known[item["extra"]["near"]]
+                self.assertEqual((near["pack"], near["kind"]), ("natural", item["kind"]))
+                self.assertTrue((paths.ASSETS / "voices" / f"{item['id']}.ogg").stat().st_size > 5000)
+        for name in ("clara", "nora", "mira", "elin", "vera", "theo", "bruno", "emil", "jonas", "oskar"):
+            self.assertEqual(known[name]["pack"], "natural")
+
+    def test_a_missing_pack_or_another_language_uses_a_natural_voice(self):
+        with unittest.mock.patch.object(runtime, "speech_ready", return_value=True):
+            self.assertEqual(voice.chosen("grace", "en")["id"], "clara")
+            self.fill("lifelike")
+            self.assertEqual(voice.chosen("grace", "en")["id"], "grace")
+            self.assertEqual(voice.chosen("grace", "de")["id"], "clara")
+            self.assertEqual(voice.chosen("rivet", "de")["id"], "rivet")
+            self.assertEqual(voice.chosen("gone", "en")["id"], "clara")
+
+    def test_removing_a_pack_leaves_the_others(self):
+        with unittest.mock.patch.object(runtime, "speech_ready", return_value=True):
+            self.fill("classic")
+            self.fill("lifelike")
+            api.ACTIONS["voice.pack"](id="lifelike", on=False)
+            self.assertEqual({item["id"]: item["ready"] for item in voice.packs()}, {"robot": True, "classic": True, "natural": True, "lifelike": False})
+            self.assertFalse((self.home / "kokoro-multi-lang-v1_0").exists())
+            api.ACTIONS["voice.pack"](id="classic", on=False)
+            self.assertEqual([item.name for item in self.home.iterdir()], [voice.VOICE_PACK["folder"]])
+            for name in ("natural", "robot", "other"):
+                with self.assertRaises((sound.VoiceError, ValueError)):
+                    api.ACTIONS["voice.pack"](id=name, on=False)
+
+    def test_numbers_and_signs_become_words(self):
+        for text, said in (
+            ("It costs $5.50 on 2026-12-27 at 9:30 am.", "It costs five dollars and fifty cents on December twenty seventh twenty twenty six at nine thirty AM."),
+            ("8 GB, 45% and 1,250 files", "eight gigabytes, forty five percent and one thousand two hundred and fifty files"),
+            ("-5 °C, version 1.3.0, the 3rd, 10-12 people", "minus five degrees celsius, version one point three point zero, the third, ten to twelve people"),
+            ("In 1905 and 2005 at 14:00", "In nineteen oh five and two thousand five at fourteen o'clock"), ("3.14 & 0151 23456789012345678", "three point one four and zero one five one " + pronounce.digits("23456789012345678")),
+        ):
+            self.assertEqual(" ".join(pronounce.written(text).split()), said)
+
+    def test_unknown_words_are_spoken_too(self):
+        words = PLACE / "words.txt"
+        words.write_text("# list\nopen || ˈ oʊ p ə n\nnovel || n ˈ ɑː v ə l\nintel || ˈ ɪ n t ɛ l\ndoor || d ˈ oː ɹ\nthe door || x\n", "utf-8")
+        reader = pronounce.Reader(words)
+        self.assertEqual(reader.read("Open the door!"), ["ˈoʊpən ðə dˈoːɹ!"])
+        self.assertEqual(reader.say("Novelintel"), "nˈɑːvəl ˈɪntɛl")
+        self.assertEqual(reader.say("USB"), "jˈuː ˈɛs bˈiː")
+        for name in ("Zorblax", "Qwen", "Müller", "Xiaomi", "Brzk", "Iris's", "a", "I", "łódź"):
+            self.assertTrue(reader.say(name), name)
+        self.assertEqual(reader.read("… 🙂"), [])
+        self.assertTrue(all(len(line) <= 330 for line in reader.read("open the novel door, " * 200)))
+        self.assertEqual(pronounce.Reader(words, "broad").say("door"), "dˈɔː")
+        self.assertEqual(pronounce.Reader(words, "gb").read("to open"), ["tʊ ˈoʊpən."])
+
+    def test_effects_keep_length_and_level(self):
+        try:
+            import numpy
+            from atlas import effects
+        except ImportError:
+            self.skipTest("numpy is only in the speech engine")
+        tone = numpy.sin(numpy.arange(24000) * 2 * numpy.pi * 220 / 24000) * 0.3
+        for name in ("", *effects.EFFECTS):
+            made = numpy.frombuffer(effects.finish(tone, 24000, name), dtype=numpy.int16)
+            self.assertEqual(len(made), 44100)
+            self.assertTrue(0.03 < numpy.sqrt(numpy.mean((made / 32768) ** 2)) < 0.2, name)
+        for size in (0, 1, 50):
+            effects.finish(tone[:size], 22050, "machine")
 
 
 if __name__ == "__main__":

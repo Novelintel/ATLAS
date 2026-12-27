@@ -708,6 +708,15 @@ def usage(days=30):
     return store.usage(int(days))
 
 
+@action("voice.pack")
+def voice_pack(id, on=True):
+    if id not in speech.PACKS:
+        raise ValueError("This voice pack is not known")
+    if on:
+        return speech.add_pack(id).view()
+    speech.remove_pack(id)
+
+
 @action("voice.install")
 def voice_install():
     return speech.install().view()
@@ -730,9 +739,9 @@ def voice_speakers():
 
 @action("voice.try")
 def voice_try(id, speed=1.0):
-    voice.check()
-    name = next((item["name"] for item in speech.voices() if item["id"] == id), "")
-    voice.read_aloud(f"Hello, I am {name}. This is how I sound.", id, float(speed), f"try:{id}")
+    if id not in [item["id"] for item in speech.voices()]:
+        raise ValueError("This voice is not known")
+    voice.sample(id, float(speed))
 
 
 @action("dictation.start")

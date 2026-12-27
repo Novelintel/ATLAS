@@ -12,6 +12,7 @@ No account. No subscription. No ATLAS server. Once a model is downloaded, ATLAS 
 - Several bots, each with several chats, its own name, picture, bio, voice, persona and permissions
 - Switch the model, the effort and thinking at any time
 - Dictation, files and images, copy, read aloud, archive, delete, search
+- 27 voices in four packs, from a machine to a voice much like a person. Choose one for every bot
 - Live calls that you can interrupt, also while a task is running
 - Optional: call your bot from your phone while you are away. It picks up by itself in Discord voice channels and in messengers on the web, talks with you, hangs up, and calls you when you ask for it
 - **Quick bar:** press a shortcut in any program, ask, and it is gone again. It can look at your screen, for example to explain an error message
@@ -146,6 +147,7 @@ ATLAS downloads these projects when you first need them. They keep their own lic
 - [llama.cpp](https://github.com/ggml-org/llama.cpp) runs the language models
 - [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) creates pictures and videos
 - [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) with Supertonic, Parakeet, Moonshine, Silero and a small keyword model does speech
+- [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) and five [Piper voices](https://huggingface.co/rhasspy/piper-voices) are the Lifelike and Classic voice packs. Only loaded when you choose them. `assets/voices` has short samples of them
 - [davey](https://github.com/Snazzah/davey) encrypts calls on Discord. Only loaded when you switch calls on there
 
 The app icons in `ui/icons` come from [Simple Icons](https://simpleicons.org) and [SVG Logos](https://github.com/gilbarbara/logos), both CC0. The names and logos belong to their owners. ATLAS is not connected with these companies.

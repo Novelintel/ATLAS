@@ -96,6 +96,19 @@ Normally a bot takes the quickest way in the background. To rename a file, for e
 
 A model can only keep a certain amount of text in mind. When a chat is full, the bot writes down everything important and goes on in a new chat by itself, and ATLAS takes you there. The older parts stay in the list below the new chat. You can open and read them at any time, also while the bot is working.
 
+## Voices
+
+You choose how robotic or how real a bot sounds. Its profile and Settings, Voice show four packs, from machine to human:
+
+| Pack | Sounds | Voices | Languages | Download |
+|---|---|---|---|---|
+| Robot | like a machine | 4 | 31 | nothing extra |
+| Classic | clear and even, like a navigation device | 5 | English | 111 MB |
+| Natural | natural, the standard | 10 | 31 | comes with speech |
+| Lifelike | most like a person | 8, American and British | English | 366 MB |
+
+Press play next to a voice to hear it, also before you download its pack. Every bot can have its own voice and speed, and it uses them in calls, voice messages and when it reads aloud. If a bot with an English voice speaks another language, a similar natural voice takes over. The same happens if you remove a pack. Lifelike needs about 1 GB of memory while a bot speaks.
+
 ## Sound
 
 Settings, Voice has the sound output and the microphone. The choice counts for calls, reading aloud and sounds.

@@ -94,7 +94,7 @@ Open **ATLAS** from your app menu, or run `~/.local/bin/atlas`. The first start 
 - **Search** finds every GGUF model on Hugging Face
 - **Add another way** uses a model file you already have, or a server such as Ollama
 
-The first model also downloads the engine, up to about 1 GB. Speech is a separate download under Settings, Voice. The wake word needs another 18 MB, which Settings, Quick access loads when you switch it on.
+The first model also downloads the engine, up to about 1 GB. Speech is a separate download under Settings, Voice. The voice packs Classic (111 MB) and Lifelike (366 MB) are optional. The wake word needs another 18 MB, which Settings, Quick access loads when you switch it on.
 
 ## Differences between systems
 

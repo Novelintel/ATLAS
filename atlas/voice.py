@@ -25,12 +25,44 @@ EARS = {
     "small": {"name": "Small, English only", "folder": "sherpa-onnx-moonshine-base-en-quantized-2026-02-27", "url": f"{SITE}/asr-models/sherpa-onnx-moonshine-base-en-quantized-2026-02-27.tar.bz2", "size": 111266225, "sha256": "43232c1d13013d37317163baec3135bd771a186a4356f28c889bab453bb0e891"},
 }
 DETECTOR = {"url": f"{SITE}/asr-models/silero_vad.onnx", "size": 643854, "sha256": "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6"}
-VOICES = (
-    ("clara", "Clara", "female", "warm"), ("nora", "Nora", "female", "bright"), ("mira", "Mira", "female", "calm"), ("elin", "Elin", "female", "lively"), ("vera", "Vera", "female", "deep"),
-    ("theo", "Theo", "male", "friendly"), ("bruno", "Bruno", "male", "very deep"), ("emil", "Emil", "male", "young"), ("jonas", "Jonas", "male", "clear"), ("oskar", "Oskar", "male", "deep"),
-)
+WORDS = {"file": "lexicon-en-us.txt", "url": f"{SITE}/tts-models/lexicon-en-us.txt", "size": 6305773, "sha256": "8b67ae549a465eee78f92ecb74644ad90c3c58ce65f19c68baf85878a10ef73a"}
+KOKORO = "https://huggingface.co/csukuangfj/kokoro-multi-lang-v1_0/resolve/8da34122463e59320677a45b8b86ff182ba07c82"
+LIFELIKE = tuple({"file": f"kokoro-multi-lang-v1_0/{name}", "url": f"{KOKORO}/{name}", "size": size, "sha256": sha256} for name, size, sha256 in (
+    ("model.onnx", 325560556, "b40f62b166ac8164b0627ef48a0b358eda0985e272fb03ef5252e7206305da11"),
+    ("voices.bin", 28200960, "1c5a5b983d3d50d8586d437a51f3faa2da7919ce76a013c081e65671a3447c29"),
+    ("lexicon-us-en.txt", 5956885, "7daaab53a181be9885b853a8582bf1838186317e5dadacbcef9c426d6fa0da14"),
+    ("lexicon-gb-en.txt", 6366635, "c4cbb37316f62210dff52718a7afcaae24f50c032cc75ab47ae67b831d1049e7"),
+    ("tokens.txt", 687, "6ebb6bb288f20f3ae8d004d3c2ca27697da27c037d75e81a60e2a6a663f95425"),
+    ("LICENSE", 11358, "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"),
+))
+CLASSIC = {
+    "kristin": {"folder": "vits-piper-en_US-kristin-medium-int8", "url": f"{SITE}/tts-models/vits-piper-en_US-kristin-medium-int8.tar.bz2", "size": 20882061, "sha256": "16289d7ee8e6b2311a0a0af6531a55f498f82499644a1bb6fddb991fe6fa950c"},
+    "linda": {"folder": "vits-piper-en_US-ljspeech-medium-int8", "url": f"{SITE}/tts-models/vits-piper-en_US-ljspeech-medium-int8.tar.bz2", "size": 21090429, "sha256": "24dc3bd77dd48c291e52c297878d3437c9492f245d823d7f6a06c4bbb67f4b6b"},
+    "bryce": {"folder": "vits-piper-en_US-bryce-medium-int8", "url": f"{SITE}/tts-models/vits-piper-en_US-bryce-medium-int8.tar.bz2", "size": 20910568, "sha256": "89cd4f464c91579440565927bfca9d26555f577c4e37431167568c934fdb82f6"},
+    "norman": {"folder": "vits-piper-en_US-norman-medium-int8", "url": f"{SITE}/tts-models/vits-piper-en_US-norman-medium-int8.tar.bz2", "size": 20987233, "sha256": "cb481a514bc213ccf3899391c0f27fdcc4e4b814ec30496f28089a027b5aa01b"},
+    "joe": {"folder": "vits-piper-en_US-joe-medium-int8", "url": f"{SITE}/tts-models/vits-piper-en_US-joe-medium-int8.tar.bz2", "size": 21230019, "sha256": "644527f29eca0ada5595d7b6e4daf6388f5ac0c4870b4d42996a6687fcefeb37"},
+}
+PACKS = {
+    "robot": {"name": "Robot", "level": "Very robotic", "about": "Machine voices that ATLAS makes out of the natural ones. Nothing extra to download", "languages": "31 languages", "parts": ()},
+    "classic": {"name": "Classic", "level": "A little robotic", "about": "Clear and even, like a navigation device", "languages": "English", "parts": (*CLASSIC.values(), WORDS)},
+    "natural": {"name": "Natural", "level": "Natural", "about": "The standard voices of ATLAS. They change the language by themselves", "languages": "31 languages", "parts": ()},
+    "lifelike": {"name": "Lifelike", "level": "Most realistic", "about": "Pauses and stresses words much like a person", "languages": "English", "parts": LIFELIKE},
+}
+VOICES = tuple(dict(zip(("id", "name", "kind", "tone", "pack", "speaker", "extra"), item)) for item in (
+    ("rivet", "Rivet", "male", "flat", "robot", 5, {"effect": "machine"}), ("cobalt", "Cobalt", "male", "metallic", "robot", 6, {"effect": "metal"}),
+    ("pixel", "Pixel", "female", "electric", "robot", 1, {"effect": "synth"}), ("astra", "Astra", "female", "ship computer", "robot", 0, {"effect": "relay"}),
+    ("kristin", "Kristin", "female", "medium", "classic", 0, {"near": "vera", "accent": "broad"}), ("linda", "Linda", "female", "bright", "classic", 0, {"near": "nora", "accent": "broad"}),
+    ("bryce", "Bryce", "male", "unhurried", "classic", 0, {"near": "theo", "accent": "broad", "pace": 1.12}), ("norman", "Norman", "male", "deep", "classic", 0, {"near": "oskar", "accent": "broad", "pace": 0.95}),
+    ("joe", "Joe", "male", "very deep", "classic", 0, {"near": "bruno", "accent": ""}),
+    ("clara", "Clara", "female", "warm", "natural", 0, {}), ("nora", "Nora", "female", "bright", "natural", 1, {}), ("mira", "Mira", "female", "calm", "natural", 2, {}), ("elin", "Elin", "female", "lively", "natural", 3, {}),
+    ("vera", "Vera", "female", "deep", "natural", 4, {}), ("theo", "Theo", "male", "friendly", "natural", 5, {}), ("bruno", "Bruno", "male", "very deep", "natural", 6, {}), ("emil", "Emil", "male", "young", "natural", 7, {}),
+    ("jonas", "Jonas", "male", "clear", "natural", 8, {}), ("oskar", "Oskar", "male", "deep", "natural", 9, {}),
+    ("grace", "Grace", "female", "American", "lifelike", 3, {"near": "clara", "accent": "us"}), ("bella", "Bella", "female", "American", "lifelike", 2, {"near": "nora", "accent": "us"}), ("sarah", "Sarah", "female", "American", "lifelike", 9, {"near": "mira", "accent": "us"}),
+    ("emma", "Emma", "female", "British", "lifelike", 21, {"near": "vera", "accent": "gb"}), ("michael", "Michael", "male", "American", "lifelike", 16, {"near": "theo", "accent": "us"}), ("felix", "Felix", "male", "American", "lifelike", 14, {"near": "emil", "accent": "us"}),
+    ("finn", "Finn", "male", "American", "lifelike", 18, {"near": "jonas", "accent": "us"}), ("george", "George", "male", "British", "lifelike", 26, {"near": "oskar", "accent": "gb"}),
+))
 COMMON = {
-    "en": "the and at in on from by is are you to of it that this have for with was will can not what your done now", "de": "der die das und ist ich du nicht ein eine mit für auf zu wird habe wir sie dein jetzt auch",
+    "en": "hello the and at in on from by is are you to of it that this have for with was will can not what your done now", "de": "der die das und ist ich du nicht ein eine mit für auf zu wird habe wir sie dein jetzt auch",
     "es": "el la los las que y es una un por para con no está tu lo como más ahora hola", "fr": "le la les des et est une un je vous que pour dans pas avec suis ce sur votre bonjour",
     "it": "il lo la gli che e è una un per con non sono di della questo ciao come più ora", "pt": "o os as que e é uma um para com não está você do da em isso agora mais olá",
     "nl": "de het een en is van ik je niet dat met voor op zijn wordt ook maar nu heb hallo", "pl": "i w nie to jest się na z że do jak po co ale już tak dla czy mam jestem",
@@ -56,7 +88,36 @@ def language(text, current="en"):
 
 
 def voices():
-    return [{"id": key, "name": name, "kind": kind, "tone": tone} for key, name, kind, tone in VOICES]
+    return [{key: item[key] for key in ("id", "name", "kind", "tone", "pack")} for item in VOICES]
+
+
+def place(part):
+    return paths.RUNTIME / "voice" / (part.get("folder") or part["file"])
+
+
+def owned(pack):
+    return runtime.speech_ready() and all(place(part).exists() for part in (VOICE_PACK, *PACKS[pack]["parts"]))
+
+
+def packs():
+    return [{"id": key, **{name: item[name] for name in ("name", "level", "about", "languages")}, "size": sum(part["size"] for part in item["parts"]), "ready": owned(key)} for key, item in PACKS.items()]
+
+
+def chosen(speaker, tongue):
+    known = {item["id"]: item for item in VOICES}
+    item = known.get(speaker) or known["clara"]
+    near = item["extra"].get("near")
+    return known[near] if near and (tongue != "en" or not owned(item["pack"])) else item
+
+
+def recipe(item):
+    extra = item["extra"]
+    if item["pack"] == "classic":
+        return {"kind": "vits", "folder": str(place(CLASSIC[item["id"]])), "words": str(place(WORDS)), "accent": extra["accent"]}
+    if item["pack"] == "lifelike":
+        home = place(LIFELIKE[0]).parent
+        return {"kind": "kokoro", "folder": str(home), "words": str(home / f"lexicon-{extra['accent']}-en.txt"), "accent": extra["accent"]}
+    return {"kind": "supertonic", "folder": str(place(VOICE_PACK))}
 
 
 def ear():
@@ -74,21 +135,29 @@ def status():
     return {
         "ready": runtime.speech_ready() and folder(VOICE_PACK).is_dir() and folder(EARS[ear()]).is_dir() and (paths.RUNTIME / "voice" / "silero_vad.onnx").exists(),
         "ear": ear(), "ears": [{"id": key, "name": value["name"], "ready": folder(value).is_dir()} for key, value in EARS.items()], "size": VOICE_PACK["size"] + EARS[ear()]["size"] + 34_000_000,
+        "packs": packs(),
     }
 
 
+def running(key):
+    return key in jobs.items and jobs.items[key].state == "running"
+
+
 def install():
+    if any(running(f"voice:{key}") for key in PACKS):
+        raise VoiceError("Another voice pack is still being downloaded")
+
     def work(job):
         runtime.ensure_speech(job)
-        place = paths.RUNTIME / "voice"
-        place.mkdir(exist_ok=True)
-        if not (place / "silero_vad.onnx").exists():
-            net.fetch(DETECTOR["url"], place / "silero_vad.onnx", DETECTOR["size"], DETECTOR["sha256"], None, job.cancel)
+        home = paths.RUNTIME / "voice"
+        home.mkdir(exist_ok=True)
+        if not (home / "silero_vad.onnx").exists():
+            net.fetch(DETECTOR["url"], home / "silero_vad.onnx", DETECTOR["size"], DETECTOR["sha256"], None, job.cancel)
         for stage, pack in (("Voices", VOICE_PACK), ("Speech recognition", EARS[ear()])):
             if folder(pack).is_dir():
                 continue
             job.stage = stage
-            archive = place / (pack["folder"] + ".tar.bz2")
+            archive = home / (pack["folder"] + ".tar.bz2")
             net.fetch(pack["url"], archive, pack["size"], pack["sha256"], jobs.tracker(job), job.cancel)
             job.stage = f"Unpacking {stage.lower()}"
             jobs.show(job)
@@ -97,6 +166,59 @@ def install():
         voice.restart()
         bus.emit("voice", status=status())
     return jobs.start("voice", "Voice pack", work)
+
+
+def add_pack(key):
+    parts = PACKS[key]["parts"]
+    if not parts:
+        raise VoiceError("This pack is part of ATLAS")
+    if running("voice"):
+        raise VoiceError("The voice pack is still being downloaded")
+    if not status()["ready"]:
+        raise VoiceError("Download the standard voices first")
+
+    def archive(part):
+        return paths.RUNTIME / "voice" / part["url"].rpartition("/")[2] if part.get("folder") else place(part)
+
+    def work(job):
+        runtime.ensure_speech(job)
+        total, done = sum(part["size"] for part in parts), 0
+        if shutil.disk_usage(paths.RUNTIME).free < total * 3:
+            raise VoiceError("There is not enough free disk space for this voice pack")
+        for part in parts:
+            if not place(part).exists():
+                job.stage = "Downloading voices"
+                net.fetch(part["url"], archive(part), part["size"], part["sha256"], jobs.tracker(job, done, total), job.cancel)
+                if part.get("folder"):
+                    job.stage = "Unpacking voices"
+                    jobs.show(job)
+                    unpack(archive(part), place(part))
+                    archive(part).unlink()
+            done += part["size"]
+        voice.restart()
+        bus.emit("voice", status=status())
+
+    def drop():
+        for part in parts:
+            Path(f"{archive(part)}.part").unlink(missing_ok=True)
+    return jobs.start(f"voice:{key}", f"Voice pack {PACKS[key]['name']}", work, drop)
+
+
+def remove_pack(key):
+    if not PACKS[key]["parts"]:
+        raise VoiceError("This pack is part of ATLAS")
+    if running(f"voice:{key}"):
+        raise VoiceError("Stop the download first")
+    voice.restart()
+    for part in PACKS[key]["parts"]:
+        if part.get("folder"):
+            shutil.rmtree(place(part), ignore_errors=True)
+        else:
+            place(part).unlink(missing_ok=True)
+            if place(part).parent.name != "voice" and place(part).parent.is_dir() and not any(place(part).parent.iterdir()):
+                place(part).parent.rmdir()
+    jobs.items.pop(f"voice:{key}", None)
+    bus.emit("voice", status=status())
 
 
 def unpack(archive, target):
@@ -109,7 +231,9 @@ def unpack(archive, target):
         with tarfile.open(archive) as box:
             box.extractall(fresh, filter="data")
     inner = [item for item in fresh.iterdir() if item.is_dir()]
-    (inner[0] if len(inner) == 1 else fresh).replace(target)
+    ready = inner[0] if len(inner) == 1 else fresh
+    shutil.rmtree(ready / "espeak-ng-data", ignore_errors=True)
+    ready.replace(target)
     shutil.rmtree(fresh, ignore_errors=True)
 
 
@@ -226,10 +350,10 @@ class Voice:
 
     def speak(self, text, speaker="clara", speed=1.0):
         worker = self.get("mouth")
-        worker.need(voice=str(folder(VOICE_PACK)))
         self.tongue = language(text, self.tongue)
-        names = [item[0] for item in VOICES]
-        answer, audio = worker.ask({"do": "speak", "text": text, "speaker": names.index(speaker) if speaker in names else 0, "speed": max(0.6, min(1.6, float(speed or 1))), "language": self.tongue})
+        item = chosen(speaker, self.tongue)
+        speed = max(0.6, min(1.6, float(speed or 1))) * item["extra"].get("pace", 1)
+        answer, audio = worker.ask({"do": "speak", "text": text, "model": recipe(item), "speaker": item["speaker"], "effect": item["extra"].get("effect", ""), "speed": speed, "language": self.tongue})
         return answer["rate"], audio
 
     def listen(self, audio, rate=16000):
@@ -276,6 +400,18 @@ class Voice:
         self.stop_reading()
         reader = self.reader = Aloud(self, text, speaker, speed, key)
         return reader
+
+    def sample(self, speaker, speed=1.0):
+        item = chosen(speaker, "en")
+        if item["id"] == speaker and status()["ready"]:
+            self.tongue = "en"
+            return self.read_aloud(f"Hello, I am {item['name']}. This is how I sound.", speaker, speed, f"try:{speaker}")
+        file = paths.ROOT / "assets" / "voices" / f"{speaker}.ogg"
+        if not file.exists():
+            self.check()
+        self.stop_reading()
+        self.reader = Aloud(self, "", speaker, speed, f"try:{speaker}", file)
+        return self.reader
 
     def stop_reading(self):
         reader, self.reader = self.reader, None
@@ -419,8 +555,9 @@ class Player:
 
 
 class Aloud:
-    def __init__(self, service, text, speaker, speed, key):
+    def __init__(self, service, text, speaker, speed, key, file=None):
         self.key = key
+        self.file = file
         self.live = self.playing = True
         self.player = None
         self.service = service
@@ -429,6 +566,9 @@ class Aloud:
     def body(self, text, speaker, speed):
         bus.emit("aloud", key=self.key, playing=True)
         try:
+            if self.file:
+                self.player = Player(44100, sound.chosen("speaker"))
+                self.player.add(decode(self.file, 44100) + bytes(8820), "sample")
             for piece in split(text):
                 if not self.live:
                     break

@@ -1,7 +1,8 @@
-import { appIcon, S, on, api, run, upload, chooseFile, h, fill, icon, button, iconButton, toggle, segment, face, toast, dialog, ask, menu, field, when, bot, go, clock, set } from "./core.js";
+import { appIcon, S, on, api, run, upload, chooseFile, h, fill, icon, button, iconButton, toggle, segment, face, toast, dialog, ask, menu, field, bytes, when, bot, go, clock, set } from "./core.js";
 import { brainView } from "./brain.js";
 import { needVoice } from "./call.js";
 import { teachDialog } from "./teach.js";
+import { jobBar } from "./models.js";
 
 const TABS = [["about", "Profile", "user"], ["persona", "Persona", "spark"], ["brain", "Second Brain", "brain"], ["apps", "Apps", "puzzle"], ["accounts", "Accounts", "key"], ["channels", "Messaging", "send"], ["routines", "Routines", "clock"], ["permissions", "Permissions", "shield"]];
 const PERSONA = [["personality", "Personality", "Curious, warm and precise"], ["goals", "Goals", "Help me finish my thesis by June"], ["skills", "Skills", "Finding sources, writing summaries, checking facts"], ["knowledge", "Knowledge", "Biology at university level"], ["context", "Context", "I study in the evening and work during the day"], ["style", "How it talks", "Short sentences, no jargon, a little humour"]];
@@ -248,11 +249,22 @@ export function voicePicker(current, speed, change) {
   const pace = h("input", { type: "range", min: 0.7, max: 1.4, step: 0.05, value: speed, "aria-label": "Speed" }), shown = h("span", { class: "small faint num" }, `${Number(speed).toFixed(2)}×`);
   pace.oninput = () => { shown.textContent = `${Number(pace.value).toFixed(2)}×`; };
   pace.onchange = () => change({ voice_speed: Number(pace.value) });
-  const box = h("div", { class: "voices" }, S.voices.map(item => {
-    const listen = iconButton("play", `Listen to ${item.name}`, async event => { event.stopPropagation(); if (await needVoice()) run("voice.try", { id: item.id, speed: Number(pace.value) }); }, "tiny");
-    return h("div", { class: `voice ${item.id === current ? "on" : ""}` }, h("button", { type: "button", class: "grow", "aria-pressed": String(item.id === current), onclick: event => { for (const other of box.children) other.classList.remove("on"); event.currentTarget.parentNode.classList.add("on"); change({ voice: item.id }); } }, h("b", {}, item.name), h("small", {}, `${item.kind}, ${item.tone}`)), listen);
-  }));
-  return h("div", { class: "stack" }, h("b", {}, "Voice"), box, h("div", { class: "row" }, h("span", { class: "small soft" }, "Speed"), pace, shown));
+  let open = S.voices.find(item => item.id === current)?.pack || "natural";
+  const box = h("div", { class: "stack", style: "gap:12px" });
+  const draw = () => {
+    const pack = S.voice.packs.find(item => item.id === open), job = S.jobs.get(`voice:${open}`), extra = pack.size > 0, busy = job && ["running", "stopped", "failed"].includes(job.state);
+    const note = h("div", { class: "row wrap" }, h("div", { class: "grow" }, h("b", {}, pack.level), h("p", { class: "small soft", style: "margin:0" }, `${pack.about}. ${pack.languages}.${extra ? ` ${bytes(pack.size)}.` : ""}`)),
+      extra && !pack.ready && !busy && button("Download", { kind: "tiny main", icon: "download", click: async () => { if (await needVoice()) run("voice.pack", { id: pack.id }); } }),
+      extra && pack.ready && button("Remove", { kind: "tiny plain", click: async () => { if (await ask(`Remove the ${pack.name} voices`, "Bots with one of these voices speak with a similar natural voice until you download the pack again.", "Remove", "danger")) run("voice.pack", { id: pack.id, on: false }); } }));
+    fill(box, note, busy && !pack.ready && jobBar(job), h("div", { class: "voices" }, S.voices.filter(item => item.pack === open).map(item => {
+      const listen = iconButton("play", `Listen to ${item.name}`, async event => { event.stopPropagation(); if (extra && !pack.ready || await needVoice()) run("voice.try", { id: item.id, speed: Number(pace.value) }); }, "tiny");
+      const take = () => { if (extra && !pack.ready) return toast(`Download the ${pack.name} voices first`); current = item.id; change({ voice: item.id }); draw(); };
+      return h("div", { class: `voice ${item.id === current ? "on" : ""}` }, h("button", { type: "button", class: "grow", "aria-pressed": String(item.id === current), onclick: take }, h("b", {}, item.name), h("small", {}, `${item.kind}, ${item.tone}`)), listen);
+    })), extra && pack.languages === "English" && h("p", { class: "small faint" }, "In other languages, these bots speak with a similar natural voice."));
+  };
+  draw();
+  const stops = ["voice", "job"].map(kind => on(kind, event => { if (!box.isConnected) return stops.forEach(stop => stop()); if (kind === "voice" || event.job?.key?.startsWith("voice:")) draw(); }));
+  return h("div", { class: "stack" }, h("b", {}, "Voice"), h("div", { class: "scale" }, segment(S.voice.packs.map(item => ({ id: item.id, name: item.name })), open, value => { open = value; draw(); }), h("div", { class: "ends small faint" }, h("span", {}, "Robotic"), h("i", {}), h("span", {}, "Realistic"))), box, h("div", { class: "row" }, h("span", { class: "small soft" }, "Speed"), pace, shown));
 }
 
 export function reachable() {
