@@ -1,4 +1,6 @@
-import { S, on, fire, api, run, h, fill, icon, logo, face, toast, dialog, button, bot, chatOf, go, set, colour, upload } from "./core.js";
+import { S, on, fire, api, run, h, fill, icon, logo, face, toast, dialog, button, bot, chatOf, go, set } from "./core.js";
+import { theme } from "./theme.js";
+import { lessonCard } from "./teach.js";
 import { chatView, approvalCard } from "./chat.js";
 import { profileView } from "./profile.js";
 import { tasksView, sharedView, inboxView, hardwareView } from "./pages.js";
@@ -19,7 +21,7 @@ function navigation() {
   fill(side, h("button", { type: "button", class: "brand", title: S.settings.sidebar === false ? "Expand" : "Minimise", "aria-expanded": String(S.settings.sidebar !== false), onclick: () => set({ sidebar: S.settings.sidebar === false }) }, logo(), h("b", {}, "ATLAS")),
     NAV.filter(entry => entry[0] !== "lab" || S.settings.lab).map(entry => item(entry, entry[0] === "tasks" && (waiting ? h("span", { class: "badge" }, waiting) : active ? h("span", { class: "badge quiet" }, active) : null) || entry[0] === "models" && [...S.jobs.values()].some(job => job.state === "running") && h("span", { class: "dot live right" }))), h("span", { class: "grow" }),
     S.online === false && h("a", { class: "nav offline", href: "#/settings/internet", title: "This computer is offline. See what still works" }, icon("offline"), h("span", {}, "Offline")),
-    h("a", { class: `nav ${now === "settings" ? "on" : ""}`, href: "#/settings", title: "Settings" }, S.settings.user_avatar ? face({ name: S.settings.user_name || "You", avatar: S.settings.user_avatar, colour: "slate" }, 24) : icon("settings"), h("span", {}, "Settings")));
+    h("a", { class: `nav ${now === "settings" ? "on" : ""}`, href: "#/settings", title: "Settings" }, S.settings.user_avatar ? face({ name: S.settings.user_name || "You", avatar: S.settings.user_avatar, colour: "slate" }, 24) : icon("settings"), h("span", {}, "Settings"), S.updates > 0 && h("span", { class: "dot warn right", title: "Updates are waiting in the settings" })));
 }
 
 function show() {
@@ -38,22 +40,6 @@ function show() {
   corner();
 }
 
-function theme() {
-  const values = S.settings, root = document.documentElement;
-  root.dataset.theme = values.theme === "system" ? (matchMedia("(prefers-color-scheme: light)").matches ? "paper" : "graphite") : values.theme;
-  root.dataset.accent = values.accent;
-  root.dataset.density = values.density;
-  root.style.setProperty("--size", `${values.text_size || 15}px`);
-  root.classList.toggle("still", values.motion === false);
-  const look = [root.dataset.theme, values.accent, values.motion].join();
-  if (theme.last !== look) {
-    theme.last = look;
-    const plain = name => { const value = colour(name); return value.length === 4 ? `#${[...value.slice(1)].map(char => char + char).join("")}` : value; };
-    api("window.paint", { back: plain("side"), text: plain("text"), line: plain("line") }).catch(() => {});
-    fire("theme");
-  }
-}
-
 const cards = new Map();
 function corner() {
   const open = place.startsWith("/chat/") ? place.split("/")[2] : "";
@@ -69,6 +55,7 @@ async function fresh() {
   S.runs = new Map(runs.map(item => [item.chat_id, item]));
   S.jobs = new Map(jobs.map(item => [item.key, item]));
   theme();
+  lessonCard();
   fire("fresh");
 }
 
@@ -85,10 +72,18 @@ function receive(event) {
   if (type === "settings") { const lab = S.settings.lab; S.settings = event.settings; theme(); if (lab && !S.settings.lab && place.startsWith("/lab")) go("/settings/more"); navigation(); return fire("settings"); }
   if (type === "task") { const at = S.tasks.findIndex(item => item.id === event.task.id); at >= 0 ? S.tasks[at] = event.task : S.tasks.unshift(event.task); navigation(); return fire("tasks"); }
   if (type === "run") { event.fresh = !S.runs.has(event.chat_id); event.state === "idle" ? S.runs.delete(event.chat_id) : S.runs.set(event.chat_id, event); }
+  if (type === "continued") {
+    const old = chatOf(event.chat_id), at = S.chats.findIndex(item => item.id === event.chat.id);
+    if (old) old.next = event.chat.id;
+    at >= 0 ? S.chats[at] = event.chat : S.chats.unshift(event.chat);
+    S.runs.delete(event.chat_id);
+    S.runs.set(event.chat.id, event.run);
+  }
   if (type === "job") { S.jobs.set(event.job.key, event.job); navigation(); if (event.job.state === "failed") toast(`${event.job.label}: ${event.job.error}`, "error", { name: "Try again", run: () => run("job.again", { key: event.job.key }) }); if (event.job.state === "done") toast(`${event.job.label} is ready`); }
   if (type === "job_gone") { S.jobs.delete(event.key); return fire("job", { job: { key: event.key, state: "gone" } }); }
   if (type === "online") { S.online = event.online; navigation(); }
   if (type === "bridge") S.bridge = event.on;
+  if (type === "teach") { S.teach = event.lesson; lessonCard(); }
   if (type === "engine") S.engine = event.engine;
   if (type === "voice") S.voice = event.status;
   if (type === "channel") S.channels[event.channel.id] = event.channel;

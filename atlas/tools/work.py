@@ -2,7 +2,9 @@ import re
 import time
 
 from .. import routines, steps
+from ..bus import bus
 from ..channels import channels
+from ..events import KINDS
 from ..permissions import require
 from ..store import settings, store
 from . import choice, number, tool
@@ -54,12 +56,13 @@ def manage_task(run, action, id="", message=""):
     return f"The task '{chosen['title']}' was not running and continues now with your message"
 
 
-@tool("schedule_routine", "Create a routine in your profile that you carry out automatically at certain times.", {
-    "title": "Short title", "instructions": "What to do each time, complete", "kind": choice("How often", "once", "daily", "weekly", "monthly", "interval"), "time?": "Time like 07:30 for daily, weekly and monthly",
+@tool("schedule_routine", "Create a routine in your profile that you carry out automatically at certain times or when something happens. For example a new PDF in a folder, a low battery or a connected USB stick are events.", {
+    "title": "Short title", "instructions": "What to do each time, complete", "kind": choice("How often. event means whenever something happens", "once", "daily", "weekly", "monthly", "interval", "event"), "time?": "Time like 07:30 for daily, weekly and monthly",
     "days?": {"type": "array", "items": {"type": "string"}, "description": "Weekdays for weekly, in English"}, "day?": number("Day of the month", 1, 31), "minutes?": number("Minutes between runs for interval", 1), "at?": "Date and time like 2026-01-31 18:00 for once",
+    "event?": choice("For kind event: file means a new file arrives in folder, battery means it falls to level, drive means a USB stick is connected, online means the internet is back, start means ATLAS starts", *KINDS), "folder?": "Folder to watch for the event file", "name?": "File names for the event file, such as *.pdf. Empty for every file", "level?": number("Percent for the event battery", 5, 95),
 }, "routines", lambda a: f"scheduling {a.get('title', '')}")
-def schedule_routine(run, title, instructions, kind, time="", days=None, day=1, minutes=0, at=""):
-    plan = routines.clean({"kind": kind, "time": time, "days": days or [], "day": day, "minutes": minutes, "at": at})
+def schedule_routine(run, title, instructions, kind, time="", days=None, day=1, minutes=0, at="", event="", folder="", name="", level=20):
+    plan = routines.clean({"kind": kind, "time": time, "days": days or [], "day": day, "minutes": minutes, "at": at, "event": event, "folder": folder, "name": name, "level": level})
     require(run, "routines", f"Add the routine '{title}'", f"{routines.describe(plan)}\n{instructions}")
     item = routines.save(run.bot["id"], title, instructions, plan, channel=run.channel)
     return f"The routine is saved in your profile: {item['text']}"
@@ -90,6 +93,7 @@ def message_user(run, channel, text, file=""):
     require(run, "messages", f"Send a message on {link.item['name']}", text)
     files = [str(locate(run, file))] if file else []
     link.deliver(text, files)
+    run.told = run.told or link.item["id"] == run.channel
     return f"Sent on {link.item['name']}"
 
 
@@ -143,6 +147,15 @@ def join_call(run, app, first=""):
     talk = (task or {}).get("origin") or run.chat_id
     calls.start(talk, first, lines.device(), place=app[:40])
     return "Your voice is connected. Everything said in the app reaches you now and the conversation runs by itself"
+
+
+@tool("show_steps", "Switch on that your user can watch: the file manager and programs open visibly for every step. Use it when they ask to see, follow or be shown what you do. Switch it off when they no longer want it.", {"on": {"type": "boolean", "description": "true to show every step, false to work quickly in the background"}}, None, lambda a: "showing every step" if a.get("on", True) else "working in the background again", lambda run: run.kind != "call")
+def show_steps(run, on=True):
+    store.change("chats", run.chat_id, watch=bool(on))
+    bus.emit("chats")
+    if not on:
+        return "You work quickly in the background again"
+    return "Your user can watch now. Use the file tools instead of the terminal, they open the file manager at the right place by themselves. Start programs with open_app"
 
 
 @tool("hang_up", "End the live call after your last sentence was spoken.", {}, None, lambda a: "hanging up", lambda run: run.kind == "call")

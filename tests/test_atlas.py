@@ -2,10 +2,15 @@ import io
 import json
 import os
 import shutil
+import struct
+import subprocess
 import sys
+import tarfile
 import tempfile
+import threading
 import time
 import unittest
+import unittest.mock
 import urllib.error
 import urllib.request
 import zipfile
@@ -19,7 +24,7 @@ os.environ["ATLAS_DATA"] = str(PLACE / "data")
 
 import stand_in
 from PIL import Image
-from atlas import agent, api, bots, brain, catalog, channels, desktop, documents, hub, jobs, lab, log, main, net, network, paths, permissions, planner, plugins, routines, runtime, sound, steps, tools
+from atlas import agent, api, bots, brain, catalog, channels, desktop, documents, events, found, hub, jobs, lab, log, main, mcp, net, network, paths, permissions, planner, plugins, quick, routines, runtime, shortcut, sound, starters, steps, teach, tools, undo, updates, wake, windows
 from atlas.bus import bus
 from atlas.permissions import approvals
 from atlas.errors import explain
@@ -112,6 +117,32 @@ class TaskTests(Base):
         store.change("models", "engine__stand-in", context=32768)
         self.assertNotEqual(store.get("tasks", task["id"])["chat_id"], task["chat_id"])
         self.assertTrue(brain.of_bot(self.bot["id"]).find("Handover Big"))
+        old = store.get("chats", task["chat_id"])
+        new = store.get("chats", old["next"])
+        self.assertEqual(new["from"], old["id"])
+        self.assertEqual(tasks.newest(old["id"])["id"], store.get("tasks", task["id"])["chat_id"])
+        self.assertIn("big job", new["goal"])
+
+    def test_new_chat_is_announced_with_its_run(self):
+        events = []
+        bus.on("continued", events.append)
+        bus.on("run", events.append)
+        store.change("models", "engine__stand-in", context=6000)
+        self.script(*[{"calls": [("run_command", {"command": f"echo {place} {'y' * 3000}"})]} for place in range(6)])
+        chat = tasks.new_chat(self.bot, watch=True)
+        tasks.send(chat["id"], "keep going")
+        self.assertTrue(wait(lambda: any(event["type"] == "continued" for event in events)))
+        quiet()
+        store.change("models", "engine__stand-in", context=32768)
+        place = next(place for place, event in enumerate(events) if event["type"] == "continued")
+        moved = events[place]
+        self.assertEqual((moved["chat_id"], moved["run"]["chat_id"]), (chat["id"], moved["chat"]["id"]))
+        self.assertEqual(events[place + 1]["chat_id"], moved["chat"]["id"])
+        self.assertTrue(moved["chat"]["watch"])
+        run, _ = tasks.send(chat["id"], "one more")
+        self.assertEqual(run.chat_id, tasks.newest(chat["id"])["id"])
+        for kind in ("continued", "run"):
+            bus.handlers[kind].remove(events.append)
 
     def test_steering(self):
         chat = tasks.new_chat(self.bot)
@@ -120,6 +151,232 @@ class TaskTests(Base):
         time.sleep(0.3)
         tasks.send(chat["id"], "go back")
         self.assertTrue(wait(lambda: any("Going back" in row["content"] for row in store.messages(chat["id"]))))
+
+
+class ReachTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.item = bots.add_part(self.bot["id"], "channels", {"kind": "discord", "name": "Discord", "code": "atlas-x", "url": "", "owner": "7", "place": "70"}, {"token": "x"})
+        self.channel = channels.CLASSES["discord"](self.bot["id"], self.item)
+        self.sent = []
+        self.channel.deliver = lambda text, files=(), place=None, voice=False: self.sent.append(text)
+        self.channel.typing = lambda: None
+        channels.channels.items[self.item["id"]] = self.channel
+
+    def tearDown(self):
+        channels.channels.items.pop(self.item["id"], None)
+
+    def test_missed_messages_are_answered_once(self):
+        from atlas.store import marks
+        rows = [{"id": "12", "content": "and the second", "author": {"id": "7"}}, {"id": "11", "content": "the first", "author": {"id": "7"}}, {"id": "13", "content": "stranger", "author": {"id": "8"}}]
+        marks.set(f"discord:{self.item['id']}", "10")
+        old, net.request = net.request, lambda url, *args, **named: rows if "after=10" in url else []
+        try:
+            self.script({"text": "Got both."})
+            self.channel.missed()
+            self.assertTrue(wait(lambda: self.sent == ["Got both."]), self.sent)
+            self.channel.missed()
+        finally:
+            net.request = old
+        quiet()
+        asked = [row["content"] for chat in store.all("chats", "bot_id=?", (self.bot["id"],)) for row in store.messages(chat["id"]) if row["role"] == "user"]
+        self.assertEqual(asked, ["the first\nand the second"])
+        self.assertFalse(self.channel.fresh({"id": "12"}))
+
+    def test_background_task_reports_to_the_messenger(self):
+        self.script({"calls": [("start_task", {"title": "Count", "instructions": "count files"})]}, {"text": "I am on it."}, {"calls": [("run_command", {"command": "true"})]}, {"text": "Counted, 5 files."})
+        self.channel.handle("count my files", [], False)
+        self.assertTrue(wait(lambda: any("Counted" in text for text in self.sent) and len(self.sent) > 1), self.sent)
+        quiet()
+        self.assertEqual(sum("Counted" in text for text in self.sent), 1)
+
+    def test_messages_at_the_same_moment_all_arrive(self):
+        self.script({"text": "slow answer " * 12, "slow": 0.02}, {"text": "Second."}, {"text": "Third."}, {"text": "Fourth."})
+        threads = [threading.Thread(target=self.channel.handle, args=(f"message {place}", [], False)) for place in range(4)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(15)
+        quiet()
+        chats = store.all("chats", "bot_id=?", (self.bot["id"],))
+        self.assertEqual(len(chats), 1)
+        self.assertEqual(sorted(row["content"] for row in store.messages(chats[0]["id"]) if row["role"] == "user"), [f"message {place}" for place in range(4)])
+
+    def test_progress_message_does_not_replace_the_report(self):
+        self.script({"calls": [("message_user", {"channel": "Discord", "text": "Halfway"})]}, {"calls": [("run_command", {"command": "true"})]}, {"text": "Final result."})
+        self.reach(tasks.start(self.bot, "Long", "work", channel=self.item["id"]), "completed")
+        self.assertTrue(wait(lambda: self.sent == ["Halfway", "Final result."]), self.sent)
+        self.sent.clear()
+        self.script({"calls": [("message_user", {"channel": "Discord", "text": "All results"})]}, {"text": "Reported."})
+        self.reach(tasks.start(self.bot, "Short", "work", channel=self.item["id"]), "completed")
+        time.sleep(0.2)
+        self.assertEqual(self.sent, ["All results"])
+
+    def test_failure_is_told_once_and_the_result_follows(self):
+        self.script({"status": 500, "text": "broken"})
+        task = tasks.start(self.bot, "Shaky", "work", channel=self.item["id"])
+        self.reach(task, "failed")
+        self.script({"status": 500, "text": "broken"})
+        store.change("tasks", task["id"], retry_at=0)
+        tasks.tick()
+        self.reach(task, "failed")
+        self.script({"text": "It worked."})
+        store.change("tasks", task["id"], retry_at=0)
+        tasks.tick()
+        self.reach(task, "completed")
+        self.assertTrue(wait(lambda: self.sent[-1:] in (["It worked."], ["All done."])), self.sent)
+        self.assertEqual(sum("went wrong" in text for text in self.sent), 1)
+
+    def test_telegram_waits_for_messages_instead_of_asking_nonstop(self):
+        item = bots.add_part(self.bot["id"], "channels", {"kind": "telegram", "name": "Telegram", "code": "atlas-y", "url": ""}, {"token": "x"})
+        channel, asked = channels.CLASSES["telegram"](self.bot["id"], item), []
+
+        def answer(url, *args, data=None, **named):
+            asked.append((url.rsplit("/", 1)[-1], data, named.get("timeout")))
+            if url.endswith("getUpdates"):
+                channel.live = False
+            return {"result": {"username": "fred"} if url.endswith("getMe") else []}
+        old, net.request = net.request, answer
+        try:
+            channel.connect()
+        finally:
+            net.request = old
+        name, values, patience = asked[-1]
+        self.assertEqual((name, values["timeout"]), ("getUpdates", 25))
+        self.assertGreater(patience, 25)
+
+    def talk(self, kind, events, answers):
+        item = bots.add_part(self.bot["id"], "channels", {"kind": kind, "name": kind.capitalize(), "code": "atlas-z", "url": ""}, {"token": "x", "app": "y"})
+        channel, sent = channels.CLASSES[kind](self.bot["id"], item), []
+        channel.deliver = lambda text, files=(), place=None, voice=False: sent.append(text)
+        channel.typing = lambda: None
+
+        class Socket:
+            def __init__(self, url):
+                self.sock = self
+
+            def settimeout(self, seconds):
+                pass
+
+            def fileno(self):
+                return -1
+
+            def send(self, text):
+                pass
+
+            def close(self):
+                pass
+
+            def receive(self):
+                if events:
+                    return json.dumps(events.pop(0))
+                wait(lambda: len(sent) > 1)
+                quiet()
+                channel.live = False
+                raise channels.Closed("end")
+        old = net.request, channels.WebSocket
+        net.request, channels.WebSocket = answers, Socket
+        try:
+            with self.assertRaises(channels.Closed):
+                channel.connect()
+        finally:
+            net.request, channels.WebSocket = old
+        return sent
+
+    def test_discord_connection(self):
+        def message(number, text):
+            return {"op": 0, "t": "MESSAGE_CREATE", "d": {"id": number, "content": text, "channel_id": "9", "author": {"id": "7", "username": "sam"}}}
+        events = [{"op": 10, "d": {"heartbeat_interval": 40000}}, {"op": 0, "t": "READY", "d": {"user": {"id": "1"}}}, message("21", "atlas-z"), message("22", "hello"), message("22", "hello")]
+        sent = self.talk("discord", events, lambda url, *args, **named: {"url": "wss://x"})
+        self.assertIn("connected now", sent[0])
+        self.assertEqual(sent[1:], ["All done."])
+
+    def test_slack_connection(self):
+        def message(moment, text):
+            return {"envelope_id": moment, "payload": {"event": {"type": "message", "channel_type": "im", "user": "U7", "text": text, "channel": "D1", "ts": moment}}}
+        sent = self.talk("slack", [message("1700.1", "atlas-z"), message("1700.2", "hello"), message("1700.2", "hello")], lambda url, *args, **named: {"ok": True, "url": "wss://x", "user_id": "U1"})
+        self.assertIn("connected now", sent[0])
+        self.assertEqual(sent[1:], ["All done."])
+
+    def test_unreachable_chat_does_not_block_the_connection(self):
+        from atlas.store import marks
+
+        def refuse(*args, **named):
+            raise urllib.error.HTTPError("x", 403, "no", {}, None)
+        marks.set(f"discord:{self.item['id']}", "10")
+        old, net.request = net.request, refuse
+        try:
+            self.channel.missed()
+        finally:
+            net.request = old
+
+    def test_everything_is_logged_and_known_elsewhere(self):
+        self.channel.handle("water the plants tomorrow", [], False)
+        quiet()
+        log = brain.lately(brain.of_bot(self.bot["id"]))
+        self.assertIn("Message on Discord: water the plants tomorrow", log)
+        chat = tasks.new_chat(self.bot)
+        tasks.send(chat["id"], "What did I ask before?")
+        quiet()
+        first = next(row for row in store.messages(chat["id"]) if row["role"] == "user")
+        self.assertIn("water the plants tomorrow", first["extra"])
+        apart = tasks.new_chat(self.bot, memory=False)
+        tasks.send(apart["id"], "And here?")
+        quiet()
+        self.assertNotIn("water the plants", store.messages(apart["id"])[0]["extra"])
+
+    def test_yes_answers_a_question_of_a_background_task(self):
+        bots.update(self.bot["id"], {"permissions": {**self.bot["permissions"], "terminal": "ask"}})
+        self.script({"calls": [("run_command", {"command": "true"})]}, {"text": "Allowed and done."})
+        task = tasks.start(store.get("bots", self.bot["id"]), "Ask", "run it", channel=self.item["id"])
+        self.assertTrue(wait(lambda: approvals.view()))
+        self.channel.handle("yes", [], False)
+        self.reach(task, "completed")
+
+
+class WatchTests(Base):
+    def go(self, chat, name, **values):
+        self.script({"calls": [(name, values)]}, {"text": "Done."})
+        tasks.send(chat["id"], "do it")
+        quiet()
+        return next(row for row in reversed(store.messages(chat["id"])) if row["role"] == "tool")
+
+    def test_move_and_rename(self):
+        folder = PLACE / "moving"
+        (folder / "sub").mkdir(parents=True)
+        (folder / "one.txt").write_text("1")
+        (folder / "taken.txt").write_text("2")
+        chat = tasks.new_chat(self.bot)
+        self.assertTrue(self.go(chat, "move_file", path=str(folder / "one.txt"), to="two.txt")["ok"])
+        self.assertTrue((folder / "two.txt").exists())
+        refused = self.go(chat, "move_file", path=str(folder / "two.txt"), to="taken.txt")
+        self.assertFalse(refused["ok"])
+        self.assertEqual((folder / "taken.txt").read_text(), "2")
+        self.assertTrue(self.go(chat, "move_file", path=str(folder / "two.txt"), to=str(folder / "sub"))["ok"])
+        self.assertTrue((folder / "sub" / "two.txt").exists())
+        self.assertFalse(self.go(chat, "move_file", path=str(folder), to=str(folder / "sub"))["ok"])
+        self.assertTrue(self.go(chat, "move_file", path=str(folder / "sub"), to="renamed")["ok"])
+        self.assertTrue((folder / "renamed" / "two.txt").exists())
+
+    def test_steps_are_only_shown_when_wanted(self):
+        from atlas import system
+        shown, old, pause = [], (system.reveal, system.launch), agent.Cancel.wait
+        agent.Cancel.wait = lambda cancel, seconds=None: False
+        system.reveal, system.launch = lambda path: shown.append(Path(path).name), lambda path: shown.append(f"open {Path(path).name}")
+        try:
+            chat = tasks.new_chat(self.bot)
+            (PLACE / "seen.txt").write_text("a")
+            self.go(chat, "move_file", path=str(PLACE / "seen.txt"), to="seen2.txt")
+            self.assertEqual(shown, [])
+            self.go(chat, "show_steps", on=True)
+            self.assertTrue(store.get("chats", chat["id"])["watch"])
+            self.go(chat, "move_file", path=str(PLACE / "seen2.txt"), to="seen3.txt")
+            self.assertEqual(shown, ["seen2.txt", "seen3.txt"])
+            self.go(chat, "write_file", path=str(PLACE / "seen3.txt"), content="b")
+            self.assertIn("open seen3.txt", shown)
+        finally:
+            system.reveal, system.launch = old
+            agent.Cancel.wait = pause
 
 
 class PermissionTests(Base):
@@ -318,7 +575,7 @@ class BrainTests(Base):
 class DesktopTests(Base):
     def tearDown(self):
         settings.set("desktop", False)
-        desktop.desktop.screen = None
+        desktop.desktop.screen = desktop.desktop.user = None
 
     def test_switched_off(self):
         run = agent.Run(tasks.new_chat(self.bot), self.bot)
@@ -350,16 +607,205 @@ class DesktopTests(Base):
             permissions.approvals.ask = lambda run, group, summary, *rest: asked.append(summary) or answer
             try:
                 run = agent.Run(tasks.new_chat(self.bot), self.bot)
-                move = lambda: tools.call(tools.REGISTRY["desktop_act"], run, {"action": "move", "x": 500, "y": 500})
+                move = lambda: tools.call(tools.REGISTRY["desktop_act"], run, {"action": "hover", "x": 500, "y": 500})
                 if answer == "no":
                     self.assertRaises(permissions.Denied, move)
                 else:
                     self.assertIn("allows it again", move())
             finally:
                 permissions.approvals.ask = kept
+                desktop.desktop.leave(run)
             self.assertEqual(len(asked), 1)
             self.assertTrue(Screen.closed)
             self.assertIsNone(desktop.desktop.screen)
+
+
+class Glass:
+    width = height = 1001
+
+    def __init__(self, reacts=True):
+        self.position, self.way, self.pressed, self.reacts = (0, 0), [], [], reacts
+        self.colour = 0
+
+    def image(self):
+        return Image.new("RGB", (60, 60), (self.colour, 0, 0))
+
+    def place(self, x, y):
+        self.position = (x, y)
+        self.way.append((round(x), round(y)))
+
+    def button(self, name, down):
+        self.pressed.append((name, down))
+        self.colour += 60 if self.reacts and down else 0
+
+    def key(self, symbol, down):
+        self.pressed.append((symbol, down))
+
+    def close(self):
+        pass
+
+
+class Reader:
+    def __init__(self, titles):
+        self.items = [{"app": app, "title": title, "active": index == 0, "node": title} for index, (app, title) in enumerate(titles)]
+
+    def windows(self):
+        return [dict(item) for item in self.items]
+
+    def describe(self, wanted="", limit=0):
+        return "Elements"
+
+    def size(self, node):
+        return 500, 400
+
+
+class HandTests(Base):
+    def setUp(self):
+        super().setUp()
+        settings.set("desktop", True)
+        self.hand = desktop.desktop
+        self.glass = self.hand.screen = Glass()
+        self.kept, self.hand.elements = self.hand.elements, Reader([("editor", "Letter"), ("files", "Music")])
+        self.run_ = agent.Run(tasks.new_chat(self.bot), self.bot)
+
+    def tearDown(self):
+        settings.set("desktop", False)
+        self.hand.screen = self.hand.user = None
+        self.hand.elements = self.kept
+
+    def act(self, **args):
+        return tools.call(tools.REGISTRY["desktop_act"], self.run_, args)
+
+    def test_pointer_takes_the_straight_way_once(self):
+        self.act(action="click", x=500, y=500)
+        self.assertTrue(all(x == y for x, y in self.glass.way))
+        self.assertEqual(self.glass.way, sorted(self.glass.way))
+        self.assertLessEqual(len(self.glass.way), 18)
+        self.glass.way.clear()
+        self.act(action="click", x=500, y=500)
+        self.assertEqual(self.glass.way, [(500, 500)])
+
+    def test_says_when_nothing_happened(self):
+        self.assertNotIn("Nothing on the screen", self.act(action="click", x=10, y=10))
+        self.glass.reacts = False
+        self.assertIn("Nothing on the screen changed. If", self.act(action="click", x=10, y=10))
+        self.assertIn("Do not try this again", self.act(action="click", x=10, y=10))
+        self.assertNotIn("Do not try this again", self.act(action="click", x=90, y=90))
+
+    def test_keys(self):
+        ctrl, down, enter = (desktop.KEYS[name] for name in ("ctrl", "down", "enter"))
+        self.assertEqual(desktop.combos_of("down, down, enter"), ["down", "down", "enter"])
+        self.assertEqual(desktop.combos_of("down down enter"), ["down", "down", "enter"])
+        self.assertEqual(desktop.combos_of("Ctrl + Shift + T"), ["Ctrl+Shift+T"])
+        self.assertEqual(desktop.combos_of("ctrl+,"), ["ctrl+,"])
+        self.assertEqual(desktop.symbols_of("ctrl++"), [ctrl, ord("+")])
+        self.assertEqual(desktop.symbols_of("Page_Down"), desktop.symbols_of("pgdn"))
+        self.assertRaises(desktop.DesktopError, self.act, action="key", text="down, nonsense")
+        self.assertEqual(self.glass.pressed, [])
+        self.act(action="key", text="down, enter", amount=2)
+        self.assertEqual([symbol for symbol, pressed in self.glass.pressed if pressed], [down, down, enter, enter])
+        self.glass.pressed.clear()
+        self.act(action="click", x=5, y=5, hold="ctrl")
+        self.assertEqual(self.glass.pressed, [(ctrl, True), ("left", True), ("left", False), (ctrl, False)])
+
+    def test_drag_through_points(self):
+        self.act(action="drag", x=0, y=0, path="100,0 100,100")
+        self.assertIn((100, 0), self.glass.way)
+        self.assertEqual(self.glass.way[-1], (100, 100))
+        self.assertEqual(self.glass.pressed, [("left", True), ("left", False)])
+        self.assertRaises(ValueError, self.act, action="drag", x=1, y=1)
+
+    def test_enlarged_picture_keeps_the_edges(self):
+        whole = Image.new("RGB", (1000, 1000), "white")
+        whole.paste("red", (200, 300, 210, 310))
+        part = desktop.magnified(whole, (205, 305), 100)
+        self.assertGreater(part.width, 900)
+        self.assertEqual(part.getpixel((68 + round((205 - 155) / 100 * (part.width - 68)), 34 + round((305 - 255) / 100 * (part.height - 34)))), (255, 0, 0))
+
+    def test_one_bot_at_a_time(self):
+        other = agent.Run(tasks.new_chat(self.bot), self.bot)
+        self.hand.turn(self.run_)
+        self.assertRaises(desktop.DesktopError, self.hand.turn, other, 0)
+        self.hand.leave(self.run_)
+        self.hand.turn(other, 0)
+        other.cancel.set()
+        self.hand.turn(self.run_, 0)
+
+    def test_blinking_cursor_is_no_change(self):
+        one, two, three = (Image.new("RGB", (100, 100)) for _ in range(3))
+        two.paste("white", (10, 10, 12, 30))
+        three.paste("white", (10, 10, 30, 30))
+        self.assertFalse(desktop.differs(one, two))
+        self.assertTrue(desktop.differs(one, three))
+
+    def test_windows(self):
+        self.assertEqual([windows.readable(text) for text in ("<Super><Shift>Page_Up", "<Alt>F8", "<Primary><Super>d", "<Super>KP_4", "XF86Keyboard")], ["super+shift+pageup", "alt+f8", "ctrl+super+d", "", ""])
+        self.assertIn("files - Music", windows.arrange("list"))
+        for name in ("files - Music", "music", "Files", "files - Music (in front)"):
+            self.assertEqual([item["title"] for item in desktop.matching(self.hand.elements.windows(), name)], ["Music"])
+        self.assertRaises(ValueError, tools.call, tools.REGISTRY["window_act"], self.run_, {"action": "maximize"})
+        for wrong in ({"window": "nothing like it"}, {"left": 500, "right": 400}, {}):
+            self.assertRaises(desktop.DesktopError, windows.arrange, "place", **wrong)
+        kept, windows.shortcut = windows.shortcut, lambda name: {"begin-move": "alt+f7", "begin-resize": "alt+f8"}.get(name, "")
+        try:
+            self.glass.way.clear()
+            answer = windows.arrange("place", "letter", 100, 200, 600, 599)
+            self.assertIn("50% of the width and 40% of the height", answer)
+            self.assertEqual(self.glass.way[0], (350, 400))
+            self.assertEqual({self.glass.way[1][0], self.glass.way[2][1], self.glass.way[3][0], self.glass.way[4][1]}, {100, 200, 600, 599})
+            self.glass.way.clear()
+            windows.arrange("place", right=900)
+            self.assertEqual([x for x, _ in self.glass.way], [900])
+        finally:
+            windows.shortcut = kept
+
+
+class ChatWebsiteTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.item = bots.add_part(self.bot["id"], "channels", {"kind": "website", "name": "Chat", "code": "atlas-w", "url": "https://chat.example"}, {"url": "https://chat.example"})
+        self.channel = channels.Website(self.bot["id"], self.item)
+        self.got, self.text = [], ""
+        self.channel.handle = lambda text, *rest: self.got.append(text)
+        self.channel.page = lambda audio=None: self
+        self.driver = self
+
+    def run(self, code=None):
+        return self.text if isinstance(code, str) else super().run(code)
+
+    def see(self, text):
+        self.text = text
+        self.known = self.channel.look(self.known)
+        time.sleep(0.05)
+        found, self.got[:] = list(self.got), []
+        return found
+
+    def test_only_new_messages_count(self):
+        self.known = set()
+        start = "Alex\nGood morning\nHow are you\nType a message"
+        self.assertEqual(self.see(start), [])
+        self.assertEqual(self.see(start.replace("Type", "5\nyes\n10:42 AM\nSeen\nType")), ["5\nyes"])
+        self.assertEqual(self.see(start.replace("Type", "5\nyes\n10:42 AM\nSeen\nyes\nType")), ["yes"])
+        self.assertEqual(self.see(start.replace("Type", "5\nyes\n10:42 AM\nyes\nSeen\nType")), [])
+        self.channel.sent = ["This is my own answer"]
+        self.assertEqual(self.see(start.replace("Type", "yes\nThis is my own answer\nType")), [])
+        self.assertEqual(self.see("Somebody else\nA very different talk\nwith other lines\nand more"), [])
+        self.known = set(self.channel.shown)
+        self.assertEqual(self.see("Somebody else\nA very different talk\nwith other lines\nand more\nHello bot"), ["Hello bot"])
+        self.text = None
+        self.channel.look(self.known)
+        self.assertEqual(self.channel.state, "waiting")
+
+    def test_named_messengers_are_websites(self):
+        for kind in ("whatsapp", "messenger", "instagram", "teams", "messages"):
+            info = next(item for item in channels.KINDS if item["id"] == kind)
+            self.assertEqual((info["as"], info["fields"]), ("website", []))
+        kept, channels.Channels.open = channels.Channels.open, lambda *values: None
+        try:
+            item = channels.channels.add(self.bot["id"], "whatsapp", {})
+        finally:
+            channels.Channels.open = kept
+        self.assertEqual((item["kind"], item["name"], item["url"]), ("website", "WhatsApp", "https://web.whatsapp.com"))
 
 
 class RoutineTests(Base):
@@ -381,6 +827,268 @@ class RoutineTests(Base):
         self.assertEqual(day({"kind": "daily", "time": "7:30 pm"}), (2026, 1, 30, 19, 30))
         self.assertEqual(day({"kind": "weekly", "time": "08:00", "days": ["monday"]}), (2026, 2, 2, 8, 0))
         self.assertEqual(day({"kind": "monthly", "time": "08:00", "day": 31}), (2026, 1, 31, 8, 0))
+
+
+    def happen(self, plan):
+        item = routines.save(self.bot["id"], "React", "say what happened", {"kind": "event", **plan})
+        watcher = events.Events()
+        return item, watcher, lambda: store.all("tasks", "bot_id=?", (self.bot["id"],))
+
+    def test_new_file_starts_a_routine_once(self):
+        folder = PLACE / f"inbox-{self.bot['id']}"
+        folder.mkdir()
+        (folder / "old.pdf").write_text("old")
+        item, watcher, started = self.happen({"event": "file", "folder": str(folder), "name": "pdf"})
+        self.assertIn("*.pdf", item["text"])
+        self.script({"text": "sorted"})
+        watcher.tick()
+        (folder / "new.pdf").write_text("new")
+        (folder / "photo.jpg").write_text("other kind")
+        (folder / "big.pdf").write_text("half")
+        (folder / "big.pdf.part").write_text("half")
+        watcher.tick()
+        self.assertFalse(started())
+        watcher.tick()
+        watcher.tick()
+        self.assertEqual(len(started()), 1)
+        self.assertIn("new.pdf", started()[0]["instructions"])
+        self.assertNotIn("photo", started()[0]["instructions"])
+        self.assertNotIn("big.pdf", started()[0]["instructions"])
+        quiet()
+
+    def test_own_files_do_not_start_a_routine(self):
+        folder = PLACE / f"own-{self.bot['id']}"
+        folder.mkdir()
+        _, watcher, started = self.happen({"event": "file", "folder": str(folder)})
+        watcher.tick()
+        (folder / "mine.txt").write_text("made by the bot")
+        watcher.own(folder / "mine.txt", self.bot["id"])
+        for _ in range(3):
+            watcher.tick()
+        self.assertFalse(started())
+
+    def test_battery_drive_and_internet(self):
+        with unittest.mock.patch.object(events, "battery", lambda: level), unittest.mock.patch.object(events, "drives", lambda: set(places)), unittest.mock.patch.object(network, "online", lambda: online):
+            level, places, online = (50, True), ["/media/a"], False
+            for plan in ({"event": "battery", "level": 20}, {"event": "drive"}, {"event": "online"}, {"event": "start"}):
+                routines.save(self.bot["id"], plan["event"], "react", {"kind": "event", **plan})
+            watcher = events.Events()
+            said = []
+            with unittest.mock.patch.object(routines, "run", lambda item, happened="": said.append((item["title"], happened))):
+                watcher.tick()
+                self.assertEqual([title for title, _ in said], ["start"])
+                level, places, online = (19, True), ["/media/a", "/media/b"], True
+                watcher.tick()
+                watcher.tick()
+            self.assertEqual(sorted(title for title, _ in said), ["battery", "drive", "online", "start"])
+            self.assertIn("/media/b", dict(said)["drive"])
+        for item in store.all("routines", "bot_id=?", (self.bot["id"],)):
+            routines.remove(item["id"])
+
+    def test_too_many_events_pause_the_routine(self):
+        item, watcher, _ = self.happen({"event": "start"})
+        state = {"waiting": ["again"], "times": [time.time()] * events.LIMIT, "sizes": {}}
+        watcher.run(item, state)
+        self.assertFalse(store.get("routines", item["id"])["enabled"])
+
+
+class UndoTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.place = PLACE / f"undo-{self.bot['id']}"
+        self.place.mkdir()
+        self.trash = self.place / "data" / "Trash"
+        for part in ("files", "info"):
+            (self.trash / part).mkdir(parents=True)
+        for change in (unittest.mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(self.place / "data")}), unittest.mock.patch.object(undo, "to_trash", self.throw)):
+            change.start()
+            self.addCleanup(change.stop)
+
+    def throw(self, path):
+        shutil.move(str(path), self.trash / "files" / path.name)
+        (self.trash / "info" / f"{path.name}.trashinfo").write_text(f"[Trash Info]\nPath={path}\n")
+
+    def work(self, *calls):
+        self.script({"calls": list(calls)}, {"text": "done"})
+        chat = tasks.new_chat(self.bot)
+        tasks.send(chat["id"], "go")
+        self.assertTrue(wait(lambda: any(row["role"] == "changes" for row in store.messages(chat["id"]))))
+        quiet()
+        return next(row["turn"] for row in store.messages(chat["id"]) if row["role"] == "changes")
+
+    def test_everything_comes_back(self):
+        letter, old, gone = self.place / "letter.txt", self.place / "old.txt", self.place / "gone.txt"
+        for file in (letter, old, gone):
+            file.write_text(file.stem)
+        turn = self.work(
+            ("write_file", {"path": str(letter), "content": "changed"}), ("edit_file", {"path": str(letter), "old": "changed", "new": "changed twice"}),
+            ("write_file", {"path": str(self.place / "new" / "deep.txt"), "content": "x"}), ("move_file", {"path": str(old), "to": str(self.place / "sorted" / "fresh.txt")}), ("delete_file", {"path": str(gone)}))
+        self.assertEqual(letter.read_text(), "changed twice")
+        self.assertFalse(old.exists() or gone.exists())
+        result = undo.back_all(undo.of_turn(turn))
+        self.assertEqual((len(result["done"]), result["problems"], result["asks"]), (5, [], []))
+        self.assertEqual([file.read_text() for file in (letter, old, gone)], ["letter", "old", "gone"])
+        self.assertFalse((self.place / "new").exists() or (self.place / "sorted").exists())
+        self.assertEqual(undo.back_all(undo.of_turn(turn))["done"], [])
+
+    def test_newer_work_is_not_lost(self):
+        letter = self.place / "letter.txt"
+        letter.write_text("first")
+        turn = self.work(("write_file", {"path": str(letter), "content": "by the bot"}))
+        letter.write_text("by the user")
+        self.assertEqual(len(undo.back_all(undo.of_turn(turn))["asks"]), 1)
+        self.assertEqual(letter.read_text(), "by the user")
+        undo.back_all(undo.of_turn(turn), force=True)
+        self.assertEqual(letter.read_text(), "first")
+        self.assertEqual((self.trash / "files" / "letter.txt").read_text(), "by the user")
+
+    def test_works_where_there_is_no_trash(self):
+        turn = self.work(("write_file", {"path": str(self.place / "new.txt"), "content": "x"}))
+        with unittest.mock.patch.object(undo, "to_trash", side_effect=ValueError("no trash here")):
+            self.assertEqual(len(undo.back_all(undo.of_turn(turn))["done"]), 1)
+        self.assertFalse((self.place / "new.txt").exists())
+        self.assertTrue(any(file.name.startswith("aside-") for file in undo.folder().iterdir()))
+        undo.clean()
+        self.assertTrue(any(file.name.startswith("aside-") for file in undo.folder().iterdir()))
+
+    def test_bot_can_take_back_its_own_work(self):
+        self.work(("write_file", {"path": str(self.place / "new.txt"), "content": "x"}))
+        self.script({"calls": [("undo_changes", {"what": "last"})]}, {"text": "undone"})
+        tasks.send(tasks.new_chat(self.bot)["id"], "undo that")
+        self.assertTrue(wait(lambda: not (self.place / "new.txt").exists()))
+        quiet()
+
+
+SERVER = """
+import json, sys
+TOOLS = [{"name": "add", "description": "Add two numbers", "inputSchema": {"type": "object", "properties": {"a": {"type": "number"}, "b": {"type": "number"}}, "required": ["a", "b"]}, "annotations": {"readOnlyHint": True}}, {"name": "send", "description": "Send a letter", "inputSchema": {"type": "object"}}]
+for line in sys.stdin:
+    message = json.loads(line)
+    method, params = message.get("method"), message.get("params") or {}
+    if "id" not in message:
+        continue
+    if method == "initialize":
+        result = {"protocolVersion": params["protocolVersion"], "capabilities": {"tools": {}}, "serverInfo": {"name": "Test"}}
+    elif method == "tools/list":
+        result = {"tools": TOOLS}
+    else:
+        if params["name"] == "add" and params["arguments"]["a"] == 666:
+            sys.exit(3)
+        result = {"content": [{"type": "text", "text": str(params["arguments"].get("a", 0) + params["arguments"].get("b", 0)) if params["name"] == "add" else "sent"}]}
+    print(json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}), flush=True)
+"""
+
+
+class ServerToolTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.file = PLACE / "mcp-server.py"
+        self.file.write_text(SERVER)
+        self.values = {"target": f'"{sys.executable}" -B "{self.file}"', "name": "Numbers"}
+        self.addCleanup(mcp.servers.close)
+
+    def test_setup_is_read(self):
+        found = mcp.read_setup({"target": json.dumps({"mcpServers": {"files": {"command": "npx", "args": ["-y", "a b"], "env": {"KEY": "1"}}}}), "env": "OTHER=2"})
+        self.assertEqual((found["command"], found["env"], found["name"]), (["npx", "-y", "a b"], {"KEY": "1", "OTHER": "2"}, "files"))
+        self.assertEqual(mcp.read_setup({"target": "https://example.com/mcp", "key": "abc"})["headers"], {"Authorization": "Bearer abc"})
+        for wrong in ({"target": "{"}, {"target": ""}, {"target": "x", "env": "A"}):
+            self.assertRaises(ValueError, mcp.read_setup, wrong)
+
+    def test_tools_are_used_and_changes_ask(self):
+        bots.update(self.bot["id"], {"permissions": permissions.preset("balanced")})
+        api.ACTIONS["app.connect"](bot_id=self.bot["id"], app="mcp", values=self.values)
+        asked = []
+        handler = lambda event: (asked.append(event["approval"]), approvals.answer(event["approval"]["id"], "once"))
+        bus.on("approval", handler)
+        self.script({"calls": [("app_info", {"app": "Numbers"})]}, {"calls": [("app_action", {"app": "Numbers", "action": "add", "params": {"a": 2, "b": 3}})]}, {"calls": [("app_action", {"app": "Numbers", "action": "send", "params": {}})]}, {"text": "done"})
+        task = tasks.start(self.bot, "Count", "count")
+        self.reach(task, "completed")
+        bus.handlers["approval"].remove(handler)
+        rows = [row["content"] for row in store.messages(task["chat_id"]) if row["role"] == "tool"]
+        self.assertIn("add", rows[0])
+        self.assertIn("5", rows[1])
+        self.assertIn("sent", rows[2])
+        self.assertEqual(len(asked), 1)
+
+    def test_crashed_server_starts_again(self):
+        link = {"id": "numbers", "name": "Numbers"}
+        self.assertRaises(ValueError, mcp.act, link, self.values, "add", {"a": 666})
+        self.assertEqual(mcp.act(link, self.values, "add", {"a": 1, "b": 1})[0], "2")
+
+
+class NearbyTests(Base):
+    def test_starters_are_complete(self):
+        self.assertEqual(len(starters.view()), 8)
+        for item in starters.view():
+            made = bots.create(item["name"], preset=item["preset"], starter=item["id"])
+            self.assertTrue(made["persona"] and item["about"] and item["ideas"], item["id"])
+            store.delete("bots", "id=?", (made["id"],))
+
+    def test_quick_questions_stay_in_one_chat(self):
+        self.script({"text": "Four."}, {"text": "Six."})
+        first = quick.ask(self.bot["id"], "2 + 2?")
+        self.assertTrue(quiet())
+        self.assertEqual(quick.ask(self.bot["id"], "and 2 more?")["id"], first["id"])
+        self.assertTrue(quiet())
+        self.assertIn("Six.", [row["content"] for row in store.messages(first["id"])])
+        settings.set("desktop", False)
+        self.assertRaises(ValueError, quick.ask, self.bot["id"], "what is this?", True)
+        self.assertRaises(ValueError, quick.ask, self.bot["id"], "  ")
+
+    def test_shortcuts(self):
+        self.assertEqual(shortcut.simple("<Primary><Alt>Space"), shortcut.simple("<Alt><Control>space"))
+        for wrong in ("a", "<Shift>a", "rm -rf", "<Control>a; x"):
+            self.assertRaises(ValueError, shortcut.put, wrong)
+        self.assertTrue(shortcut.command().endswith(" --quick"))
+
+    def test_wake_words(self):
+        self.assertEqual([wake.plain(name) for name in ("Fred", "Jos\u00e9", "M\u00fcller 2", "\u4e2d")][:2], ["FRED", "JOSE"])
+        known = {wake.GAP + "HE": -1.0, "Y": -1.0, wake.GAP + "F": -1.0, "RE": -1.0, "D": -1.0, wake.GAP: -3.0, "F": -3.0, "R": -3.0, "E": -3.0, "H": -3.0}
+        names, text = wake.keywords([{"id": "1", "name": "Fred"}, {"id": "2", "name": "\u4e2d"}], known)
+        self.assertEqual(names, {"FRED": "1"})
+        self.assertIn("@FRED", text)
+
+    def test_taught_steps(self):
+        place = PLACE / "lesson"
+        (place / "in").mkdir(parents=True)
+        for name in ("a.txt", "b.txt", "in/c.txt"):
+            (place / name).write_text(name)
+        before = teach.scan([str(place)])
+        (place / "sorted").mkdir()
+        (place / "a.txt").rename(place / "sorted" / "a.txt")
+        (place / "b.txt").rename(place / "in" / "new name.txt")
+        (place / "in" / "c.txt").unlink()
+        text = "\n".join(teach.compare(before, teach.scan([str(place)])))
+        for part in ("Create the folder", "a.txt into the folder", "call it new name.txt", "Delete"):
+            self.assertIn(part, text)
+        self.assertEqual(teach.save(self.bot["id"], " Sort  letters ", "1. Open the folder\n\n2. Move the letters", "new letters"), "Sort letters")
+        note = next(note for note in brain.of_bot(self.bot["id"]).notes() if note["title"] == "Sort letters")
+        self.assertEqual(note["section"], "Skills")
+        self.assertRaises(ValueError, teach.save, self.bot["id"], "", "x")
+
+    def test_installers_hold_the_program_only(self):
+        place = PLACE / "release"
+        script = HERE.parent / "assets" / "pack.py"
+        if not script.exists():
+            self.skipTest("The packer is only in the source folder")
+        subprocess.run([sys.executable, "-B", str(script), str(place)], check=True, capture_output=True)
+        subprocess.run([sys.executable, "-B", str(script), str(PLACE / "release-again")], check=True, capture_output=True)
+        for name in ("ATLAS.run", "ATLAS.deb"):
+            self.assertEqual((place / name).read_bytes(), (PLACE / "release-again" / name).read_bytes())
+        body = (place / "ATLAS.run").read_bytes()
+        with tarfile.open(fileobj=io.BytesIO(body[body.index(b"\x1f\x8b\x08"):])) as archive:
+            names = archive.getnames()
+        self.assertIn("ATLAS/atlas/main.py", names)
+        self.assertIn("ATLAS/ui/quick.html", names)
+        self.assertFalse([name for name in names if "__pycache__" in name or name.endswith((".db", ".log")) or "/tests" in name or ".git" in name])
+        home = PLACE / "someone"
+        home.mkdir()
+        env = {key: value for key, value in os.environ.items() if key not in ("DISPLAY", "WAYLAND_DISPLAY", "XDG_DATA_HOME", "XDG_CONFIG_HOME")}
+        for _ in range(2):
+            subprocess.run(["sh", str(place / "ATLAS.run")], env={**env, "HOME": str(home)}, check=True, capture_output=True, stdin=subprocess.DEVNULL)
+        app = home / ".local/share/ATLAS/app"
+        self.assertEqual((home / ".local/share/ATLAS/folder").read_text().strip(), str(app.resolve()))
+        self.assertTrue((app / "atlas.py").exists() and (home / ".local/bin/atlas").exists())
 
 
 class RecoveryTests(Base):
@@ -472,6 +1180,57 @@ class RecoveryTests(Base):
             self.assertEqual(file.get("one"), 1)
         finally:
             paths.DATA, paths.BACKUPS = kept, backups
+
+
+class FoundTests(Base):
+    def test_models_of_other_apps_are_found(self):
+        def text(value):
+            return struct.pack("<Q", len(value)) + value.encode()
+
+        def model(arch, kind="model"):
+            pairs = [("general.architecture", arch), ("general.type", kind), ("tokenizer.chat_template", "{{ tools }}")]
+            head = b"GGUF" + struct.pack("<IQQ", 3, 1, len(pairs) + 1)
+            head += b"".join(text(key) + struct.pack("<I", 8) + text(value) for key, value in pairs) + text(f"{arch}.block_count") + struct.pack("<II", 4, 2)
+            return head + text("blk.0.attn.weight") + struct.pack("<IQIQ", 1, 4, 0, 0) + bytes(512)
+        home = PLACE / "home"
+        studio, store_of_ollama = home / ".lmstudio/models/a/b", home / ".ollama/models"
+        for folder in (studio, store_of_ollama / "blobs", store_of_ollama / "manifests/registry.ollama.ai/library/tiny", home / "Downloads"):
+            folder.mkdir(parents=True)
+        (studio / "Nice-4B-Q4.gguf").write_bytes(model("qwen3"))
+        (studio / "mmproj-Nice.gguf").write_bytes(model("clip", "mmproj"))
+        (store_of_ollama / "blobs/sha256-1").write_bytes(model("llama"))
+        (store_of_ollama / "manifests/registry.ollama.ai/library/tiny/latest").write_text(json.dumps({"layers": [{"mediaType": "application/vnd.ollama.image.model", "digest": "sha256:1"}]}))
+        (home / "Downloads/broken.gguf").write_bytes(b"GGUF123")
+        (home / "Downloads/words.gguf").write_bytes(model("bert"))
+        before = {key: os.environ.get(key) for key in ("HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME")}
+        for key in before:
+            os.environ.pop(key, None)
+        os.environ["HOME"] = str(home)
+        old = found.running, found.understands, runtime.llama_installed
+        found.running, found.understands, runtime.llama_installed = lambda: [], lambda arch: True, lambda: {"flavour": "cpu"}
+        try:
+            seen = {item["name"]: item for item in found.look(True)}
+            self.assertEqual(set(seen), {"Nice-4B-Q4", "tiny:latest"})
+            self.assertTrue(seen["Nice-4B-Q4"]["eyes"].endswith("mmproj-Nice.gguf"))
+            made = found.use(seen["tiny:latest"]["id"])
+            self.assertEqual((made["name"], made["own"]), ("tiny:latest", False))
+            self.assertEqual([item["name"] for item in found.look()], ["Nice-4B-Q4"])
+            hub.remove(made["id"])
+            self.assertTrue((store_of_ollama / "blobs/sha256-1").exists())
+        finally:
+            found.running, found.understands, runtime.llama_installed = old
+            for key, value in before.items():
+                os.environ.pop(key, None) if value is None else os.environ.__setitem__(key, value)
+
+    def test_old_parts_are_noticed(self):
+        old = runtime.llama_installed, runtime.speech_version, runtime.diffusion_version
+        runtime.llama_installed, runtime.speech_version, runtime.diffusion_version = lambda: {"flavour": "cpu", "tag": "b1000"}, lambda: "1.0", lambda: runtime.DIFFUSION[1]
+        try:
+            states = {item["id"]: item["state"] for item in updates.parts()}
+            self.assertEqual(states, {"engine": "old", "image": "ok", "speech": "old"})
+            self.assertEqual(updates.waiting(), 2)
+        finally:
+            runtime.llama_installed, runtime.speech_version, runtime.diffusion_version = old
 
 
 class ModelTests(Base):

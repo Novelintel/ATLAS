@@ -10,8 +10,9 @@ from . import choice, number, tool
 from .files import locate
 
 
-def page_text(page, start=0):
-    look = page.look(int(start or 0))
+def page_text(page, start=0, visible=False):
+    look = page.look(int(start or 0), visible=visible)
+    start = look["from"]
     items = "\n".join(look["items"]) or "nothing to click"
     more = f"\n[the text continues, use browser_act with action read and start={int(start or 0) + 5000}]" if look["length"] > int(start or 0) + 5000 else ""
     place = f"scrolled {round(100 * look['top'] / max(1, look['height'] - look['view']))}%" if look["height"] > look["view"] + 40 else "whole page visible"
@@ -31,7 +32,7 @@ def browser_open(run, url):
         return page_text(page)
 
 
-@tool("browser_act", "Do something on the open web page. Use the element numbers from the last look.", {
+@tool("browser_act", "Do something on the open web page. Use the element numbers from the last look. To send a picture or file, for example for a reverse image search, use upload on the file field or directly on the upload button. Never click such a button, it opens a window you cannot use.", {
     "action": choice("What to do", "click", "type", "press", "scroll", "back", "read", "screenshot", "upload"), "element?": number("Element number for click, type and upload", 1),
     "text?": "Text to type, option to choose, key to press (enter, tab, escape), up or down for scroll, file path for upload", "submit?": {"type": "boolean", "description": "Press enter after typing"}, "start?": number("Text position for read", 0),
 }, "browser", lambda a: {"click": "clicking on the page", "type": "typing on the page", "read": "reading the page", "scroll": "scrolling the page", "screenshot": "looking at the page"}.get(a.get("action"), "using the browser"))
@@ -60,16 +61,18 @@ def browser_act(run, action, element=None, text="", submit=False, start=0):
             page.press(text or "enter")
         elif action == "scroll":
             page.scroll(text or "down")
+            return page_text(page, start, not start)
         elif action == "back":
             page.back()
         elif action == "upload":
             target = locate(run, text)
             require(run, "browser", f"Upload {target.name} to {site(page.driver.run('location.href'))}")
             require(run, "files_read", f"Upload {target.name}")
-            page.driver.upload(int(element), str(target))
+            page.upload(element, str(target))
+            return f"{target.name} was handed to the page. If nothing happened, press the search or send button there.\n" + page_text(page, start)
         elif action == "screenshot":
             shot = paths.MEDIA / f"screen-page-{new_id()}.png"
-            shot.write_bytes(page.driver.shot())
+            shot.write_bytes(page.shot())
             return {"text": "Screenshot of the page", "images": [str(shot)]}
         return page_text(page, start)
 

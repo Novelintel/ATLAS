@@ -434,6 +434,16 @@ def recall_relevant(home, query, budget=4500):
     return "\n\n".join(parts)
 
 
+def lately(home, count=14, days=3):
+    first = time.strftime("%Y-%m-%d", time.localtime(time.time() - (days - 1) * 86400))
+    lines = []
+    for layer in home.layers():
+        for note in layer.notes():
+            if note["section"] == "Logs" and note["title"] >= first:
+                lines += [f"{note['title']} {line[2:]}" for line in note["body"].splitlines() if line.startswith("- ") and "Problem while" not in line]
+    return "\n".join(line[:190] for line in sorted(set(lines))[-count:])
+
+
 def backup(brain):
     folder = paths.BACKUPS / paths.safe_name(brain.key.replace(":", "-"))
     folder.mkdir(parents=True, exist_ok=True)

@@ -1,15 +1,17 @@
-import { S, on, api, run, upload, chooseFile, h, fill, icon, button, iconButton, toggle, segment, face, toast, dialog, ask, field, compact, set, bytes, bot, fire } from "./core.js";
+import { S, on, api, run, upload, chooseFile, h, fill, icon, button, iconButton, toggle, segment, face, toast, dialog, ask, field, compact, set, bytes, bot } from "./core.js";
 import { copyText } from "./markdown.js";
-import { voicePicker } from "./profile.js";
+import { voicePicker, reachable } from "./profile.js";
 import { jobBar } from "./models.js";
+import { changesList } from "./undo.js";
+import { needVoice } from "./call.js";
 
-const PARTS = [["you", "You", "user"], ["look", "Appearance", "sliders"], ["models", "Models", "models"], ["voice", "Voice", "speaker"], ["safety", "Safety", "shield"], ["notify", "Notifications and start", "bell"], ["internet", "Internet", "online"], ["more", "Optional features", "flask"], ["plugins", "Plugins", "puzzle"], ["usage", "Usage", "chart"], ["problems", "Problems", "warn"], ["about", "About", "info"]];
+const PARTS = [["you", "You", "user"], ["look", "Appearance", "sliders"], ["models", "Models", "models"], ["voice", "Voice", "speaker"], ["quick", "Quick access", "bolt"], ["safety", "Safety", "shield"], ["notify", "Notifications and start", "bell"], ["updates", "Updates", "refresh"], ["internet", "Internet", "online"], ["more", "Optional features", "flask"], ["plugins", "Plugins", "puzzle"], ["usage", "Usage", "chart"], ["problems", "Problems", "warn"], ["about", "About", "info"]];
 const line = (name, about, control) => h("div", { class: "item" }, h("div", { class: "grow" }, h("b", {}, name), about && h("p", { class: "small" }, about)), control);
 const flag = (key, name, about) => line(name, about, toggle(S.settings[key], value => set({ [key]: value }), name));
 
 export function settingsView(root, part = "you") {
   const body = h("div", { class: "inner" });
-  root.append(h("nav", { class: "side-tabs", "aria-label": "Settings" }, h("h1", {}, "Settings"), PARTS.map(([key, name, mark]) => h("a", { class: `nav ${key === part ? "on" : ""}`, href: `#/settings/${key}` }, icon(mark), h("span", {}, name)))), h("div", { class: "page" }, body));
+  root.append(h("nav", { class: "side-tabs", "aria-label": "Settings" }, h("h1", {}, "Settings"), PARTS.map(([key, name, mark]) => h("a", { class: `nav ${key === part ? "on" : ""}`, href: `#/settings/${key}` }, icon(mark), h("span", {}, name), key === "updates" && S.updates > 0 && h("span", { class: "badge quiet" }, S.updates)))), h("div", { class: "page" }, body));
   const stops = [];
   const title = (name, about) => h("div", { class: "head" }, h("div", {}, h("h1", {}, name), about && h("p", {}, about)));
   const list = (...rows) => h("div", { class: "list" }, rows);
@@ -46,15 +48,96 @@ export function settingsView(root, part = "you") {
       stops.push(on("job", draw), on("voice", draw));
       fill(body, title("Voice"), status, voicePicker(S.settings.voice, S.settings.voice_speed, set), h("p", { class: "small faint" }, "This voice is used for new bots. Each bot can have its own in its profile."), list(line("Sound output", "Where calls, reading aloud and sounds are played. If the device is not connected, ATLAS uses the system default. Videos in a chat follow after a restart of ATLAS.", speakers), line("Microphone", "", microphones), line("Speech recognition", "", select("speech_model", [["", "Automatic"], ...S.voice.ears.map(item => [item.id, item.name])])), line("Pause before a bot answers", "How long you can pause in a call.", select("call_wait", [[0.35, "Short"], [0.55, "Normal"], [0.9, "Long"], [1.4, "Very long"]], true)), flag("echo_cancel", "Remove echo", "So that a bot does not hear itself over loudspeakers.")));
     },
+    quick() {
+      const box = h("div", { class: "stack", style: "gap:22px" });
+      let now = null;
+      const words = keys => [...keys.matchAll(/<(\w+)>/g)].map(found => found[1]).concat(keys.replace(/<\w+>/g, "")).map(part => ({ Control: "Ctrl", space: "Space" }[part] || (part.length === 1 ? part.toUpperCase() : part))).join(" + ");
+      const recorder = () => {
+        const node = button(words(S.settings.quick_keys), { kind: "tiny keys", title: "Click, then press the new combination" });
+        const stop = () => { node.classList.remove("on"); node.textContent = words(S.settings.quick_keys); document.removeEventListener("keydown", take, true); node.removeEventListener("blur", stop); };
+        const take = async event => {
+          event.preventDefault(); event.stopPropagation();
+          if (["Control", "Alt", "Shift", "Meta", "OS", "Super"].includes(event.key)) return;
+          if (event.key === "Escape") return stop();
+          const name = /^Key[A-Z]$/.test(event.code) ? event.code[3].toLowerCase() : /^Digit\d$/.test(event.code) ? event.code[5] : event.code === "Space" ? "space" : /^F\d+$/.test(event.key) ? event.key : "";
+          if (!name) return toast("Use a letter, a number, Space or an F key", "error");
+          const keys = [["ctrlKey", "Control"], ["altKey", "Alt"], ["shiftKey", "Shift"], ["metaKey", "Super"]].filter(([key]) => event[key]).map(([, word]) => `<${word}>`).join("") + name;
+          await run("quick.keys", { on: true, keys });
+          stop();
+        };
+        node.onclick = () => { node.classList.add("on"); node.textContent = "Press the keys"; document.addEventListener("keydown", take, true); node.addEventListener("blur", stop); };
+        return node;
+      };
+      const draw = () => {
+        if (!now) return;
+        const job = S.jobs.get("wake"), on = S.settings.wake;
+        const state = !on ? "" : job?.state === "running" ? "" : now.wake.state === "listening" ? `Listening for ${now.wake.heard.map(name => `“Hey ${name}”`).join(", ")}.` : now.wake.state === "paused" ? "Paused during calls and dictation." : now.wake.problem || "Starting.";
+        fill(box,
+          h("section", {}, h("h3", { class: "group-name" }, "Quick bar"), list(
+            now.possible ? line("Open with a shortcut", "A small field over whatever you are doing. Type or speak, get an answer, and it is gone again. Works from every program while ATLAS runs.", h("div", { class: "row" }, S.settings.quick && recorder(), toggle(S.settings.quick, value => run("quick.keys", { on: value }), "Quick bar shortcut")))
+              : line("Open with a shortcut", h("span", {}, "Add a shortcut for this command in the keyboard settings of your desktop: ", h("span", { class: "mono" }, now.command)), iconButton("copy", "Copy", () => { copyText(now.command); toast("Copied"); }, "tiny")),
+            line("Try it", S.settings.desktop ? "The eye in the bar lets your bot look at your screen, for example to explain an error message." : "To let it look at your screen, for example to explain an error message, switch on “See and control the desktop” under Safety.", button("Open", { kind: "tiny", icon: "bolt", click: () => run("quick.open") })))),
+          h("section", {}, h("h3", { class: "group-name" }, "Wake word"), list(
+            line("Say “Hey” and the name of a bot", "The bot answers with its voice, also when the ATLAS window is closed. After ten quiet seconds it stops listening.", toggle(on, async value => { if (value && !await needVoice()) return undefined; const done = await set({ wake: value }); setTimeout(load, 700); return done; }, "Wake word")),
+            on && line("Sensitivity", "High hears you from further away, but may react by mistake.", select("wake_level", [["low", "Low"], ["normal", "Normal"], ["high", "High"]]))),
+            job && job.state !== "done" && jobBar(job),
+            on && state && h("p", { class: "note" }, icon(now.wake.state === "listening" ? "ear" : "info"), state),
+            on && now.wake.deaf.length > 0 && h("p", { class: "note" }, icon("warn"), `Cannot be called because of the name: ${now.wake.deaf.join(", ")}. Use letters from A to Z. English sounding names work best.`),
+            h("p", { class: "note" }, icon("shield"), h("span", {}, `The microphone stays on for this, so your system shows its microphone symbol all the time. A small model on this computer only listens for the names. Nothing is recorded, saved or sent.${now.wake.ready ? "" : ` It is a one-time download of ${bytes(now.wake.size)}.`}`))),
+          h("section", {}, h("h3", { class: "group-name" }, "In the background"), h("p", { class: "small soft", style: "margin-bottom:9px" }, "Both only work while ATLAS is running. With this switch it always is."), reachable()));
+      };
+      const load = async () => { now = await run("quick") || now; draw(); };
+      fill(body, title("Quick access", "Reach your bots without opening ATLAS."), box);
+      load();
+      stops.push(on("settings", load), on("wake", load), on("job", event => { if (event.job.key === "wake") event.job.state === "running" ? draw() : load(); }), on("bots", load));
+    },
     safety() {
       const desktop = h("div", {});
       const show = () => fill(desktop, toggle(S.settings.desktop, value => run(value ? "desktop.allow" : "desktop.forbid"), "See and control the desktop"));
       show();
       stops.push(on("settings", show));
-      fill(body, title("Safety", "What each bot may do is set in its profile under Permissions."), list(line("Payments", "Let bots buy, order or send money. Every single payment still needs your OK. Recognising payments is not perfect, so keep an eye on bots that use shops or banks.", toggle(S.settings.payments, async value => { if (value && !await ask("Switch on payments", "Bots can then use shops, banks and payment pages. ATLAS asks before each step it recognises as a payment. Only switch this on if you need it.", "Switch on")) return undefined; return set({ payments: value }); }, "Payments")), line("See and control the desktop", "For apps that have no other way in. When you switch it on, your system asks once. When it is off, no bot can look at the screen or use mouse and keyboard. Bots can still read websites in their own browser and start apps.", desktop), flag("smooth_mouse", "Visible mouse movement", "The pointer glides instead of jumping when a bot controls the desktop."), flag("human_typing", "Natural typing", "Bots type letter by letter with small pauses, on websites in their browser and on the desktop. Long texts are filled in quickly."), flag("auto_resume", "Resume failed tasks", "If something other than you interrupts a task, ATLAS starts it again."), line("Browser for bots", "Bots use their own profile, separate from yours.", select("browser", [["", "Automatic"], ["firefox", "Firefox"], ["chromium", "Chromium or Chrome"]]))));
+      fill(body, title("Safety", "What each bot may do is set in its profile under Permissions."), list(line("Payments", "Let bots buy, order or send money. Every single payment still needs your OK. Recognising payments is not perfect, so keep an eye on bots that use shops or banks.", toggle(S.settings.payments, async value => { if (value && !await ask("Switch on payments", "Bots can then use shops, banks and payment pages. ATLAS asks before each step it recognises as a payment. Only switch this on if you need it.", "Switch on")) return undefined; return set({ payments: value }); }, "Payments")), line("See and control the desktop", "For apps that have no other way in. When you switch it on, your system asks once. When it is off, no bot can look at the screen or use mouse and keyboard. Bots can still read websites in their own browser and start apps.", desktop), flag("smooth_mouse", "Visible mouse movement", "The pointer glides instead of jumping when a bot controls the desktop."), flag("human_typing", "Natural typing", "Bots type letter by letter with small pauses, on websites in their browser and on the desktop. Long texts are filled in quickly."), flag("show_browsing", "Show what a bot reads", "Marks the part of a page a bot is reading or clicking in its browser window, and follows it. Only for you to watch, it does not slow the bot down."), line("Files changed by bots", "See what your bots created, changed, moved or deleted in the last days, and undo it.", button("Show", { icon: "undo", kind: "tiny", click: () => changesList() })), flag("auto_resume", "Resume failed tasks", "If something other than you interrupts a task, ATLAS starts it again."), line("Browser for bots", "Bots use their own profile, separate from yours.", select("browser", [["", "Automatic"], ["firefox", "Firefox"], ["chromium", "Chromium or Chrome"]]))));
     },
     notify() {
-      fill(body, title("Notifications and start"), list(flag("notify", "Notifications", "A message when a bot is done or needs you while ATLAS is minimised."), flag("notify_sound", "Sound"), flag("autostart", "Start after login", "ATLAS starts in the background so that routines and messages work."), flag("keep_running", "Keep running when the window is closed", "Open ATLAS again from the app menu.")));
+      const always = h("div", {});
+      const show = () => fill(always, reachable());
+      show();
+      stops.push(on("settings", show));
+      fill(body, title("Notifications and start"), always, list(flag("notify", "Notifications", "A message when a bot is done or needs you while ATLAS is minimised."), flag("notify_sound", "Sound"), flag("autostart", "Start after login", "ATLAS starts in the background so that routines and messages work."), flag("keep_running", "Keep running when the window is closed", "Open ATLAS again from the app menu.")));
+    },
+    updates() {
+      const box = h("div", { class: "stack", style: "gap:22px" });
+      let now = null, looking = false;
+      const states = { ok: ["Up to date", "good"], old: ["Update needed", "warn"], missing: ["Missing", "bad"], unused: ["Not used yet", ""] };
+      const row = item => {
+        const [word, tone] = item.busy ? ["Working", "accent"] : item.system && item.state === "ok" ? ["Installed", "good"] : states[item.state];
+        const version = item.have && item.need && item.have !== item.need ? `Installed: ${item.have}. ATLAS needs ${item.need}` : item.have ? `Version ${item.have}` : item.need && item.state !== "unused" ? `ATLAS needs ${item.need}` : "";
+        return h("div", { class: "item" }, h("div", { class: "grow" }, h("b", {}, item.name), h("p", { class: "small" }, [item.about, version].filter(Boolean).join(". ")), item.command && h("p", { class: "small row" }, h("span", { class: "mono" }, item.command), iconButton("copy", "Copy", () => { copyText(item.command); toast("Copied. Paste it into a terminal"); }, "tiny"))), h("span", { class: `tag ${tone}` }, word), !item.system && !item.busy && ["old", "missing"].includes(item.state) && button(item.state === "old" ? "Update" : "Install", { kind: "tiny main", icon: "download", click: () => install(item.id) }));
+      };
+      const draw = () => {
+        if (!now) return;
+        const open = now.parts.filter(item => !item.system && !item.busy && ["old", "missing"].includes(item.state)), fresh = now.models.filter(item => item.update > 0);
+        const newer = now.parts.find(item => item.newer);
+        S.updates = open.length;
+        fill(box, [...S.jobs.values()].filter(job => ["engine", "image-engine", "voice"].includes(job.key) && job.state !== "done").map(jobBar),
+          h("div", { class: "row wrap" }, h("p", { class: "grow soft", style: "margin:0" }, open.length ? `${open.length} part${open.length === 1 ? "" : "s"} should be updated.` : "Every part has the version that ATLAS needs."), open.length > 1 && button("Update everything", { kind: "tiny main", icon: "download", click: () => open.forEach(item => install(item.id)) }), button(looking ? "Checking" : "Check online", { kind: "tiny", icon: "refresh", disabled: looking || !now.online, title: "Asks Hugging Face and GitHub for newer versions", click: check })),
+          h("section", {}, h("h3", { class: "group-name" }, "What ATLAS relies on"), list(now.parts.map(row))),
+          newer && h("p", { class: "note" }, icon("info"), h("span", { class: "grow" }, `A newer chat engine than the tested one is out: ${newer.newer}. You only need it if a new model does not start.`), button("Try it", { kind: "tiny", click: () => run("engine.update", { latest: true }) })),
+          now.models.length > 0 && h("section", {}, h("h3", { class: "group-name" }, "Models"), list(now.models.map(item => line(item.name, item.update ? `A newer version is out, ${bytes(item.update)}` : item.known ? "No newer version is known. Check online to look for one" : "Added from a file on this computer, so ATLAS cannot look for updates", item.update > 0 && S.jobs.get(`model:${item.id}`)?.state !== "running" && button("Update", { kind: "tiny main", icon: "download", click: () => run("model.update", { id: item.id }) }))))));
+      };
+      const load = async () => { now = await api("updates").catch(() => now); draw(); };
+      const install = async id => { await run("updates.install", { id }); load(); };
+      async function check() {
+        looking = true; draw();
+        const found = await run("updates.check");
+        looking = false;
+        if (found) { now = found; toast(found.models.some(item => item.update > 0) || found.parts.some(item => item.newer) ? "Newer versions were found" : "Everything is up to date"); }
+        draw();
+      }
+      fill(box, h("p", { class: "soft" }, "Looking at the installed parts"));
+      fill(body, title("Updates", "ATLAS uses other free programs and keeps the versions it was tested with. It only goes online when you press a button here."), box);
+      load();
+      stops.push(on("job", event => { event.job.state === "running" ? draw() : load(); }), on("models", load));
     },
     internet() {
       const box = h("div", { class: "stack", style: "gap:22px" });

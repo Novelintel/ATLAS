@@ -106,7 +106,7 @@ def recorder(target=None):
 
 def player(rate, target=None):
     return tool(
-        ["pw-play", "--raw", "--rate", str(rate), "--channels", "1", "--format", "s16", "--latency", "40ms"],
+        ["pw-play", "--raw", "--rate", str(rate), "--channels", "1", "--format", "s16", "--latency", "40ms", "--media-role", "Accessibility"],
         ["pacat", "--playback", "--raw", f"--rate={rate}", "--channels=1", "--format=s16le", "--latency-msec=40", "--client-name=ATLAS"],
         ["aplay", "-q", "-t", "raw", "-f", "S16_LE", "-r", str(rate), "-c", "1"], target)
 

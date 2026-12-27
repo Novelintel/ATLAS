@@ -1,11 +1,31 @@
-import { S, on, api, run, upload, chooseFile, h, fill, icon, button, iconButton, toggle, face, orbit, toast, dialog, ask, menu, field, ago, clock, bot, chatOf, modelFor, modelOf, go, bytes, set } from "./core.js";
+import { S, on, api, run, upload, chooseFile, h, fill, icon, button, iconButton, toggle, face, orbit, toast, dialog, ask, menu, clock, bot, chatOf, modelFor, go, bytes, set } from "./core.js";
 import { markdown, copyText } from "./markdown.js";
 import { createBot } from "./profile.js";
 import { startCall, callMenu, needVoice } from "./call.js";
+import { changesCard } from "./undo.js";
+import { teachDialog } from "./teach.js";
 
 const drafts = new Map();
 const playing = new Set();
 const opened = new Set();
+const unfolded = new Set();
+const follower = chat => chat?.next && chat.next !== chat.id ? chatOf(chat.next) : null;
+
+function newest(chat) {
+  for (let count = 0; count < 200 && follower(chat); count++) chat = follower(chat);
+  return chat;
+}
+
+function earlier(chat) {
+  const found = [];
+  while (found.length < 200) {
+    const before = chatOf(chat.from);
+    if (!before || before.next !== chat.id || found.includes(before)) break;
+    found.push(before);
+    chat = before;
+  }
+  return found;
+}
 
 export function chatView(root, kind, identity) {
   const stops = [];
@@ -16,7 +36,7 @@ export function chatView(root, kind, identity) {
   if (kind === "new") who = bot(identity);
   else if (identity) { chat = chatOf(identity); who = bot(chat?.bot_id); }
   if (!who && !chat) {
-    const last = chatOf(S.settings.last_chat);
+    const last = newest(chatOf(S.settings.last_chat));
     if (!identity && last && !last.archived) return go(`/chat/${last.id}`), () => {};
     who = bot(S.settings.last_bot) || S.bots[0];
   }
@@ -41,6 +61,15 @@ function botList(root, current, chat) {
   };
   if (current) opened.add(current.id);
 
+  function parts(item) {
+    const before = earlier(item);
+    if (!before.length || found) return null;
+    const open = unfolded.has(before[before.length - 1].id) || before.some(entry => entry.id === chat?.id);
+    return h("div", { class: "chat-parts" },
+      h("button", { type: "button", class: `small faint row ${open ? "open" : ""}`, "aria-expanded": String(open), onclick: () => { const key = before[before.length - 1].id; unfolded.has(key) ? unfolded.delete(key) : unfolded.add(key); draw(); } }, icon("next"), h("span", {}, `${before.length} earlier part${before.length === 1 ? "" : "s"}`)),
+      open && before.map(line));
+  }
+
   function line(item) {
     const working = S.runs.has(item.id);
     const mark = item.kind === "channel" ? "send" : item.kind === "task" ? "tasks" : null;
@@ -54,7 +83,7 @@ function botList(root, current, chat) {
     const place = body.scrollTop;
     fill(body);
     for (const item of S.bots) {
-      const mine = S.chats.filter(entry => entry.bot_id === item.id && !!entry.archived === archived && !entry.next && (!found || found.has(entry.id)));
+      const mine = S.chats.filter(entry => entry.bot_id === item.id && !!entry.archived === archived && (found ? found.has(entry.id) : !follower(entry)));
       if ((found || archived) && !mine.length) continue;
       const open = found || archived || opened.has(item.id);
       const busy = [...S.runs.values()].some(entry => entry.bot_id === item.id);
@@ -67,7 +96,7 @@ function botList(root, current, chat) {
             go(next ? `/chat/${next.id}` : `/new/${item.id}`);
           } }, face(item, 32), h("span", { class: "grow cut" }, h("b", {}, item.name), h("small", { class: "cut" }, busy ? "working" : item.bio || `${mine.length} chat${mine.length === 1 ? "" : "s"}`)), busy && h("span", { class: "dot live" })),
           iconButton("plus", `New chat with ${item.name}`, () => go(`/new/${item.id}`), "tiny")),
-        open && h("div", { class: "chat-lines" }, mine.length ? mine.slice(0, 80).map(line) : h("span", { class: "small faint none" }, archived ? "Nothing archived" : "No chats yet"))));
+        open && h("div", { class: "chat-lines" }, mine.length ? mine.slice(0, 80).flatMap(entry => [line(entry), parts(entry)].filter(Boolean)) : h("span", { class: "small faint none" }, archived ? "Nothing archived" : "No chats yet"))));
     }
     if (!body.children.length) body.append(h("p", { class: "small faint none" }, found ? "Nothing found" : archived ? "No archived chats" : "No bots yet"));
     fill(old, icon(archived ? "back" : "archive"), h("span", {}, archived ? "Back to chats" : "Archived chats"));
@@ -99,7 +128,7 @@ function chatMenu(anchor, item, current) {
 
 function conversation(root, who, chat) {
   const stops = [];
-  const wanted = { memory: true, thinking: true, effort: who.effort || "medium", model: "" };
+  const wanted = { memory: true, watch: false, thinking: true, effort: who.effort || "medium", model: "" };
   const option = key => chat ? (chat[key] ?? wanted[key]) : wanted[key];
   const scroll = h("div", { class: "scroll" });
   const thread = h("div", { class: "thread" });
@@ -130,10 +159,19 @@ function conversation(root, who, chat) {
   const plus = iconButton("plus", "Add files or images", async () => attach(await chooseFile("", true)));
   const levels = h("div", { class: "levels" }, Array.from({ length: 28 }, () => h("i")));
   const options = h("div", { class: "options" });
+  const closed = h("div", { class: "continued row" });
   const composer = h("div", { class: "composer" }, files, h("div", { class: "line" }, plus, input, levels, micro, send), options);
   const key = chat?.id || `new:${who.id}`;
   let attached = drafts.get(key)?.attached || [];
   input.value = drafts.get(key)?.text || "";
+
+  function passed() {
+    const latest = chat && newest(chat);
+    const over = !!latest && latest.id !== chat.id;
+    composer.hidden = over;
+    closed.hidden = !over;
+    if (over) fill(closed, icon("info"), h("span", { class: "grow soft" }, S.runs.has(latest.id) ? `This part is full. ${who.name} is working in the newest part.` : "This part is full. The conversation goes on in the newest part."), S.runs.has(latest.id) && h("span", { class: "dot live" }), button("Open it", { kind: "tiny main", click: () => go(`/chat/${latest.id}`) }));
+  }
 
   function tools() {
     title.textContent = chat?.title || "New chat";
@@ -146,6 +184,8 @@ function conversation(root, who, chat) {
       h("button", { type: "button", class: "chip", onclick: event => pickModel(event.currentTarget) }, icon("models"), h("span", { class: "cut" }, model?.name || "Choose a model"), icon("down")),
       h("button", { type: "button", class: "chip", onclick: event => menu(event.currentTarget, S.effort.map(item => ({ name: item.name, about: { low: "Fast answers", medium: "Good for most things", high: "Thinks longer and works through more steps", max: "Takes as long as it needs" }[item.id], on: item.id === option("effort"), run: () => change({ effort: item.id }) }))) }, icon("sliders"), h("span", {}, `${S.effort.find(item => item.id === option("effort"))?.name || "Medium"} effort`), icon("down")),
       h("button", { type: "button", class: `chip ${option("thinking") ? "on" : ""}`, "aria-pressed": String(!!option("thinking")), onclick: () => change({ thinking: !option("thinking") }) }, icon("spark"), h("span", {}, option("thinking") ? "Thinking on" : "Thinking off")),
+      h("button", { type: "button", class: `chip ${option("watch") ? "on" : ""}`, "aria-pressed": String(!!option("watch")), title: option("watch") ? `${who.name} works visibly: folders and files open on your screen and every step can be followed` : `${who.name} takes the quickest way in the background. Switch this on to watch every step on your screen`, onclick: () => change({ watch: !option("watch") }) }, icon("eye"), h("span", {}, option("watch") ? "Showing steps" : "Show steps")),
+      h("button", { type: "button", class: "chip", title: `Show ${who.name} a task once, and it remembers the steps`, onclick: () => teachDialog(who.id) }, icon("teach"), h("span", {}, "Teach")),
       chat && h("span", { class: "speed small faint num", ref: node => { speed = node; } }));
   }
 
@@ -322,6 +362,13 @@ function conversation(root, who, chat) {
       thread.append(h("div", { class: `mark ${row.role}` }, icon(row.role === "error" ? "warn" : row.content.startsWith("Call") ? "phone" : "info"), h("span", {}, row.content), row.link && button("Open", { kind: "tiny plain", click: () => go(`/chat/${row.link}`) })));
       return;
     }
+    if (row.role === "changes") {
+      seen.set(row.id, null);
+      const card = changesCard(row);
+      stops.push(card.stop);
+      open(false).body.append(card.node);
+      return;
+    }
     if (row.role === "tool") {
       seen.set(row.id, null);
       const place = open(false);
@@ -397,11 +444,12 @@ function conversation(root, who, chat) {
 
   function welcome() {
     fill(thread, h("div", { class: "hello" }, face(who, 76), h("h1", {}, who.name), h("p", { class: "soft" }, who.bio || "Ask something or give a task. Files, apps and the browser are all within reach."),
-      h("div", { class: "ideas" }, ["What can you do for me?", "Tidy up my Downloads folder and tell me your plan first", "Research a topic on the web and write a summary file"].map(text => h("button", { type: "button", onclick: () => { input.value = text; grow(); input.focus(); } }, text)))));
+      h("div", { class: "ideas" }, (S.starters.find(item => item.id === who.starter)?.ideas || ["What can you do for me?", "Tidy up my Downloads folder and tell me your plan first", "Research a topic on the web and write a summary file"]).map(text => h("button", { type: "button", onclick: () => { input.value = text; grow(); input.focus(); } }, text)))));
   }
 
-  fill(root, header, scroll, h("div", { class: "foot" }, jump, approvals, composer));
+  fill(root, header, scroll, h("div", { class: "foot" }, jump, approvals, closed, composer));
   scroll.append(thread, status);
+  passed();
   tools();
   showFiles();
   requestAnimationFrame(grow);
@@ -434,14 +482,19 @@ function conversation(root, who, chat) {
         if (event.state === "idle") { queued.forEach(item => item.node.remove()); queued = []; if (speed) speed.textContent = S.engine.speed ? `${S.engine.speed} words per second`.replace("words", "tokens") : ""; }
       })),
       on("queued", mine(event => { const node = h("article", { class: "turn own wait" }, h("div", { class: "body" }, h("div", { class: "bubble" }, event.text), h("small", { class: "faint" }, `${who.name} reads this after the current step`))); queued.push({ text: event.text, node }); thread.append(node); stick(true); })),
-      on("continued", mine(event => { toast(`The context was full. ${who.name} continues in a new chat.`); go(`/chat/${event.next}`); })),
+      on("continued", mine(event => {
+        drafts.set(event.chat.id, { text: input.value, attached: attached.filter(item => item.done) });
+        input.value = "";
+        attached = [];
+        go(`/chat/${event.chat.id}`);
+      })),
       on("approvals", asks),
     );
     api("chat.messages", { chat_id: chat.id }).then(result => {
       chat = result.chat || chat;
       if (!result.messages.length && !result.run) welcome();
       result.messages.forEach(show);
-      if (result.run) { if (result.run.live) live = { text: result.run.live.text, think: result.run.live.think }; indicate(result.run); flow(); }
+      if (result.run) { S.runs.set(chat.id, result.run); state(); if (result.run.live) live = { text: result.run.live.text, think: result.run.live.think }; indicate(result.run); flow(); }
       ready = true;
       early.forEach(work => work());
       asks();
@@ -454,7 +507,8 @@ function conversation(root, who, chat) {
     on("mic", event => { if (!recording) return; const bars = levels.children; for (let place = 0; place < bars.length - 1; place++) bars[place].style.height = bars[place + 1].style.height; bars[bars.length - 1].style.height = `${8 + Math.min(1, event.level * 1.6) * 92}%`; }),
     on("aloud", event => { event.playing ? playing.add(event.key) : playing.delete(event.key); const node = root.querySelector(`[data-read="${CSS.escape(event.key)}"]`); if (node) { fill(node, icon(event.playing ? "stop" : "speaker")); node.classList.toggle("on", event.playing); } }),
     on("bots", () => { who = bot(who.id) || who; }),
-    on("chats", () => { const next = chat && chatOf(chat.id); if (next) { chat = next; title.textContent = chat.title; } }),
+    on("chats", () => { const next = chat && chatOf(chat.id); if (next) { const watched = chat.watch; chat = next; title.textContent = chat.title; passed(); if (!!watched !== !!chat.watch) tools(); } }),
+    on("run", passed),
     on("models", tools), on("settings", tools),
     () => { if (recording) run("dictation.stop", { use: false }); drafts.set(key, { text: input.value, attached: attached.filter(item => item.done) }); });
   return () => stops.forEach(stop => stop());

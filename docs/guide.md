@@ -4,6 +4,28 @@
 
 Press **+** next to Bots to create one. Click its picture or name in the chat to open the profile with persona, Second Brain, apps, accounts, messaging, routines and permissions.
 
+A new bot can be empty, or one of eight ready-made ones: everyday helper, study helper, file organizer, news scout, writing partner, coding partner, computer doctor and planner. They come with a persona, fitting permissions and a few ideas. You can change everything later.
+
+## Quick bar
+
+The quick bar is a small field over whatever you are doing. Switch on its shortcut under Settings, **Quick access**. Ctrl Alt Space is suggested, and a click on it records another one.
+
+- Type a question and press Enter. The answer appears below. Questions within a quarter of an hour stay in the same chat, which you can open in ATLAS
+- The microphone lets you speak instead of typing
+- The eye lets the bot look at your screen once, for example at an error message. The bar itself is not in the picture. This needs **See and control the desktop** under Safety and a model that sees images
+- The picture on the left chooses the bot
+- Esc closes the bar. A bot that is still working goes on
+
+On desktops other than GNOME, Settings shows a command that you add in the keyboard settings of your system.
+
+## Wake word
+
+Switch it on under Settings, **Quick access**, and say "Hey" and the name of a bot, then your question in the same breath: "Hey Fred, what is on my list today?" A short sound tells you that it listens. You can go on talking, and after ten quiet seconds the bot hangs up.
+
+A small model on your computer listens for the names and nothing else. Nothing is recorded, saved or sent. Because the microphone stays on, your system shows its microphone symbol all the time. If the bot does not react, set the sensitivity to High. If it reacts by mistake, set it to Low.
+
+Both only work while ATLAS runs. **Always reachable** on the same page keeps it running without the window.
+
 ## Permissions
 
 | Level | Meaning |
@@ -34,11 +56,45 @@ The menu **⋯** of a Second Brain has backup, restore, export and import. The l
 
 A bot reads a website in its own browser window: ATLAS asks the browser for the text of the page and a numbered list of its buttons and fields. That is faster and more exact than a picture. A screenshot is only used when a page consists of pictures.
 
+While a bot reads, a coloured mark moves over the text in its browser window, and buttons and fields light up when the bot uses them. The bot gets the text at once, and the mark goes over the same text at a speed you can follow. It ends when the bot starts to answer, does the next step or is stopped. It does not slow the bot down, and you can switch it off under Settings, Safety.
+
+A bot can send a picture or another file to a website, for example for a reverse image search. Tell it which file and which website. Only use pictures of people if you are allowed to.
+
 **See and control the desktop** under Settings, Safety is for apps without another way in. There the bot reads the names of buttons and fields first, and uses screenshots where an app does not offer them, which needs a model that sees images. Websites still go through the browser.
+
+With it a bot can do what you do with mouse and keyboard:
+
+- Click, double click, right click, hold keys while clicking, drag, draw along several points, scroll in every direction, press shortcuts one after the other, type, select and copy text
+- Bring a window to the front, maximize, minimize, restore and close it, put it on the left, right, top or bottom half, move it, stretch it to an exact place, and switch workspaces
+- Enlarge a part of the screen, so that it hits small buttons, and wait until something appears
+
+The pointer takes one straight way to its goal and presses only there. After every step ATLAS compares the screen before and after. If nothing happened, the bot is told so and looks for another way instead of clicking again. Only one bot uses mouse and keyboard at a time.
+
+Exact window positions work on GNOME and in every X11 session. On other Wayland desktops, such as KDE Plasma, bots use the shortcuts of the system and drag windows with the mouse. How well a bot finds its way still depends on its model.
 
 If you stop the screen sharing with the button of your system, the bot stops too and asks before it goes on.
 
 Bots cannot open the notes of other bots with their file tools. Commands in the terminal can do anything that you can do on this computer. ATLAS stops commands that name its private folder, but a command that reaches it in a roundabout way would get through. If a bot should never see the notes of another one, set its Terminal permission to Ask or Off.
+
+## Undo
+
+When a bot created, changed, moved, renamed or deleted files, a line below its answer says so. **Undo all** brings everything back, and a click on the line shows the single files. You can also say "undo that". Settings, Safety, **Files changed by bots** has the list of the last 14 days.
+
+If you changed a file after the bot, ATLAS asks first, and your version goes to the trash. Undo covers the file tools of the bots. What a bot did in the terminal, in other programs or on websites cannot be taken back, and neither can changes to files over 200 MB.
+
+## Teach by showing
+
+Press **Teach** below the message field, choose this computer or a website, and do the task once. A small card shows what ATLAS noted. Press **Finish**, look through the steps, delete what does not belong there, add a note such as "for every file", and save. From then on you can ask for the task by its name, or put it into a routine.
+
+ATLAS notes windows, pressed buttons, typed texts, and files that you create, move, rename or delete in your personal folders. On a website it notes links, buttons and texts. Passwords are never recorded. Some programs do not tell which button was pressed, so look through the steps before you save. The bot does not replay your clicks. It reads the steps and takes the best way to the same result, so it also works when a window looks different the next time.
+
+## Watching a bot work
+
+Normally a bot takes the quickest way in the background. To rename a file, for example, it does not open a window. If you want to see it, press **Show steps** below the message field, or say "show me what you do". The bot then opens the file manager at the right place, marks the file, changes it in front of you and opens the result. For things inside other programs, desktop control has to be on as well.
+
+## Long chats
+
+A model can only keep a certain amount of text in mind. When a chat is full, the bot writes down everything important and goes on in a new chat by itself, and ATLAS takes you there. The older parts stay in the list below the new chat. You can open and read them at any time, also while the bot is working.
 
 ## Sound
 
@@ -59,6 +115,8 @@ A bot can also talk in calls of Telegram Desktop, Discord, Zoom, a game or any o
 
 A bot that may use your desktop can do these steps itself when you ask it to join a call.
 
+You cannot call the bot accounts of Telegram and Discord. Telegram offers no calls for bots, and Discord encrypts all calls in its own way. Send a voice message there instead. The bot understands it and answers with its voice.
+
 The bot hears everything the app plays, and you do not hear that call on this computer. Your normal microphone and speakers are not touched. When you are done, switch the app back to your own devices. Some services forbid accounts that are run by a program, and people should know that they talk to a bot.
 
 ## Messaging
@@ -70,11 +128,18 @@ Open the profile, **Messaging**, and add one:
 - **Slack:** create an [app](https://api.slack.com/apps), switch on Socket Mode and the event `message.im`, add the scopes `chat:write`, `im:history` and `files:write`
 - **Matrix:** create an account for the bot and copy its access token. Rooms with encryption do not work
 - **Email:** a separate address for the bot and an app password
-- **Chat website:** the address of the conversation. ATLAS opens it in the browser of the bot, where you sign in once with the account of the bot
+- **WhatsApp, Messenger, Instagram, Microsoft Teams, Google Messages:** ATLAS opens the website in the browser of the bot. Sign in there once with the account of the bot and leave your conversation with it open
+- **Any other chat:** the address of the conversation, for every messenger that has a website
 
-ATLAS then shows a pairing code. Send it to the bot. Only the person who sent the code can use the bot, everybody else gets no access.
+On these websites the bot reads only the open conversation, not the list of other chats. Everybody who writes in that conversation can give the bot orders, so use a private one and no group. Bots can also send files there.
 
-ATLAS must be running to receive messages. Settings, Notifications and start has the switches for starting after login and for staying active when you close the window.
+For the other apps ATLAS shows a pairing code. Send it to the bot. Only the person who sent the code can use the bot, everybody else gets no access.
+
+A message starts the bot by itself, also when it is not working at the moment. It can do tasks, plan routines and send you the result in the same app. What you ask and what gets done goes into the log of its Second Brain, no matter which app it came from, so the bot knows about it everywhere.
+
+ATLAS must be running to receive messages. Switch on **Always reachable** under Messaging, and ATLAS keeps listening when you close the window and starts with your computer. The model is only loaded when there is something to do. Messages that arrive while the computer is off are answered at the next start.
+
+A bot can also use a messenger the way you do, for example to answer somebody else, react to a message, search a chat or create a group: on the website in its browser, or in the installed program with desktop control. Messengers without a website, such as Signal, work only this way. They do not wake the bot by themselves, but a routine can look there regularly.
 
 Check whether the service allows automated accounts. Some do not and may block them.
 
@@ -94,9 +159,29 @@ Google ends the access of projects in test mode after some days. Then connect ag
 
 If a service is missing, choose **Any other app** and enter the address of its API.
 
+### MCP servers
+
+MCP is a common standard for connecting AI with programs, and there are many ready-made servers. Choose **MCP server** and paste what the page of the server shows:
+
+- a command, for example `npx -y @modelcontextprotocol/server-memory`. The program it starts, here Node.js, has to be installed
+- an address that starts with `https://`, with an access key if it needs one
+- or the whole block with `mcpServers`
+
+ATLAS starts the server when a bot needs it and ends it afterwards. Tools that only read work at once, and everything else follows the permission for apps. A server that is started by a command is a program of somebody else and runs with your rights, so only add servers you trust. Servers that ask you to sign in on a web page do not work yet.
+
 ## Routines
 
 Tell the bot, for example "every Monday at 8, clean up my downloads folder", or open Routines in the profile. If the computer was off at that time, the routine runs at the next start.
+
+A routine can also start when something happens:
+
+- a new file arrives in a folder, if you like only certain kinds such as `*.pdf`
+- the battery runs low
+- a USB stick or drive is connected
+- the internet is back
+- ATLAS starts
+
+Just say it: "When a PDF arrives in Downloads, sort it into my documents." ATLAS waits until a download is complete, and files that the bot puts there itself do not count. If a routine starts more than 30 times within an hour, ATLAS pauses it and tells you.
 
 ## Studio
 
@@ -104,7 +189,11 @@ Models, Studio installs a model for pictures or videos, about 7 GB each. On a ca
 
 ## Models
 
+ATLAS looks for models that other apps have already downloaded, such as LM Studio, Ollama, Jan, GPT4All and Hugging Face, and for `.gguf` files in your folders. They appear under **Already on this computer**. Press **Use**, and ATLAS works with the file where it is, without a copy. If you delete it in the other app, it is gone in ATLAS too. Some models of Ollama have a format that only works there.
+
 Models shows what is installed. **Check for updates** asks Hugging Face and GitHub for newer versions, ATLAS never does that on its own. An update is downloaded next to the old version, checked and then swapped, so a failed download changes nothing. The settings of your bots stay. Models that you added as a file on your computer have no source, so they cannot be updated.
+
+Settings, **Updates** shows the programs that ATLAS relies on, which version is installed and which one ATLAS needs. If something is too old or missing, you can update it there.
 
 A download can be paused, continued and discarded. It also continues after a restart.
 
@@ -113,7 +202,7 @@ A download can be paused, continued and discarded. It also continues after a res
 | Works offline | After one download | Needs internet |
 |---|---|---|
 | Chat, tasks, routines | Chat models | Finding and updating models |
-| Files, terminal, desktop apps | Dictation, calls, reading aloud | Web search and websites |
+| Files, terminal, desktop apps | Dictation, calls, reading aloud, wake word | Web search and websites |
 | Second Brains, backups, export | Pictures and videos | Most connected apps and messengers |
 
 Settings, Internet shows the same list with the state of your computer. The sidebar shows **Offline** when there is no connection, and bots know it too.

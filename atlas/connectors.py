@@ -18,7 +18,7 @@ import urllib.error
 import urllib.parse
 from pathlib import Path
 
-from . import bots, catalog, net, system
+from . import bots, catalog, mcp, net, system
 from .errors import explain
 from .store import vault
 
@@ -47,6 +47,9 @@ def connect(bot_id, app_id, values, progress=None):
         values["url"] = "https://" + values["url"]
     if values.get("url"):
         values["url"] = values["url"].rstrip("/")
+    if app["auth"] == "mcp":
+        name, tools = mcp.test(values)
+        return bots.add_part(bot_id, "apps", {"app": app_id, "name": name, "group": app["group"], "about": tools}, values)
     if app["auth"] == "google":
         values.update(google_sign_in(values["client"], values["secret"], app["scope"]))
     link = {"app": app_id, "name": values.get("name") if app_id == "custom" else app["name"], "group": app["group"]}
@@ -150,14 +153,17 @@ def flatten(value, prefix=""):
 
 def find(bot, identity):
     wanted = str(identity).lower()
-    for link in bot.get("apps", []):
-        if wanted in (link["id"].lower(), link["name"].lower(), link["app"].lower()):
-            return link, catalog.BY_ID[link["app"]]
+    for key in ("id", "name", "app"):
+        for link in bot.get("apps", []):
+            if wanted == link[key].lower():
+                return link, catalog.BY_ID[link["app"]]
     raise AppError(f"No connected app called {identity}. Connected: " + (", ".join(link["name"] for link in bot.get("apps", [])) or "none"))
 
 
-def describe(bot, identity):
+def describe(bot, identity, action=""):
     link, app = find(bot, identity)
+    if app["auth"] == "mcp":
+        return mcp.describe(link, vault.get(f"apps:{link['id']}") or {}, action)
     lines = [f"{item['name']}({item['params']}) - {item['about']}{' [changes something]' if item['write'] else ''}" for item in app["actions"]]
     return f"{link['name']}: {app['about']}\nActions:\n" + "\n".join(lines) + "\nPass params as an object. For Google and most APIs the official field names and formats apply."
 

@@ -1,5 +1,14 @@
 # Installation guide
 
+## The short way
+
+- **Ubuntu 22.04 or newer, Debian 12 or newer, Mint:** download [ATLAS.deb](https://github.com/Novelintel/ATLAS/releases/latest/download/ATLAS.deb), open it and press Install. The missing packages come with it. In a terminal it is `sudo apt install ~/Downloads/ATLAS.deb`
+- **Every distribution:** download [ATLAS.run](https://github.com/Novelintel/ATLAS/releases/latest/download/ATLAS.run) and run `sh ~/Downloads/ATLAS.run`. It unpacks ATLAS into `~/.local/share/ATLAS/app` and then does the same as step 2 below
+
+Then open **ATLAS** from your app menu and go on with [the first start](#3-first-start). To update, install the newer file the same way. Your data stays.
+
+The steps 1 and 2 are for everybody who wants to see or change the program itself.
+
 ## 1. Get the folder
 
 Download ATLAS and put the folder `ATLAS` into your home folder, or clone it:
@@ -84,7 +93,7 @@ Open **ATLAS** from your app menu, or run `~/.local/bin/atlas`. The first start 
 - **Search** finds every GGUF model on Hugging Face
 - **Add another way** uses a model file you already have, or a server such as Ollama
 
-The first model also downloads the engine, up to about 1 GB. Speech is a separate download under Settings, Voice.
+The first model also downloads the engine, up to about 1 GB. Speech is a separate download under Settings, Voice. The wake word needs another 18 MB, which Settings, Quick access loads when you switch it on.
 
 ## Differences between systems
 
@@ -92,13 +101,14 @@ The first model also downloads the engine, up to about 1 GB. Speech is a separat
 - **NVIDIA with CUDA** and **pictures and videos** need glibc 2.38 or newer, for example Ubuntu 24.04 or Debian 13. On older systems ATLAS uses Vulkan or the processor for chat
 - **Systems without glibc**, such as Alpine, have no ready-made engine. ATLAS builds it once, which takes some minutes. Speech is not available there
 - **Sound** works with PipeWire, PulseAudio and, without the choice of devices, plain ALSA
+- **The shortcut of the quick bar** is set up by ATLAS on GNOME and desktops based on it. On other desktops Settings, Quick access shows a command, which you add in the keyboard settings
 - **Fedora Silverblue** and similar systems need a restart after the installer
 
 ## Where things are
 
 | What | Where |
 |---|---|
-| Program | the folder `ATLAS` |
+| Program | the folder `ATLAS`, `/opt/ATLAS` with the `.deb` file, `~/.local/share/ATLAS/app` with the `.run` file |
 | Bots, chats, memories, models, passwords | `~/.local/share/ATLAS` |
 | Menu entry | `~/.local/share/applications/io.github.atlas.Atlas.desktop` |
 | Launcher | `~/.local/bin/atlas` |
@@ -118,6 +128,16 @@ sh uninstall.sh
 ```
 
 It removes the menu entry and asks whether you want to delete your data as well. Afterwards you can delete the folder.
+
+Installed with `ATLAS.run`, use `sh ATLAS.run --remove`. Installed with `ATLAS.deb`, use your app center or `sudo apt remove atlas-bots`. Your data in `~/.local/share/ATLAS` stays in that case, so delete that folder too if you want everything gone.
+
+## Make the files yourself
+
+```bash
+python3 assets/pack.py
+```
+
+This writes `ATLAS.deb` and `ATLAS.run` into the folder `ATLAS-release` next to this one. The same source always gives the same files.
 
 ## Problems
 

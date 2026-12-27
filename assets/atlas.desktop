@@ -10,7 +10,11 @@ Categories=Utility;
 Keywords=AI;Assistant;Chat;Bot;Agent;Model;LLM;
 StartupNotify=true
 StartupWMClass=io.github.atlas.Atlas
-Actions=background;
+Actions=quick;background;
+
+[Desktop Action quick]
+Name=Open the quick bar
+Exec="@BIN@" --quick
 
 [Desktop Action background]
 Name=Start in the background

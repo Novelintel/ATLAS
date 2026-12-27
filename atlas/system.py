@@ -26,6 +26,9 @@ def downloads():
 
 def command():
     launcher = Path.home() / ".local/bin/atlas"
+    shared = Path("/usr/bin/atlas")
+    if paths.ROOT == Path("/opt/ATLAS") and shared.exists():
+        launcher = shared
     return f'"{launcher}"' if launcher.exists() else f'{sys.executable} -B "{paths.ROOT / "atlas.py"}"'
 
 
@@ -44,6 +47,17 @@ def launch(target):
             subprocess.Popen([*opener, str(target)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=runtime.clean_environment(), start_new_session=True)
             return
     raise ValueError("This needs the package xdg-utils. Install it with your package manager")
+
+
+def reveal(path):
+    address = Path(path).as_uri()
+    try:
+        from gi.repository import Gio, GLib
+        link = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        link.call_sync("org.freedesktop.FileManager1", "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1", "ShowItems", GLib.Variant("(ass)", ([address], "")), None, Gio.DBusCallFlags.NONE, 6000, None)
+    except Exception as error:
+        log("reveal", str(error))
+        launch(Path(path).parent)
 
 
 def notify(title, text, chat_id=""):

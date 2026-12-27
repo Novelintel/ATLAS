@@ -1,5 +1,5 @@
 import { S, on, api, run, h, fill, icon, button, iconButton, orbit, toast, dialog, ask, field, menu, bytes, compact, memory, go, set, toggle } from "./core.js";
-import { createBot, presetField } from "./profile.js";
+import { presetField, starterField } from "./profile.js";
 
 export function jobBar(job) {
   const part = job.size ? job.done / job.size : 0, left = job.speed ? (job.size - job.done) / job.speed : 0;
@@ -59,9 +59,23 @@ export function advice(root, onfound) {
   api("model.recommend").then(found => { fill(root, h("div", { class: "advices" }, found.map((model, place) => pick(model, !place)))); onfound?.(found); }).catch(error => fill(root, h("div", { class: "note" }, icon("warn"), h("span", { class: "grow" }, `${error.message}. Models you already have still work offline.`), button("Try again", { kind: "tiny", click: () => advice(root, onfound) }))));
 }
 
+export function foundModels(root, first) {
+  const waiting = new Set();
+  let items = [];
+  const draw = () => fill(root, items.length > 0 && h("section", {}, h("h3", { class: "group-name" }, "Already on this computer"), h("p", { class: "small soft", style: "margin:-4px 0 10px" }, "Found in other apps and folders. ATLAS uses these files where they are. Nothing is copied or downloaded again."), h("div", { class: "list" }, items.map(item => h("div", { class: "item" }, icon("models"), h("div", { class: "grow" }, h("b", { class: "cut", style: "display:block" }, item.name), h("p", { class: "small", title: item.path || item.url }, item.problem || [item.source === "File" ? item.path.replace(S.home, "~") : item.source, item.size && bytes(item.size), item.eyes && "sees images", !item.tools && "chats, but is not made for tasks"].filter(Boolean).join(", "))), !item.problem && button(waiting.has(item.id) ? "Adding" : "Use", { kind: "tiny main", icon: "check", disabled: waiting.has(item.id), click: async () => {
+    waiting.add(item.id); draw();
+    const made = await run("model.use", { id: item.id }, `${item.name} is ready to use`);
+    waiting.delete(item.id);
+    if (made) items = items.filter(other => other !== item);
+    draw();
+    if (made) first?.(made);
+  } }))))));
+  return async again => { items = await api("model.found", { again: !!again }).catch(() => []); draw(); return items; };
+}
+
 export function modelsView(root) {
-  const mine = h("div", {}), engineBox = h("div", {}), running = h("div", { class: "stack" }), tips = h("div", {}), studio = h("div", {});
-  const inner = h("div", { class: "inner" }, h("div", { class: "head" }, h("div", { class: "grow" }, h("h1", {}, "Models"), h("p", {}, "The brains your bots run on. Everything works on your computer, also without internet once a model is downloaded.")), button("Add another way", { icon: "plus", click: event => menu(event.currentTarget, [{ name: "Use a file on this computer", about: "A .gguf model file", icon: "file", run: local }, { name: "Use another engine", about: "Ollama, Strata, Magnitude, LM Studio or any compatible address", icon: "link", run: external }]) })), running, mine, engineBox, h("section", {}, h("h3", { class: "group-name" }, "Recommended for this computer"), tips), h("section", {}, h("h3", { class: "group-name" }, "All models on Hugging Face"), finder()), studio);
+  const mine = h("div", {}), nearby = h("div", {}), engineBox = h("div", {}), running = h("div", { class: "stack" }), tips = h("div", {}), studio = h("div", {});
+  const inner = h("div", { class: "inner" }, h("div", { class: "head" }, h("div", { class: "grow" }, h("h1", {}, "Models"), h("p", {}, "The brains your bots run on. Everything works on your computer, also without internet once a model is downloaded.")), button("Add another way", { icon: "plus", click: event => menu(event.currentTarget, [{ name: "Look for models on this computer", about: "From LM Studio, Ollama, Jan, GPT4All, Hugging Face and your folders", icon: "search", run: async () => { const found = await search(true); toast(found.length ? `${found.length} model${found.length === 1 ? "" : "s"} found` : "No other models were found on this computer"); } }, { name: "Use a file on this computer", about: "A .gguf model file", icon: "file", run: local }, { name: "Use another engine", about: "Ollama, Strata, Magnitude, LM Studio or any compatible address", icon: "link", run: external }]) })), running, mine, engineBox, nearby, h("section", {}, h("h3", { class: "group-name" }, "Recommended for this computer"), tips), h("section", {}, h("h3", { class: "group-name" }, "All models on Hugging Face"), finder()), studio);
   root.append(h("div", { class: "page" }, inner));
 
   let looking = false;
@@ -91,7 +105,8 @@ export function modelsView(root) {
     let sees = false;
     dialog("Use another engine", [h("p", { class: "soft" }, "For programs with an OpenAI compatible address. Your chats are sent to this address."), field("Name", name), field("Address", url), field("Model", model), field("Key", secret), h("div", { class: "row" }, h("span", { class: "grow" }, "This model understands images"), toggle(false, value => { sees = value; return true; }, "Images"))], [{ name: "Cancel", kind: "plain" }, { name: "Add", kind: "main", run: async () => await run("model.external", { name: name.value, url: url.value, model: model.value, key: secret.value, vision: sees }) ? undefined : false }]);
   }
-  draw(); jobs(); advice(tips);
+  const search = foundModels(nearby);
+  draw(); jobs(); advice(tips); search();
   const stops = [on("models", draw), on("settings", draw), on("job", event => { jobs(); if (event.job.state !== "running" || !drawn.has(event.job.key)) { event.job.state === "running" ? drawn.add(event.job.key) : drawn.delete(event.job.key); draw(); } })];
   return () => stops.forEach(stop => stop());
 }
@@ -109,8 +124,9 @@ export function setupView(root) {
     const now = await api("hardware");
     const list = [["hardware", now.cpu, `${now.cores} cores, ${now.threads} threads`], ["models", memory(now.memory.total), "memory"], ...(now.gpus.length ? now.gpus.map(gpu => ["image", gpu.name, `${memory(gpu.total)} graphics memory`]) : [["image", "No graphics card found", "the processor does the work"]]), ["folder", bytes(now.disk.free), "free disk space"]];
     for (const [mark, name, about] of list) { await new Promise(done => setTimeout(done, 260)); lines.append(h("div", { class: "row" }, icon(mark), h("b", {}, name), h("span", { class: "soft" }, about), h("span", { class: "right good" }, icon("check")))); }
-    const tips = h("div", {}), ready = S.models.find(item => item.id === S.settings.default_model);
-    card.append(h("h2", { style: "margin-top:12px" }, "Models that suit it"), tips, h("div", { class: "row wrap" }, button("Search for another model", { icon: "search", kind: "plain", click: browse }), h("span", { class: "grow" }), button(ready ? `Continue with ${ready.name}` : "Skip", { kind: ready ? "" : "plain", click: profile })));
+    const nearby = h("div", { class: "stack" }), tips = h("div", {}), ready = S.models.find(item => item.id === S.settings.default_model);
+    card.append(nearby, h("h2", { style: "margin-top:12px" }, "Models that suit it"), tips, h("div", { class: "row wrap" }, button("Search for another model", { icon: "search", kind: "plain", click: browse }), h("span", { class: "grow" }), button(ready ? `Continue with ${ready.name}` : "Skip", { kind: ready ? "" : "plain", click: profile })));
+    foundModels(nearby, model => { chosen ||= model.id; profile(); })();
     advice(tips);
   }
   function browse() {
@@ -118,14 +134,17 @@ export function setupView(root) {
   }
   function profile() {
     const name = h("input", { type: "text", placeholder: "Optional", value: S.settings.user_name || "", maxlength: 60 }), who = h("input", { type: "text", value: S.bots.length ? "" : "Fred", maxlength: 40 }), about = h("textarea", { rows: 2, placeholder: "Helps me with everyday things" });
-    let preset = "balanced";
+    let preset = "balanced", starter = "";
+    const rules = h("div", {}), showRules = () => fill(rules, presetField(preset, value => { preset = value; }));
+    showRules();
+    const ready = starterField(item => { const before = S.starters.find(other => other.id === starter); if (!who.value.trim() || who.value === "Fred" || who.value === before?.name) who.value = item.name || "Fred"; if (!about.value.trim() || about.value === before?.about) about.value = item.id ? item.about : ""; starter = item.id; preset = item.preset; showRules(); });
     const progress = h("div", {});
     const show = () => fill(progress, [...S.jobs.values()].filter(job => job.key.startsWith("model") || job.key === "engine").map(jobBar));
     show();
     stops.push(on("job", show));
-    fill(card, steps(1), h("h1", {}, "Your first bot"), progress, field("Your name", name, "Stays on this computer. Your bots use it to talk to you."), !S.bots.length && [field("Name of the bot", who), field("What is it for?", about, "Optional"), presetField(preset, value => { preset = value; }), h("small", { class: "faint" }, "You can change this later in the profile of the bot.")], h("div", { class: "row" }, h("span", { class: "grow" }), button("Start", { kind: "main", click: async () => {
+    fill(card, steps(1), h("h1", {}, "Your first bot"), progress, field("Your name", name, "Stays on this computer. Your bots use it to talk to you."), !S.bots.length && [ready, field("Name of the bot", who), field("What is it for?", about, "Optional"), rules, h("small", { class: "faint" }, "You can change this later in the profile of the bot.")], h("div", { class: "row" }, h("span", { class: "grow" }), button("Start", { kind: "main", click: async () => {
       if (await set({ user_name: name.value.trim(), setup_done: true }) === undefined) return;
-      if (!S.bots.length) { const made = await run("bot.create", { name: who.value, bio: about.value, preset }); if (!made) return; if (!S.bots.some(item => item.id === made.id)) S.bots.push(made); return go(`/new/${made.id}`); }
+      if (!S.bots.length) { const made = await run("bot.create", { name: who.value, bio: about.value, preset, starter }); if (!made) return; if (!S.bots.some(item => item.id === made.id)) S.bots.push(made); return go(`/new/${made.id}`); }
       go("/chat");
     } })));
     name.focus();

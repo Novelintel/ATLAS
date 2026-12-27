@@ -269,8 +269,27 @@ def diffusion_installed():
     return {"binary": binary, "libraries": libraries(folder)} if binary else None
 
 
-def ensure_diffusion(job):
-    if diffusion_installed():
+def diffusion_version():
+    current = diffusion_installed()
+    if not current:
+        return ""
+    note = paths.RUNTIME / "diffusion" / "version"
+    try:
+        return note.read_text("utf-8").strip()
+    except OSError:
+        pass
+    try:
+        result = subprocess.run([str(current["binary"]), "--version"], capture_output=True, text=True, timeout=20, env=clean_environment(current["libraries"]))
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+    commit = DIFFUSION[1].rsplit("-", 1)[-1]
+    version = DIFFUSION[1] if commit in result.stdout + result.stderr else "unknown"
+    note.write_text(version, "utf-8")
+    return version
+
+
+def ensure_diffusion(job, renew=False):
+    if diffusion_installed() and not (renew and diffusion_version() != DIFFUSION[1]):
         return
     info = release(*DIFFUSION)
     assets = [item for item in info["assets"] if "Linux" in item["name"] and "x86_64" in item["name"]]
@@ -282,6 +301,7 @@ def ensure_diffusion(job):
     download(wanted[0], job, paths.RUNTIME / "diffusion")
     binary = diffusion_installed()["binary"]
     os.chmod(binary, 0o755)
+    (paths.RUNTIME / "diffusion" / "version").write_text(DIFFUSION[1], "utf-8")
 
 
 def speech_folder():
@@ -290,6 +310,13 @@ def speech_folder():
 
 def speech_ready():
     return (speech_folder() / "ready").exists()
+
+
+def speech_version():
+    try:
+        return (speech_folder() / "ready").read_text("utf-8").strip() or "unknown"
+    except OSError:
+        return ""
 
 
 def _wheel(package, version=None):
@@ -306,7 +333,7 @@ def _wheel(package, version=None):
 
 
 def ensure_speech(job):
-    if speech_ready():
+    if speech_version() == SPEECH_VERSION:
         return
     if platform.libc_ver()[0] != "glibc":
         raise RuntimeError("Voice needs a system with glibc. This one uses another C library, so dictation and calls are not available here")

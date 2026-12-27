@@ -1,3 +1,4 @@
+import hashlib
 import json
 import math
 import os
@@ -400,7 +401,15 @@ def add_local(path):
     if not path.is_file() or path.suffix.lower() != ".gguf":
         raise ValueError("Choose a .gguf file")
     eyes = next(iter(sorted(path.parent.glob("*mmproj*.gguf"))), None)
-    return register(paths.safe_name("local__" + path.stem, limit=160), path.stem, path, eyes, size=path.stat().st_size)
+    return add_file(path, path.stem, eyes, sum(os.path.getsize(part) for part in gguf.shards(path) if os.path.isfile(part)))
+
+
+def add_file(path, label, eyes, size):
+    key = paths.safe_name("local__" + label.replace("/", "-").replace(":", "-"), limit=150)
+    old = store.get("models", key)
+    if old and os.path.realpath(old["path"]) != os.path.realpath(path):
+        key += "-" + hashlib.sha256(os.path.realpath(path).encode()).hexdigest()[:6]
+    return register(key, label, path, eyes, size=size)
 
 
 def add_external(name, url, key="", model="", vision=False):

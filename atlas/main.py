@@ -6,17 +6,21 @@ import sys
 import threading
 import time
 
-from . import NAME, VERSION, brain, hub, network, paths, plugins, routines, system, tools
+from . import APP_ID, NAME, VERSION, brain, hub, mcp, network, paths, plugins, routines, system, tools
 from .browser import browsers
 from .call import calls, lines
 from .channels import channels
 from .engine import engine
+from .events import events
 from .lab import lab
 from .log import background, guard, log, trace
 from .server import Server
 from .store import loads, marks, settings, store, vault
 from .tasks import tasks
+from .teach import teacher
+from .undo import clean
 from .voice import voice
+from .wake import wake
 
 server = None
 ended = threading.Event()
@@ -45,6 +49,7 @@ def begin():
     server = Server()
     server.run()
     channels.start()
+    background(clean, name="undo")
     background(beat, name="beat")
     log("main", f"{NAME} {VERSION} started")
 
@@ -54,7 +59,7 @@ def beat():
     last_minute = time.time()
     warmed = False
     while not ended.is_set():
-        for work in (network.tick, engine.tick, voice.tick, tasks.tick, routines.tick, lines.tick):
+        for work in (network.tick, engine.tick, voice.tick, tasks.tick, wake.tick, routines.tick, events.tick, mcp.servers.tick, teacher.tick, lines.tick):
             try:
                 work()
             except Exception:
@@ -78,7 +83,7 @@ def finish():
     ended.set()
     log("main", "closing")
     server.live = False
-    for work in (calls.end, lines.close, lab.leave, tasks.close, channels.close_all, voice.stop_reading, browsers.close, close_desktop, voice.restart, engine.shut, store.close):
+    for work in (wake.close, teacher.cancel, calls.end, lines.close, lab.leave, tasks.close, channels.close_all, mcp.servers.close, voice.stop_reading, browsers.close, close_desktop, voice.restart, engine.shut, store.close):
         try:
             work()
         except Exception:
@@ -128,13 +133,32 @@ def show_address(address):
         print(f"Open this address in your browser: {address}")
 
 
+def knock():
+    try:
+        from gi.repository import Gio, GLib
+        link = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        name = os.environ.get("ATLAS_APP_ID") or APP_ID
+        if not link.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner", GLib.Variant("(s)", (name,)), None, 0, 3000, None).unpack()[0]:
+            return False
+        token = os.environ.get("XDG_ACTIVATION_TOKEN") or os.environ.get("DESKTOP_STARTUP_ID") or ""
+        about = {"desktop-startup-id": GLib.Variant("s", token), "activation-token": GLib.Variant("s", token)} if token else {}
+        link.call_sync(name, "/" + name.replace(".", "/").replace("-", "_"), "org.gtk.Actions", "Activate", GLib.Variant("(sava{sv})", ("quick", [], about)), None, 0, 5000, None)
+        return True
+    except Exception as error:
+        log("quick", str(error))
+        return False
+
+
 def run():
     options = argparse.ArgumentParser(prog="atlas", description="ATLAS, local assistants for your Linux computer")
     options.add_argument("--background", action="store_true", help="start without opening the window")
     options.add_argument("--browser", action="store_true", help="show the interface in your web browser")
+    options.add_argument("--quick", action="store_true", help="open the small input field")
     options.add_argument("--version", action="version", version=f"{NAME} {VERSION}")
     chosen = options.parse_args()
     sys.dont_write_bytecode = True
+    if chosen.quick and not chosen.browser and knock():
+        return 0
     if not chosen.browser:
         try:
             from .window import Application
@@ -142,11 +166,11 @@ def run():
             print(f"The window toolkit is missing ({error}). Opening the browser instead.")
             chosen.browser = True
         else:
-            return Application(chosen.background).run([])
+            return Application(chosen.background or chosen.quick, chosen.quick).run([])
     held = lock()
     if not held:
         try:
-            show_address((paths.DATA / "address").read_text())
+            show_address((paths.DATA / "address").read_text() + ("&go=quick" if chosen.quick else ""))
         except OSError:
             print(f"{NAME} is already running.")
         return 0

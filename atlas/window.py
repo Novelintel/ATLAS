@@ -28,9 +28,11 @@ from .tasks import tasks
 
 
 class Application(Gtk.Application):
-    def __init__(self, hidden=False):
+    def __init__(self, hidden=False, quick=False):
         super().__init__(application_id=os.environ.get("ATLAS_APP_ID") or APP_ID, flags=Gio.ApplicationFlags.FLAGS_NONE)
         self.hidden = hidden
+        self.quick = quick
+        self.small = None
         self.window = None
         self.view = None
         self.leaving = False
@@ -55,6 +57,9 @@ class Application(Gtk.Application):
         action = Gio.SimpleAction.new("open-chat", GLib.VariantType.new("s"))
         action.connect("activate", lambda _, value: (self.present(), bus.emit("goto", chat_id=value.get_string())))
         self.add_action(action)
+        action = Gio.SimpleAction.new("quick", None)
+        action.connect("activate", lambda *_: self.switch_bar())
+        self.add_action(action)
         self.hold()
         for name in (signal.SIGINT, signal.SIGTERM):
             GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, name, self.leave)
@@ -63,6 +68,8 @@ class Application(Gtk.Application):
         if self.hidden:
             self.hidden = False
             system.active = False
+            if self.quick and main.server:
+                self.switch_bar()
             return
         if main.server:
             try:
@@ -70,6 +77,38 @@ class Application(Gtk.Application):
             except Exception:
                 trace("crash")
                 main.show_address(main.server.address)
+
+    def switch_bar(self):
+        try:
+            if self.small and self.small.shown() and self.small.window.is_active():
+                self.small.hide()
+            else:
+                self.open_bar()
+        except Exception:
+            trace("crash")
+
+    def open_bar(self, bot_id="", talking=False):
+        if not self.small:
+            from .bar import Bar
+            sound.announce()
+            self.small = Bar(self)
+        self.small.show(bot_id, talking)
+        return False
+
+    def bar(self, talking=False, bot_id=""):
+        GLib.idle_add(self.open_bar, bot_id, talking)
+
+    def bar_aside(self, away):
+        if self.small:
+            GLib.idle_add(self.small.step, away)
+
+    def bar_hide(self):
+        if self.small:
+            GLib.idle_add(self.small.hide)
+
+    def bar_size(self, height):
+        if self.small:
+            GLib.idle_add(self.small.size, height)
 
     def build(self):
         sound.announce()
@@ -212,8 +251,9 @@ class Application(Gtk.Application):
         if self.leaving:
             return False
         self.leaving = True
-        if self.window:
-            self.window.hide()
+        for window in (self.window, self.small and self.small.window):
+            if window:
+                window.hide()
         GLib.timeout_add(50, self.end)
         return False
 

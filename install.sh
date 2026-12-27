@@ -101,7 +101,7 @@ printf '%s\n' "$here" > "$data/ATLAS/folder"
 cp "$here/assets/atlas" "$bin/atlas"
 chmod 755 "$bin/atlas"
 cp "$here/assets/icon.svg" "$data/icons/hicolor/scalable/apps/$id.svg"
-sed "s|@BIN@|$bin/atlas|" "$here/assets/atlas.desktop" > "$data/applications/$id.desktop"
+sed "s|@BIN@|$bin/atlas|g" "$here/assets/atlas.desktop" > "$data/applications/$id.desktop"
 if have update-desktop-database; then update-desktop-database "$data/applications" || true; fi
 if have gtk-update-icon-cache; then gtk-update-icon-cache -q -t "$data/icons/hicolor" 2>/dev/null || true; fi
 

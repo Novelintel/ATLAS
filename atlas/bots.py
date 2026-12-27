@@ -6,7 +6,7 @@ import time
 import zipfile
 from pathlib import Path
 
-from . import brain, paths, permissions
+from . import brain, paths, permissions, routines, starters
 from .bus import bus
 from .store import new_id, settings, store, vault
 
@@ -19,14 +19,17 @@ def create(name, **values):
     if not name:
         raise ValueError("Give your bot a name")
     count = len(store.all("bots"))
+    ready = starters.BY_ID.get(values.get("starter")) or {}
     bot = {
-        "id": new_id(), "name": name, "position": count, "bio": values.get("bio") or "", "avatar": "", "colour": values.get("colour") or COLOURS[count % len(COLOURS)],
-        "voice": values.get("voice") or settings.get("voice"), "voice_speed": 1.0, "model": values.get("model") or "",
-        "persona": {key: (values.get("persona") or {}).get(key, "") for key in PERSONA}, "extras": (values.get("extras") or []),
-        "permissions": permissions.preset(values.get("preset") or "balanced"), "apps": [], "accounts": [], "channels": [],
+        "id": new_id(), "name": name, "position": count, "bio": values.get("bio") or "", "avatar": "", "colour": values.get("colour") or ready.get("colour") or COLOURS[count % len(COLOURS)],
+        "voice": values.get("voice") or ready.get("voice") or settings.get("voice"), "voice_speed": 1.0, "model": values.get("model") or "",
+        "persona": {key: (values.get("persona") or ready.get("persona") or {}).get(key, "") for key in PERSONA}, "extras": (values.get("extras") or []),
+        "permissions": permissions.preset(values.get("preset") or "balanced"), "apps": [], "accounts": [], "channels": [], "starter": ready.get("id", ""),
     }
     store.put("bots", bot)
     brain.seed(bot, settings.get("user_name"))
+    if ready.get("skill"):
+        brain.of_bot(bot["id"]).save("Skills", *ready["skill"], by="atlas", quiet=True)
     bus.emit("bots")
     return bot
 
@@ -61,7 +64,9 @@ def remove(bot_id):
     for chat in store.all("chats", "bot_id=?", (bot_id,)):
         store.delete("messages", "chat_id=?", (chat["id"],))
         brain.drop_chat(chat)
-    for table in ("chats", "tasks", "routines"):
+    for item in store.all("routines", "bot_id=?", (bot_id,)):
+        routines.remove(item["id"])
+    for table in ("chats", "tasks"):
         store.delete(table, "bot_id=?", (bot_id,))
     for kind in ("apps", "accounts", "channels"):
         for item in bot.get(kind, []):

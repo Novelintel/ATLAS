@@ -1,8 +1,9 @@
+import contextlib
 import ctypes
-import ctypes.util
 import os
 import random
 import re
+import select
 import shutil
 import subprocess
 import tempfile
@@ -16,8 +17,10 @@ from .store import new_id, settings
 KEYS = {
     "enter": 0xFF0D, "return": 0xFF0D, "tab": 0xFF09, "escape": 0xFF1B, "esc": 0xFF1B, "backspace": 0xFF08, "delete": 0xFFFF, "space": 0x20, "up": 0xFF52, "down": 0xFF54, "left": 0xFF51, "right": 0xFF53,
     "home": 0xFF50, "end": 0xFF57, "pageup": 0xFF55, "pagedown": 0xFF56, "insert": 0xFF63, "ctrl": 0xFFE3, "control": 0xFFE3, "shift": 0xFFE1, "alt": 0xFFE9, "super": 0xFFEB, "meta": 0xFFEB, "win": 0xFFEB,
-    "print": 0xFF61, "menu": 0xFF67, **{f"f{number}": 0xFFBD + number for number in range(1, 13)},
+    "print": 0xFF61, "menu": 0xFF67, "capslock": 0xFFE5, "altgr": 0xFE03, "volumeup": 0x1008FF13, "volumedown": 0x1008FF11, "mute": 0x1008FF12, "playpause": 0x1008FF14, "nexttrack": 0x1008FF17, "previoustrack": 0x1008FF16, **{f"f{number}": 0xFFBD + number for number in range(1, 13)},
 }
+SAME = {"del": "delete", "ins": "insert", "pgup": "pageup", "pgdn": "pagedown", "pgdown": "pagedown", "arrowup": "up", "arrowdown": "down", "arrowleft": "left", "arrowright": "right", "cmd": "super", "command": "super", "windows": "super", "option": "alt", "return": "enter", "printscreen": "print", "spacebar": "space", "play": "playpause", "pause": "playpause"}
+MODIFIERS = ("ctrl", "control", "shift", "alt", "super", "meta", "win", "altgr")
 BUTTONS = {"left": 0x110, "right": 0x111, "middle": 0x112}
 
 
@@ -34,6 +37,42 @@ def check_allowed():
         raise DesktopError("Seeing and controlling the desktop is switched off. Your user can switch it on under Settings, Safety")
 
 
+def symbols_of(combo):
+    found = []
+    for part in re.split(r"[+\s]+", combo.strip().lower()):
+        if not part:
+            part = "+"
+        if len(part) > 1:
+            part = re.sub(r"[_-]", "", part)
+            part = SAME.get(part, part)
+        if part in KEYS:
+            found.append(KEYS[part])
+        elif len(part) == 1:
+            found.append(keysym(part))
+        else:
+            raise DesktopError(f"Unknown key {part}")
+    return list(dict.fromkeys(found))
+
+
+def combos_of(text):
+    found = []
+    for part in re.split(r"(?<!\+),\s*", re.sub(r"\s*\+\s*(?=\S)", "+", text.strip())):
+        words = part.split()
+        if len(words) > 1 and SAME.get(words[0].lower(), words[0].lower()) not in MODIFIERS:
+            found.extend(words)
+        elif words:
+            found.append(part)
+    return found or [text.strip() or "space"]
+
+
+def differs(one, two, least=14):
+    from PIL import ImageChops
+    if one.size != two.size:
+        return True
+    box = ImageChops.difference(one, two).convert("L").point(lambda value: 255 if value > least else 0).getbbox()
+    return bool(box) and not (box[2] - box[0] <= 4 and box[3] - box[1] <= 48)
+
+
 def keysym(char):
     if char == "\n":
         return KEYS["enter"]
@@ -41,6 +80,21 @@ def keysym(char):
         return KEYS["tab"]
     code = ord(char)
     return code if 0x20 <= code <= 0x7E or 0xA0 <= code <= 0xFF else 0x01000000 + code
+
+
+def drained(pipe, limit=200000, patience=3):
+    parts, until = [], time.time() + patience
+    try:
+        while time.time() < until and sum(map(len, parts)) < limit:
+            if not select.select([pipe], [], [], 0.2)[0]:
+                continue
+            part = os.read(pipe, 65536)
+            if not part:
+                break
+            parts.append(part)
+    finally:
+        os.close(pipe)
+    return b"".join(parts).decode("utf-8", "replace")
 
 
 class Portal:
@@ -212,10 +266,38 @@ class Portal:
     def key(self, symbol, down):
         self.notify("NotifyKeyboardKeysym", "(oa{sv}iu)", symbol, 1 if down else 0)
 
-    def wheel(self, amount):
+    def wheel(self, amount, sideways=False):
         for _ in range(abs(amount)):
-            self.notify("NotifyPointerAxisDiscrete", "(oa{sv}ui)", 0, 1 if amount > 0 else -1)
+            self.notify("NotifyPointerAxisDiscrete", "(oa{sv}ui)", int(sideways), 1 if amount > 0 else -1)
             time.sleep(0.03)
+
+    def copied(self, ask):
+        if not self.clipboard:
+            raise DesktopError("This desktop does not share its clipboard. Read the text with elements or a screenshot instead")
+        seen = []
+        self.context.push_thread_default()
+        try:
+            handle = self.bus.signal_subscribe(self.NAME, "org.freedesktop.portal.Clipboard", "SelectionOwnerChanged", self.PATH, None, self.Gio.DBusSignalFlags.NONE, lambda *values: seen.append(values[-1].unpack()[1]))
+            try:
+                while self.context.iteration(False):
+                    pass
+                seen.clear()
+                ask()
+                limit = time.time() + 1.5
+                while time.time() < limit and not seen:
+                    self.context.iteration(False)
+                    time.sleep(0.01)
+            finally:
+                self.bus.signal_unsubscribe(handle)
+        finally:
+            self.context.pop_thread_default()
+        offered = seen[-1].get("mime_types", ((),)) if seen else ()
+        offered = offered[0] if isinstance(offered, tuple) and offered and isinstance(offered[0], (list, tuple)) else offered
+        kind = next((kind for kind in ("text/plain;charset=utf-8", "UTF8_STRING", "text/plain") if kind in offered), "")
+        if not kind:
+            return ""
+        answer = self.bus.call_with_unix_fd_list_sync(self.NAME, self.PATH, "org.freedesktop.portal.Clipboard", "SelectionRead", self.GLib.Variant("(os)", (self.session, kind)), None, self.Gio.DBusCallFlags.NONE, 5000, None, None)
+        return drained(answer[1].get(answer[0].unpack()[0]))
 
     def close(self):
         if self.pipeline:
@@ -275,12 +357,20 @@ class XServer:
             self.t.XTestFakeKeyEvent(self.display, self.x.XKeysymToKeycode(self.display, KEYS["shift"]), 0, 0)
         self.x.XSync(self.display, 0)
 
-    def wheel(self, amount):
+    def wheel(self, amount, sideways=False):
         for _ in range(abs(amount)):
             for down in (1, 0):
-                self.t.XTestFakeButtonEvent(self.display, 5 if amount > 0 else 4, down, 0)
+                self.t.XTestFakeButtonEvent(self.display, (5 if amount > 0 else 4) + 2 * int(sideways), down, 0)
             self.x.XFlush(self.display)
             time.sleep(0.03)
+
+    def copied(self, ask):
+        command = next((words for words in (["xclip", "-o", "-selection", "clipboard"], ["xsel", "-ob"]) if shutil.which(words[0])), None)
+        if not command:
+            raise DesktopError("Copied text cannot be read here because xclip is not installed. Read the text with elements or a screenshot instead")
+        ask()
+        time.sleep(0.3)
+        return subprocess.run(command, capture_output=True, timeout=5, check=False).stdout.decode("utf-8", "replace")
 
     def close(self):
         self.x.XCloseDisplay(self.display)
@@ -309,11 +399,11 @@ class Elements:
         for index in range(root.get_child_count()):
             try:
                 app = root.get_child_at_index(index)
-                if not app or app.get_name() in ("gnome-shell", "ibus-extension-gtk3", "xdg-desktop-portal-gtk"):
+                if not app or app.get_name() in ("gnome-shell", "ibus-extension-gtk3", "xdg-desktop-portal-gtk", "mutter-x11-frames"):
                     continue
                 for place in range(app.get_child_count()):
                     window = app.get_child_at_index(place)
-                    if window and window.get_role_name() in ("frame", "window", "dialog", "alert", "file chooser"):
+                    if window and not (window.get_name() or "").startswith("Desktop Icons") and window.get_role_name() in ("frame", "window", "dialog", "alert", "file chooser"):
                         states = window.get_state_set()
                         if states.contains(self.A.StateType.SHOWING) or states.contains(self.A.StateType.VISIBLE):
                             found.append({"app": app.get_name() or "", "title": window.get_name() or "", "active": states.contains(self.A.StateType.ACTIVE), "node": window})
@@ -327,16 +417,16 @@ class Elements:
             return "No readable windows. Use a screenshot instead."
         chosen = None
         if wanted:
-            chosen = next((item for item in windows if wanted.lower() in f"{item['app']} {item['title']}".lower()), None)
+            chosen = next(iter(matching(windows, wanted)), None)
             if not chosen:
                 return "No window matches. Open windows: " + "; ".join(f"{item['app']} - {item['title']}" for item in windows)
         chosen = chosen or next((item for item in windows if item["active"]), windows[0])
         self.kept = {}
         lines = ["Open windows: " + "; ".join(f"{item['app']} - {item['title']}{' (active)' if item['active'] else ''}" for item in windows), f"Elements of {chosen['app']} - {chosen['title']}:"]
         limit_time = time.time() + 7
-        queue = [(chosen["node"], 0)]
+        queue = [(chosen["node"], 0, "")]
         while queue and len(self.kept) < limit and time.time() < limit_time:
-            node, depth = queue.pop(0)
+            node, depth, above = queue.pop(0)
             try:
                 role = node.get_role_name()
                 states = node.get_state_set()
@@ -349,7 +439,7 @@ class Elements:
                     if interface and role != "password text":
                         length = self.A.Text.get_character_count(node)
                         text = self.A.Text.get_text(node, max(0, length - 300), length).strip() if length else ""
-                if role in self.WANTED and (name or text or role in ("entry", "text")):
+                if role in self.WANTED and (name or text or role in ("entry", "text")) and not (role == "label" and name == above):
                     number = len(self.kept) + 1
                     self.kept[number] = node
                     extra = f' = "{text[:300]}"' if text and text != name else ""
@@ -358,7 +448,7 @@ class Elements:
                 for index in range(min(node.get_child_count(), 80)):
                     child = node.get_child_at_index(index)
                     if child:
-                        queue.append((child, depth + 1))
+                        queue.append((child, depth + 1, name))
             except Exception:
                 continue
         if len(lines) == 2:
@@ -374,28 +464,105 @@ class Elements:
         except Exception:
             return "element"
 
+    def size(self, node):
+        try:
+            box = self.A.Component.get_extents(node, self.A.CoordType.WINDOW)
+            return max(0, box.width), max(0, box.height)
+        except Exception:
+            return 0, 0
+
+    def middle(self, number):
+        try:
+            box = self.A.Component.get_extents(self.kept[int(number)], self.A.CoordType.SCREEN)
+        except Exception:
+            return None
+        return (box.x + box.width / 2, box.y + box.height / 2) if box.width > 0 and box.height > 0 else None
+
     def press(self, number):
         node = self.kept[int(number)]
-        interface = node.get_action_iface()
-        count = self.A.Action.get_n_actions(node) if interface else 0
-        names = [(self.A.Action.get_action_name(node, index) or "").lower() for index in range(count)]
-        for wanted in ("click", "press", "activate", "toggle", "jump", "open"):
-            for index, name in enumerate(names):
-                if wanted in name:
-                    return bool(self.A.Action.do_action(node, index))
-        if count:
-            return bool(self.A.Action.do_action(node, 0))
-        return self.focus(number)
+        try:
+            interface = node.get_action_iface()
+            count = self.A.Action.get_n_actions(node) if interface else 0
+            names = [(self.A.Action.get_action_name(node, index) or "").lower() for index in range(count)]
+            order = [index for wanted in ("click", "press", "activate", "toggle", "jump", "open") for index, name in enumerate(names) if wanted in name] or list(range(count))
+            if order and self.A.Action.do_action(node, order[0]):
+                return "pressed"
+        except Exception:
+            trace("desktop")
+        try:
+            parent = node.get_parent()
+            if parent and parent.get_selection_iface() and self.A.Selection.select_child(parent, node.get_index_in_parent()):
+                return "selected"
+        except Exception:
+            pass
+        return "focused" if self.focus(number) else ""
 
     def focus(self, number):
         node = self.kept[int(number)]
-        return bool(node.get_component_iface() and self.A.Component.grab_focus(node))
+        try:
+            return bool(node.get_component_iface() and self.A.Component.grab_focus(node))
+        except Exception:
+            return False
+
+    def written(self, node):
+        return self.A.Text.get_text(node, 0, self.A.Text.get_character_count(node)) if node.get_text_iface() else None
 
     def fill(self, number, text):
         node = self.kept[int(number)]
-        if node.get_editable_text_iface():
-            return bool(self.A.EditableText.set_text_contents(node, text))
+        try:
+            if node.get_editable_text_iface():
+                if not self.A.EditableText.set_text_contents(node, text):
+                    return False
+                time.sleep(0.1)
+                return node.get_role_name() == "password text" or self.written(node) in (text, None)
+            if node.get_value_iface() and re.fullmatch(r"-?\d+([.,]\d+)?", text.strip()):
+                return bool(self.A.Value.set_current_value(node, float(text.strip().replace(",", "."))))
+        except Exception:
+            trace("desktop")
         return False
+
+
+def words(text):
+    return " ".join(re.sub(r"[\W_]+", " ", re.sub(r"\((?:active|in front)\)", "", text.lower())).split())
+
+
+def matching(items, wanted):
+    wanted = words(wanted)
+    exact = [item for item in items if wanted in (words(item["title"]), words(item["app"]), words(f"{item['app']} {item['title']}"))]
+    return exact or [item for item in items if wanted and wanted in words(f"{item['app']} {item['title']}")]
+
+
+def lettering():
+    from PIL import ImageFont
+    try:
+        return ImageFont.load_default(18)
+    except TypeError:
+        return ImageFont.truetype("DejaVuSans.ttf", 18)
+
+
+def magnified(image, near, width):
+    from PIL import Image, ImageDraw
+    width = max(60, min(700, width))
+    left, top = (max(0, min(1000 - width, value - width / 2)) for value in near)
+    box = [round(value / 1000 * size) for value, size in zip((left, top, left + width, top + width), image.size * 2)]
+    factor = min(1400 / (box[2] - box[0]), 1000 / (box[3] - box[1]))
+    part = image.crop(box).resize((round((box[2] - box[0]) * factor), round((box[3] - box[1]) * factor)), Image.Resampling.LANCZOS)
+    edge = 34
+    sheet = Image.new("RGB", (part.width + edge * 2, part.height + edge), "white")
+    sheet.paste(part, (edge * 2, edge))
+    pen, font = ImageDraw.Draw(sheet), lettering()
+    step = next(size for size in (5, 10, 20, 25, 50, 100) if width / size <= 12)
+    for mark in range(-(-int(left) // step) * step, int(left + width) + 1, step):
+        spot = edge * 2 + (mark - left) / width * part.width
+        if spot >= edge * 2:
+            pen.line((spot, edge - 8, spot, edge), "black", 2)
+            pen.text((spot, 12), str(mark), "black", font, "mm")
+    for mark in range(-(-int(top) // step) * step, int(top + width) + 1, step):
+        spot = edge + (mark - top) / width * part.height
+        if spot >= edge:
+            pen.line((edge * 2 - 8, spot, edge * 2, spot), "black", 2)
+            pen.text((edge - 4, spot), str(mark), "black", font, "mm")
+    return sheet
 
 
 class Desktop:
@@ -404,6 +571,25 @@ class Desktop:
         self.reading = threading.RLock()
         self.screen = None
         self.elements = None
+        self.seen = None
+        self.waiting = threading.Lock()
+        self.user = None
+
+    def turn(self, run, patience=120):
+        until = time.time() + patience
+        while True:
+            with self.waiting:
+                if not self.user or self.user[0] is run or self.user[0].cancel.is_set() or time.time() - self.user[1] > 15:
+                    self.user = (run, time.time())
+                    return
+            if time.time() > until:
+                raise DesktopError("Another bot is using mouse and keyboard right now. Do something else first or try again later")
+            run.cancel.wait(0.4)
+
+    def leave(self, run):
+        with self.waiting:
+            if self.user and self.user[0] is run:
+                self.user = None
 
     def connect(self):
         check_allowed()
@@ -445,8 +631,10 @@ class Desktop:
                 self.release()
                 return work(self.connect())
 
-    def shot(self):
+    def shot(self, near=None, width=250):
         image = self.retry(lambda screen: screen.image())
+        if near:
+            image = magnified(image, near, width)
         target = paths.MEDIA / f"screen-{time.strftime('%Y%m%d-%H%M%S')}-{new_id()[:4]}.jpg"
         image.save(target, "JPEG", quality=88)
         for old in sorted(paths.MEDIA.glob("screen-*.jpg"), key=lambda path: path.stat().st_mtime)[:-150]:
@@ -457,45 +645,98 @@ class Desktop:
         screen = self.connect()
         return max(0, min(1000, float(x))) / 1000 * (screen.width - 1), max(0, min(1000, float(y))) / 1000 * (screen.height - 1)
 
+    def picture(self):
+        try:
+            return self.retry(lambda screen: screen.image())
+        except Ended:
+            raise
+        except Exception:
+            return None
+
+    def settle(self, limit=2.5):
+        before, self.seen = self.seen, None
+        if before is None:
+            time.sleep(0.5)
+            return None
+        started, last, changed = time.time(), None, False
+        while time.time() - started < limit:
+            time.sleep(0.12)
+            now = self.picture()
+            if now is None:
+                return None
+            changed = changed or differs(before, now)
+            if last is not None and (changed or time.time() - started > 0.9) and not differs(last, now):
+                break
+            last = now
+        return changed
+
+    def glide(self, screen, goal, always=False):
+        start = screen.position
+        distance = ((goal[0] - start[0]) ** 2 + (goal[1] - start[1]) ** 2) ** 0.5
+        if distance > 12 and (always or settings.get("smooth_mouse")):
+            steps = max(5, min(18, int(distance / 60)))
+            for step in range(1, steps):
+                part = step / steps
+                ease = part * part * (3 - 2 * part)
+                screen.place(start[0] + (goal[0] - start[0]) * ease, start[1] + (goal[1] - start[1]) * ease)
+                time.sleep(0.011)
+        screen.place(*goal)
+        time.sleep(0.05)
+
     def move(self, x, y):
+        goal = self.spot(x, y)
+        self.retry(lambda screen: self.glide(screen, goal))
+
+    def jump(self, x=None, y=None):
         def work(screen):
-            goal = self.spot(x, y)
-            start = screen.position
-            distance = ((goal[0] - start[0]) ** 2 + (goal[1] - start[1]) ** 2) ** 0.5
-            if settings.get("smooth_mouse") and distance > 8:
-                steps = max(8, min(40, int(distance / 28)))
-                bend = random.uniform(-0.08, 0.08) * distance
-                across = (-(goal[1] - start[1]) / distance, (goal[0] - start[0]) / distance)
-                for step in range(1, steps):
-                    part = step / steps
-                    ease = part * part * (3 - 2 * part)
-                    arc = 4 * part * (1 - part) * bend
-                    screen.place(start[0] + (goal[0] - start[0]) * ease + across[0] * arc, start[1] + (goal[1] - start[1]) * ease + across[1] * arc)
-                    time.sleep(0.011)
-            screen.place(*goal)
-            time.sleep(0.06)
+            goal = self.spot(500 if x is None else x, 500 if y is None else y)
+            screen.place(screen.position[0] if x is None else goal[0], screen.position[1] if y is None else goal[1])
+            time.sleep(0.2)
         self.retry(work)
 
-    def click(self, x, y, button="left", count=1):
-        self.move(x, y)
-        for _ in range(count):
-            self.screen.button(button, True)
-            time.sleep(0.04)
-            self.screen.button(button, False)
-            time.sleep(0.07)
-
-    def drag(self, x, y, to_x, to_y):
-        self.move(x, y)
-        self.screen.button("left", True)
-        time.sleep(0.15)
+    @contextlib.contextmanager
+    def holding(self, keys):
+        symbols = symbols_of(keys) if keys else []
+        held = []
         try:
-            self.move(to_x, to_y)
-            time.sleep(0.15)
+            for symbol in symbols:
+                self.screen.key(symbol, True)
+                held.append(symbol)
+                time.sleep(0.02)
+            yield
         finally:
-            self.screen.button("left", False)
+            for symbol in reversed(held):
+                self.screen.key(symbol, False)
+
+    def click(self, x, y, button="left", count=1, keys="", seconds=0):
+        self.move(x, y)
+        self.seen = self.picture()
+        with self.holding(keys):
+            for _ in range(count):
+                self.screen.button(button, True)
+                try:
+                    time.sleep(max(0.04, min(10, seconds)))
+                finally:
+                    self.screen.button(button, False)
+                time.sleep(0.07)
+
+    def drag(self, points, keys=""):
+        goals = [self.spot(*point) for point in points]
+        self.retry(lambda screen: self.glide(screen, goals[0]))
+        self.seen = self.picture()
+        with self.holding(keys):
+            self.screen.button("left", True)
+            try:
+                time.sleep(0.15)
+                for goal in goals[1:]:
+                    self.glide(self.screen, goal, True)
+                time.sleep(0.15)
+            finally:
+                self.screen.button("left", False)
 
     def type(self, text, cancel=None):
         human = settings.get("human_typing") and len(text) < 600
+        self.seen = self.picture()
 
         def work(screen):
             pasting = hasattr(screen, "paste")
@@ -512,28 +753,47 @@ class Desktop:
                     time.sleep(random.uniform(0.02, 0.07) if human else 0.004)
         self.retry(work)
 
-    def press(self, combo):
-        parts = [part.strip().lower() for part in re.split(r"[+ ]+", combo) if part.strip()] or ["+"]
-        symbols = []
-        for part in parts:
-            if part in KEYS:
-                symbols.append(KEYS[part])
-            elif len(part) == 1:
-                symbols.append(keysym(part))
-            else:
-                raise DesktopError(f"Unknown key {part}")
+    def press(self, combo, times=1, seconds=0):
+        symbols = symbols_of(combo)
 
         def work(screen):
-            for symbol in symbols:
-                screen.key(symbol, True)
-                time.sleep(0.015)
-            for symbol in reversed(symbols):
-                screen.key(symbol, False)
-                time.sleep(0.015)
+            held = []
+            try:
+                for symbol in symbols[:-1]:
+                    screen.key(symbol, True)
+                    held.append(symbol)
+                    time.sleep(0.015)
+                for _ in range(times):
+                    screen.key(symbols[-1], True)
+                    held.append(symbols[-1])
+                    time.sleep(max(0.015, min(10, seconds)))
+                    screen.key(held.pop(), False)
+                    time.sleep(0.03)
+            finally:
+                for symbol in reversed(held):
+                    screen.key(symbol, False)
+                    time.sleep(0.015)
         self.retry(work)
 
+    def keys(self, text, seconds=0, times=1):
+        combos = combos_of(text)
+        if not text:
+            raise ValueError("Say in text which keys to press, for example enter or ctrl+s")
+        for combo in combos:
+            symbols_of(combo)
+        self.connect()
+        self.seen = self.picture()
+        for combo in combos:
+            self.press(combo, times, seconds)
+            time.sleep(0.05 if len(combos) > 1 else 0)
+
+    def copy(self):
+        return self.retry(lambda screen: screen.copied(lambda: self.press("ctrl+c")))
+
     def scroll(self, direction, amount=5):
-        self.retry(lambda screen: screen.wheel(int(amount) * (1 if direction == "down" else -1)))
+        self.connect()
+        self.seen = self.picture()
+        self.retry(lambda screen: screen.wheel(int(amount) * (1 if direction in ("down", "right") else -1), direction in ("left", "right")))
 
     def release(self):
         with self.lock:

@@ -5,7 +5,7 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
-from . import VERSION, agent, bots, brain, catalog, connectors, hub, jobs, log as journal, network, paths, permissions, plugins, routines, runtime, sound, steps, studio, system, voice as speech
+from . import VERSION, agent, bots, brain, catalog, connectors, found, hub, jobs, log as journal, mcp, network, paths, permissions, plugins, quick, routines, runtime, shortcut, sound, starters, steps, studio, system, teach, undo, updates, voice as speech
 from .bus import bus
 from .call import calls, lines
 from .channels import KINDS, channels
@@ -16,11 +16,12 @@ from .permissions import approvals
 from .store import settings, store
 from .tasks import tasks
 from .voice import dictation, voice
+from .wake import install as install_wake, ready as wake_ready, wake
 
 ACTIONS = {}
 OPEN_SETTINGS = {
     "theme", "accent", "density", "text_size", "motion", "user_name", "user_bio", "notify", "notify_sound", "keep_running", "payments", "auto_resume", "idle_unload", "context_limit", "brain_view", "call_wait",
-    "speech_model", "voice", "voice_speed", "echo_cancel", "smooth_mouse", "human_typing", "sidebar", "setup_done", "default_model", "image_model", "video_model", "microphone", "speaker", "hf_token", "last_bot", "last_chat", "browser", "lab", "call_bridge",
+    "speech_model", "voice", "voice_speed", "echo_cancel", "smooth_mouse", "human_typing", "show_browsing", "sidebar", "setup_done", "default_model", "image_model", "video_model", "microphone", "speaker", "hf_token", "last_bot", "last_chat", "browser", "lab", "call_bridge", "wake", "wake_level", "quick_bot",
 }
 
 
@@ -60,7 +61,7 @@ def state():
         "engine": engine.view(), "runs": [run.view() for run in list(tasks.runs.values())], "approvals": approvals.view(), "tasks": task_list(), "routines": store.all("routines"), "channels": channels.view(),
         "voice": speech.status(), "voices": speech.voices(), "call": calls.view(), "rings": [item["view"] for item in list(calls.ringing.values())], "apps": [connectors.public(app) for app in catalog.APPS], "app_groups": catalog.GROUPS,
         "kinds": KINDS, "permissions": [{key: group[key] for key in ("id", "name", "about")} for group in permissions.GROUPS], "presets": {name: permissions.preset(name) for name in permissions.PRESETS},
-        "effort": [{"id": key, "name": key.capitalize()} for key in EFFORT], "colours": bots.COLOURS, "plugins": plugins.view(), "window": system.window is not None, "online": network.online(), "engine_info": runtime.engine_view(), "bridge": lines.view(),
+        "effort": [{"id": key, "name": key.capitalize()} for key in EFFORT], "colours": bots.COLOURS, "starters": starters.view(), "plugins": plugins.view(), "window": system.window is not None, "online": network.online(), "engine_info": runtime.engine_view(), "bridge": lines.view(), "teach": teach.teacher.view(), "updates": updates.waiting(),
     }
 
 
@@ -73,8 +74,8 @@ def task_list():
 
 
 @action("chat.new")
-def chat_new(bot_id, memory=True, model="", effort="", thinking=True):
-    extra = {"memory": bool(memory), "thinking": bool(thinking)}
+def chat_new(bot_id, memory=True, model="", effort="", thinking=True, watch=False):
+    extra = {"memory": bool(memory), "thinking": bool(thinking), "watch": bool(watch)}
     if model:
         extra["model"] = model
     if effort in EFFORT:
@@ -103,12 +104,12 @@ def chat_send(chat_id, text="", files=()):
 
 @action("chat.stop")
 def chat_stop(chat_id):
-    tasks.stop(chat_id)
+    tasks.stop((tasks.newest(chat_id) or {}).get("id") or chat_id)
 
 
 @action("chat.update")
 def chat_update(chat_id, **changes):
-    allowed = {key: value for key, value in changes.items() if key in ("title", "archived", "memory", "effort", "thinking", "model")}
+    allowed = {key: value for key, value in changes.items() if key in ("title", "archived", "memory", "effort", "thinking", "model", "watch")}
     if "title" in allowed:
         allowed["title"] = str(allowed["title"]).strip()[:80] or "Chat"
         allowed["titled"] = True
@@ -174,8 +175,8 @@ def message_quiet():
 
 
 @action("bot.create")
-def bot_create(name, bio="", persona=None, voice="", preset="balanced", colour="", model=""):
-    bot = bots.create(name, bio=bio, persona=persona or {}, voice=voice, preset=preset, colour=colour if colour in bots.COLOURS else "", model=model)
+def bot_create(name, bio="", persona=None, voice="", preset="balanced", colour="", model="", starter=""):
+    bot = bots.create(name, bio=bio, persona=persona or {}, voice=voice, preset=preset, colour=colour if colour in bots.COLOURS else "", model=model, starter=starter)
     return bot
 
 
@@ -262,6 +263,7 @@ def app_connect(bot_id, app, values):
 
 @action("app.remove")
 def app_remove(bot_id, id):
+    mcp.servers.close(id)
     bots.drop_part(bot_id, "apps", id)
 
 
@@ -367,6 +369,17 @@ def task_remove(id):
     bus.emit("tasks")
 
 
+@action("undo.list")
+def undo_list(turn=""):
+    return [undo.view(change) for change in (undo.of_turn(turn) if turn else undo.latest())]
+
+
+@action("undo.back")
+def undo_back(turn="", id="", force=False):
+    change = store.get("changes", id) if id else None
+    return undo.back_all(undo.of_turn(turn) if turn else [change] if change else [], bool(force))
+
+
 @action("brain.notes")
 def brain_notes(key):
     place = brain.open_brain(key)
@@ -462,6 +475,21 @@ def engine_update(latest=True):
     return runtime.renew_engine(bool(latest)).view()
 
 
+@action("updates")
+def updates_view():
+    return updates.view()
+
+
+@action("updates.check")
+def updates_check():
+    return updates.check()
+
+
+@action("updates.install")
+def updates_install(id):
+    return updates.install(id).view()
+
+
 @action("model.default")
 def model_default(id):
     settings.set("default_model", id)
@@ -488,6 +516,16 @@ def model_local(path):
     if job_needed:
         jobs.jobs.start("engine", "Engine", runtime.ensure_llama)
     return model
+
+
+@action("model.found")
+def model_found(again=False):
+    return found.look(bool(again))
+
+
+@action("model.use")
+def model_use(id):
+    return found.use(id)
 
 
 @action("model.external")
@@ -568,6 +606,10 @@ def settings_set(**values):
         voice.restart()
     if kept.get("lab") is False:
         lab.leave()
+    if kept.get("wake") and not wake_ready():
+        install_wake()
+    if "wake" in kept:
+        wake.tick()
     if "call_bridge" in kept:
         try:
             lines.tick(True)
@@ -576,6 +618,84 @@ def settings_set(**values):
             raise
     bus.emit("settings", settings=public_settings())
     return public_settings()
+
+
+@action("teach.start")
+def teach_start(bot_id, website=""):
+    return teach.teacher.start(bot_id, website)
+
+
+@action("teach.finish")
+def teach_finish():
+    return teach.teacher.finish()
+
+
+@action("teach.cancel")
+def teach_cancel():
+    teach.teacher.cancel()
+
+
+@action("teach.save")
+def teach_save(bot_id, title, steps, when="", now=False):
+    title = teach.save(bot_id, title, steps, when)
+    if now:
+        return tasks.start(bots.get(bot_id), title, f"Do the task '{title}' now, the way your user showed you. You find the steps in your Second Brain under Skills with recall.")
+    return True
+
+
+@action("quick")
+def quick_view():
+    return {"possible": shortcut.possible(), "command": shortcut.command(), "wake": wake.view(), "window": system.window is not None}
+
+
+@action("quick.keys")
+def quick_keys(on=True, keys=""):
+    keys = keys or settings.get("quick_keys")
+    if on:
+        shortcut.put(keys)
+        settings.set("quick_keys", keys)
+    else:
+        shortcut.drop()
+    settings.set("quick", bool(on))
+    bus.emit("settings", settings=public_settings())
+
+
+@action("quick.open")
+def quick_open():
+    if not system.window:
+        raise ValueError("The quick bar needs the ATLAS window. ATLAS is running in the web browser at the moment")
+    system.window.bar()
+
+
+@action("quick.ask")
+def quick_ask(bot_id, text="", look=False):
+    return quick.ask(bot_id, text, bool(look))
+
+
+@action("quick.bot")
+def quick_chosen():
+    return quick.chosen()["id"]
+
+
+@action("quick.hide")
+def quick_hide():
+    if system.window:
+        system.window.bar_hide()
+
+
+@action("quick.size")
+def quick_size(height):
+    if system.window:
+        system.window.bar_size(int(height))
+
+
+@action("quick.show")
+def quick_show(chat_id=""):
+    if system.window:
+        system.window.bar_hide()
+        system.window.show()
+    if chat_id:
+        bus.emit("goto", chat_id=chat_id)
 
 
 @action("usage")
@@ -720,7 +840,7 @@ def notice_view():
 
 @action("network")
 def network_view():
-    ready = {"models": any(model["kind"] == "local" for model in store.all("models")), "voice": speech.status()["ready"], "studio": any(item["ready"] for item in studio.view())}
+    ready = {"models": any(model["kind"] == "local" for model in store.all("models")), "voice": speech.status()["ready"], "wake": wake_ready(), "studio": any(item["ready"] for item in studio.view())}
     found = network.view()
     return {**found, "features": [{**item, "ready": ready.get(item.get("ready"))} for item in found["features"]]}
 

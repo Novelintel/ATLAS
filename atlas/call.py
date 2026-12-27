@@ -100,7 +100,7 @@ class Lines:
 
 
 class Call:
-    def __init__(self, chat_id, device, opening="", on_end=None, place="ATLAS"):
+    def __init__(self, chat_id, device, opening="", on_end=None, place="ATLAS", lead=None, rest=0):
         self.id = new_id()
         self.chat_id = chat_id
         self.chat = store.get("chats", chat_id)
@@ -127,9 +127,12 @@ class Call:
         self.making = 0
         self.lock = threading.RLock()
         self.words = 0
+        self.lead = lead
+        self.rest = rest
+        self.active = time.time()
 
     def view(self):
-        return {"id": self.id, "chat_id": self.chat_id, "bot_id": self.bot["id"], "state": self.state, "started": self.started, "muted": self.muted, "place": self.place}
+        return {"id": self.id, "chat_id": self.chat_id, "bot_id": self.bot["id"], "state": self.state, "started": self.started, "muted": self.muted, "place": self.place, "short": self.rest > 0}
 
     def show(self, state=None):
         if state and state != self.state:
@@ -147,6 +150,7 @@ class Call:
             bus.emit("toast", text=str(error), kind="error")
             self.finish()
             return
+        self.active = time.time()
         for work in (self.hear, self.talk, self.pulse):
             background(self.guard, work, name=f"call-{work.__name__}")
         self.show("listening")
@@ -177,14 +181,20 @@ class Call:
         streak = 0
         paused = False
         threshold = 5 if self.device.clean else 9
+        early = self.lead.take() if self.lead else b""
         while self.live:
-            data = self.source.read()
+            if early:
+                data, early = early[:1024].ljust(1024, b"\0"), early[1024:]
+            else:
+                data = self.source.read()
             if self.muted:
                 data = bytes(len(data))
             self.input_level = loudness(data)
             talking, part = voice.watch(data)
             streak = streak + 1 if talking else 0
             self.user_talks = talking
+            if talking:
+                self.active = time.time()
             if talking and self.busy() and not paused and streak >= threshold:
                 paused = True
                 self.player.paused = True
@@ -205,6 +215,12 @@ class Call:
                     self.interrupt()
                 paused = False
                 self.ask(text)
+
+    def idle(self):
+        from .tasks import tasks
+        if self.busy() or self.user_talks or self.reports or tasks.running(self.chat_id):
+            self.active = time.time()
+        return time.time() - self.active > self.rest
 
     def interrupt(self):
         from .tasks import tasks
@@ -283,6 +299,9 @@ class Call:
                     from .tasks import tasks
                     self.show("thinking" if tasks.running(self.chat_id) else "listening")
                     self.player.heard = []
+                if self.rest and self.idle():
+                    self.finish()
+                    return
                 if self.reports and not self.busy() and not self.user_talks:
                     from .tasks import tasks
                     if not tasks.running(self.chat_id):
@@ -318,6 +337,8 @@ class Call:
             if not self.live:
                 return
             self.live = False
+        if self.lead:
+            self.lead.take()
         from .tasks import tasks
         run = tasks.running(self.chat_id)
         if run:
@@ -347,17 +368,18 @@ class Calls:
         self.ringing = {}
         self.lock = threading.Lock()
         bus.on("report", self.report)
+        bus.on("continued", self.follow)
 
     def report(self, event):
         if self.current and self.current.live:
             self.current.report(event)
 
-    def start(self, chat_id, opening="", device=None, on_end=None, place="ATLAS"):
+    def start(self, chat_id, opening="", device=None, on_end=None, place="ATLAS", lead=None, rest=0):
         voice.check()
         with self.lock:
             if self.current and self.current.live:
                 raise VoiceError("There is already a call")
-            self.current = Call(chat_id, device or Local(), opening, on_end, place)
+            self.current = Call(chat_id, device or Local(), opening, on_end, place, lead, rest)
         call = self.current
         bus.emit("call", call=call.view())
         background(call.run, name="call")
@@ -374,6 +396,12 @@ class Calls:
 
     def view(self):
         return self.current.view() if self.current and self.current.live else None
+
+    def follow(self, event):
+        call = self.current
+        if call and call.live and call.chat_id == event["chat_id"]:
+            call.chat_id = event["chat"]["id"]
+            bus.emit("call", call=call.view())
 
     def ring(self, bot, chat_id, reason, cancel, seconds=45):
         if self.current and self.current.live:

@@ -1,5 +1,6 @@
-import { appIcon, S, on, api, run, h, fill, icon, button, iconButton, face, toast, dialog, ask, field, ago, memory, bytes, bot, chatOf, go } from "./core.js";
+import { appIcon, S, on, api, run, h, fill, icon, button, iconButton, face, toast, dialog, field, ago, memory, bytes, bot, chatOf, go } from "./core.js";
 import { brainView } from "./brain.js";
+import { reachable } from "./profile.js";
 
 export function tasksView(root) {
   const inner = h("div", { class: "inner" });
@@ -67,11 +68,11 @@ export function inboxView(root) {
       ];
       return h("section", {}, h("button", { type: "button", class: "row group-bot", onclick: () => go(`/bot/${who.id}`) }, face(who, 28), h("h2", {}, who.name)), lines.length ? h("div", { class: "list" }, lines) : h("div", { class: "row soft small" }, "Nothing linked yet.", button("Link an app", { kind: "tiny plain", click: () => go(`/bot/${who.id}/apps`) })));
     });
-    fill(inner, h("div", { class: "head" }, h("div", { class: "grow" }, h("h1", {}, "Inbox"), h("p", {}, "Every app and website your bots are linked to."))), S.bots.length ? groups : h("div", { class: "empty" }, icon("inbox"), "Create a bot first, then link its apps in the profile."));
+    fill(inner, h("div", { class: "head" }, h("div", { class: "grow" }, h("h1", {}, "Inbox"), h("p", {}, "Every app and website your bots are linked to."))), S.bots.some(who => who.channels?.length) && reachable(), S.bots.length ? groups : h("div", { class: "empty" }, icon("inbox"), "Create a bot first, then link its apps in the profile."));
   }
   const line = (mark, name, about, state, click) => h("button", { type: "button", class: "item", onclick: click }, mark, h("div", { class: "grow" }, h("b", {}, name), h("p", { class: "small cut" }, about)), state && h("span", { class: `dot ${state}` }), icon("next"));
   draw();
-  const stops = [on("bots", draw), on("channel", draw), on("chats", draw)];
+  const stops = [on("bots", draw), on("channel", draw), on("chats", draw), on("settings", draw)];
   return () => stops.forEach(stop => stop());
 }
 

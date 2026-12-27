@@ -61,6 +61,12 @@ class Worker:
             self.recogniser = so.OfflineRecognizer.from_moonshine_v2(encoder=part("encoder"), decoder=part("decoder"), tokens=tokens, num_threads=self.threads)
         self.keys["listener"] = folder
 
+    def load_spotter(self, folder, keywords):
+        def part(name):
+            return next(os.path.join(folder, file) for file in sorted(os.listdir(folder)) if file.startswith(name) and file.endswith(".onnx") and "int8" not in file)
+        self.spotter = self.so.KeywordSpotter(tokens=os.path.join(folder, "tokens.txt"), encoder=part("encoder"), decoder=part("decoder"), joiner=part("joiner"), num_threads=self.threads, keywords_file=keywords)
+        self.spots = [(gain, self.spotter.create_stream()) for gain in (1, 8)]
+
     def load_detector(self, path, silence):
         so = self.so
         config = so.VadModelConfig()
@@ -87,6 +93,8 @@ class Worker:
                 self.load_voice(head["voice"])
             if head.get("listener"):
                 self.load_listener(head["listener"])
+            if head.get("spotter"):
+                self.load_spotter(head["spotter"], head["keywords"])
             if head.get("detector"):
                 self.load_detector(head["detector"], head.get("silence", 0.5))
             return {"ok": True}, b""
@@ -121,6 +129,20 @@ class Worker:
                 joined = self.np.clip(self.np.concatenate(parts), -1, 1)
                 return {"ok": True, "speaking": speaking, "ended": True}, (joined * 32767).astype(self.np.int16).tobytes()
             return {"ok": True, "speaking": speaking, "ended": False}, b""
+        if action == "spot":
+            if head.get("fresh"):
+                self.spots = [(gain, self.spotter.create_stream()) for gain, _ in self.spots]
+            found = ""
+            for gain, stream in self.spots:
+                if body:
+                    stream.accept_waveform(16000, self.np.clip(self.floats(body) * gain, -1, 1))
+                while self.spotter.is_ready(stream):
+                    self.spotter.decode_stream(stream)
+                    word = self.spotter.get_result(stream)
+                    if word:
+                        found = word
+                        self.spotter.reset_stream(stream)
+            return {"ok": True, "found": found}, b""
         if action == "reset":
             if self.detector:
                 self.detector.reset()

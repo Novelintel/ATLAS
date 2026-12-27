@@ -19,6 +19,8 @@ create table if not exists routines(id text primary key, bot_id text, enabled in
 create table if not exists models(id text primary key, created real, data text);
 create table if not exists steps(id text primary key, task_id text, state text, created real, data text);
 create index if not exists steps_task on steps(task_id);
+create table if not exists changes(id text primary key, chat_id text, bot_id text, turn text, state text, created real, data text);
+create index if not exists changes_turn on changes(turn);
 create table if not exists usage(day text, kind text, name text, amount real, primary key(day, kind, name));
 """
 
@@ -30,6 +32,7 @@ COLUMNS = {
     "routines": ("bot_id", "enabled", "next_run", "created"),
     "models": ("created",),
     "steps": ("task_id", "state", "created"),
+    "changes": ("chat_id", "bot_id", "turn", "state", "created"),
 }
 
 
@@ -290,8 +293,14 @@ settings = JsonFile("settings.json", {
     "desktop": False,
     "smooth_mouse": True,
     "human_typing": True,
+    "show_browsing": True,
     "plugins": False,
     "lab": False,
+    "wake": False,
+    "wake_level": "normal",
+    "quick": False,
+    "quick_keys": "<Control><Alt>space",
+    "quick_bot": "",
     "call_bridge": False,
     "sidebar": True,
     "setup_done": False,

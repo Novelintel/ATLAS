@@ -1,5 +1,7 @@
+import base64
 import email
 import email.utils
+import hashlib
 import imaplib
 import json
 import mimetypes
@@ -10,6 +12,8 @@ import threading
 import time
 import urllib.error
 import urllib.parse
+from collections import Counter
+from difflib import SequenceMatcher
 from pathlib import Path
 
 from . import bots, connectors, documents, net, paths
@@ -17,7 +21,7 @@ from .bus import bus
 from .errors import explain
 from .log import background, trace
 from .permissions import approvals
-from .store import marks, store, vault
+from .store import marks, settings, store, vault
 from .ws import Closed, WebSocket
 
 KINDS = [
@@ -26,8 +30,20 @@ KINDS = [
     {"id": "slack", "name": "Slack", "about": "Private messages in your workspace", "fields": [{"id": "token", "name": "Bot token (xoxb)", "secret": True}, {"id": "app", "name": "App token (xapp)", "secret": True}], "link": "https://api.slack.com/apps", "help": "Create an app, switch on Socket Mode and the event message.im, add the scopes chat:write, im:history and files:write."},
     {"id": "matrix", "name": "Matrix", "about": "Element and other Matrix apps, rooms without encryption", "fields": [{"id": "url", "name": "Home server, for example https://matrix.org"}, {"id": "token", "name": "Access token", "secret": True}], "link": "https://app.element.io", "help": "Create an account for the bot and copy its access token from the settings."},
     {"id": "email", "name": "Email", "about": "Write mails to your bot", "fields": [{"id": "user", "name": "Email address of the bot"}, {"id": "key", "name": "App password", "secret": True}, {"id": "owner", "name": "Your own email address"}, {"id": "imap", "name": "IMAP server (empty = automatic)", "optional": True}, {"id": "smtp", "name": "SMTP server (empty = automatic)", "optional": True}], "link": "", "help": "The bot answers mails from your address that have the pairing code in the subject."},
-    {"id": "website", "name": "Chat website", "about": "WhatsApp Web, Messenger, Signal bridges, Teams and any other chat in the browser", "fields": [{"id": "name", "name": "Name"}, {"id": "url", "name": "Address of the conversation"}], "link": "", "help": "ATLAS opens the page in the browser of the bot. Sign in there once with the account of the bot. The bot reads new messages and answers on the page. Voice calls work too if the website offers them."},
+    *({"id": id, "name": name, "about": about, "as": "website", "url": url, "fields": [], "link": "", "help": f"ATLAS opens {name} in the browser of the bot. {how}, and open your conversation with it. From then on the bot reads new messages there and answers. Use an own account for the bot and leave the conversation open."} for id, name, about, url, how in (
+        ("whatsapp", "WhatsApp", "In the browser of your bot", "https://web.whatsapp.com", "Link it once with the phone of the bot's account"),
+        ("messenger", "Messenger", "In the browser of your bot", "https://www.facebook.com/messages", "Sign in there once with the account of the bot"),
+        ("instagram", "Instagram", "In the browser of your bot", "https://www.instagram.com/direct/inbox/", "Sign in there once with the account of the bot"),
+        ("teams", "Microsoft Teams", "In the browser of your bot", "https://teams.microsoft.com", "Sign in there once with the account of the bot"),
+        ("messages", "Google Messages", "SMS and RCS in the browser", "https://messages.google.com/web", "Link it once with the phone of the bot"),
+    )),
+    {"id": "website", "name": "Any other chat", "about": "Every messenger that has a website", "fields": [{"id": "name", "name": "Name"}, {"id": "url", "name": "Address of the conversation"}], "link": "", "help": "ATLAS opens the page in the browser of the bot. Sign in there once with the account of the bot and open your conversation. The bot reads new messages and answers on the page. Voice calls work too if the website offers them."},
 ]
+
+
+YES, ALWAYS, NO = ("yes", "y", "ja", "ok", "okay", "allow", "si", "oui"), ("always", "immer"), ("no", "n", "nein", "deny", "non", "stop")
+REPEATED = YES + ALWAYS + NO + ("stopp", "again", "nochmal", "next", "continue", "goon", "weiter", "hi", "hello", "hallo")
+MOMENT = r"\W*\d{1,2}[:.]\d{2}(?:[:.]\d{2})?\s*(?:[AaPp]\.?\s?[Mm]\.?)?\W*|.{0,40}(?:is typing|typing|schreibt|escribiendo|écrit|scrivendo)\W*|\W*(?i:delivered|sent|seen|read|today|yesterday|online|you sent|zugestellt|gesendet|gesehen|gelesen|heute|gestern)\W*"
 
 
 class Channel:
@@ -35,6 +51,7 @@ class Channel:
         self.bot_id, self.item = bot_id, item
         self.secret = vault.get(f"channels:{item['id']}") or {}
         self.live = True
+        self.turn = threading.Lock()
         self.state = "connecting"
         self.problem = ""
 
@@ -79,7 +96,7 @@ class Channel:
         if not current.get("owner"):
             if current["code"].lower() in text.lower():
                 self.item = bots.add_part(self.bot_id, "channels", {**current, "owner": str(sender), "place": str(place), "owner_name": name})
-                self.deliver(f"Hello {name}! We are connected now. You can write to me here at any time while ATLAS is running.", place=place)
+                self.deliver(f"Hello {name}! We are connected now. You can write to me here at any time while ATLAS is running on the computer.", place=place)
                 self.tell("online")
             else:
                 self.deliver("This is a private assistant. Send the pairing code from ATLAS to connect.", place=place)
@@ -100,28 +117,57 @@ class Channel:
 
     def handle(self, text, files, sound):
         from .tasks import tasks
+        with self.turn:
+            run = self.begin(text, files, sound)
+        while run and tasks.running(run.chat_id) is run and self.live:
+            self.typing()
+            for _ in range(20):
+                if tasks.running(run.chat_id) is not run:
+                    break
+                time.sleep(0.2)
+
+    def begin(self, text, files, sound):
+        from .tasks import tasks
         chat = self.chat()
-        waiting = approvals.pending_for(chat["id"])
-        word = re.sub(r"[^\w]", "", text.lower())
-        if waiting and word in ("yes", "y", "ja", "ok", "okay", "allow", "si", "oui", "always", "immer", "no", "n", "nein", "deny", "non", "stop"):
-            answer = "always" if word in ("always", "immer") else "deny" if word in ("no", "n", "nein", "deny", "non", "stop") else "once"
+        waiting = [item for item in approvals.view() if (store.get("chats", item["chat_id"]) or {}).get("channel") == self.item["id"]]
+        word = plain(text)
+        if waiting and word in YES + ALWAYS + NO:
+            answer = "always" if word in ALWAYS else "deny" if word in NO else "once"
             approvals.answer(waiting[0]["id"], answer)
-            return
+            return None
         if word in ("stop", "stopp") and tasks.running(chat["id"]):
             tasks.stop(chat["id"])
             self.deliver("Stopped.")
-            return
+            return None
         self.typing()
 
         def done(run, state, answer, reason):
-            if state == "completed" and answer:
-                self.answer(answer, run_files(run), sound)
-            elif state == "failed":
-                self.deliver(f"Something went wrong: {reason}")
-        run, waits = tasks.send(chat["id"], text, files, kind="channel", on_done=done)
-        while tasks.running(chat["id"]) is run and self.live:
-            self.typing()
-            time.sleep(4)
+            self.finish(run.chat_id, state, answer, reason, sound)
+        return tasks.send(chat["id"], text, files, kind="channel", on_done=done)[0]
+
+    def finish(self, chat_id, state, answer, reason, sound=False):
+        if state == "completed" and answer:
+            self.answer(answer, files_of(chat_id), sound)
+        elif state == "failed":
+            self.deliver(f"Something went wrong: {reason}")
+
+    def attached(self, items, head):
+        files = []
+        for name, address in items:
+            try:
+                files.append(self.save(name, net.request(address, None, head, raw=True, limit=60 << 20)[0]))
+            except (OSError, ValueError):
+                trace("channel")
+        return files
+
+    def catch_up(self, messages):
+        if not messages:
+            return
+        texts, files = [], []
+        for text, attached in messages:
+            texts.append(text)
+            files += attached
+        background(self.handle, "\n".join(text for text in texts if text) or "Look at the files.", files, False, name="channel-message")
 
     def answer(self, text, files, sound):
         if sound:
@@ -161,8 +207,8 @@ class Channel:
         return str(target)
 
 
-def run_files(run):
-    rows = store.messages(run.chat_id)
+def files_of(chat_id):
+    rows = store.messages(chat_id)
     last = next((row for row in reversed(rows) if row["role"] == "assistant"), {})
     return [path for path in last.get("files", []) if isinstance(path, str) and Path(path).is_file() and Path(path).stat().st_size < 45 << 20][:6]
 
@@ -172,8 +218,8 @@ class Telegram(Channel):
     def base(self):
         return (self.secret.get("server") or "https://api.telegram.org").rstrip("/")
 
-    def api(self, method, timeout=35, **values):
-        answer = net.request(f"{self.base}/bot{self.secret['token']}/{method}", "POST", data=values, timeout=timeout)
+    def api(self, method, patience=40, **values):
+        answer = net.request(f"{self.base}/bot{self.secret['token']}/{method}", "POST", data=values, timeout=patience)
         return answer.get("result")
 
     def connect(self):
@@ -266,14 +312,36 @@ class Discord(Channel):
                 if event.get("t") == "READY":
                     self.me = event["d"]["user"]["id"]
                     self.tell("online" if self.owner().get("owner") else "pairing")
+                    self.missed()
                 if event.get("t") == "MESSAGE_CREATE" and not event["d"].get("guild_id"):
                     data = event["d"]
-                    if data["author"].get("bot") or data["author"]["id"] == self.me:
+                    if data["author"].get("bot") or data["author"]["id"] == self.me or not self.fresh(data):
                         continue
-                    files = [self.save(item["filename"], net.request(item["url"], raw=True, limit=60 << 20)[0]) for item in data.get("attachments", [])]
+                    files = self.load(data)
                     self.incoming(data["author"]["id"], data["author"].get("global_name") or data["author"]["username"], data.get("content", ""), data["channel_id"], files, any(documents.is_sound(path) for path in files) and not data.get("content"))
         finally:
             link.close()
+
+    def fresh(self, data):
+        place = f"discord:{self.item['id']}"
+        if int(data["id"]) <= int(marks.get(place) or 0):
+            return False
+        marks.set(place, data["id"])
+        return True
+
+    def load(self, data):
+        return self.attached([(item["filename"], item["url"]) for item in data.get("attachments", [])], {})
+
+    def missed(self):
+        current, last = self.owner(), marks.get(f"discord:{self.item['id']}")
+        if not (current.get("owner") and current.get("place") and last):
+            return
+        try:
+            rows = net.request(f"{self.API}/channels/{current['place']}/messages?after={last}&limit=50", None, self.head())
+        except urllib.error.HTTPError:
+            return
+        if isinstance(rows, list):
+            self.catch_up([(row.get("content", ""), self.load(row)) for row in sorted(rows, key=lambda row: int(row["id"])) if row["author"]["id"] == str(current["owner"]) and self.fresh(row)])
 
     def typing(self):
         place = self.owner().get("place")
@@ -307,6 +375,7 @@ class Slack(Channel):
         link = WebSocket(address)
         link.settimeout(120)
         self.tell("online" if self.owner().get("owner") else "pairing")
+        self.missed()
         try:
             while self.live:
                 event = json.loads(link.receive())
@@ -315,11 +384,30 @@ class Slack(Channel):
                 if event.get("type") == "disconnect":
                     return
                 data = (event.get("payload") or {}).get("event") or {}
-                if data.get("type") == "message" and data.get("channel_type") == "im" and not data.get("bot_id") and data.get("user") != self.me and data.get("subtype") in (None, "file_share"):
-                    files = [self.save(item["name"], net.request(item["url_private"], None, {"Authorization": f"Bearer {self.secret['token']}"}, raw=True, limit=60 << 20)[0]) for item in data.get("files", [])]
-                    self.incoming(data["user"], "", data.get("text", ""), data["channel"], files)
+                if data.get("type") == "message" and data.get("channel_type") == "im" and not data.get("bot_id") and data.get("user") != self.me and data.get("subtype") in (None, "file_share") and self.fresh(data):
+                    self.incoming(data["user"], "", data.get("text", ""), data["channel"], self.load(data))
         finally:
             link.close()
+
+    def fresh(self, data):
+        place, moment = f"slack:{self.item['id']}", data.get("ts") or "0"
+        if float(moment) <= float(marks.get(place) or 0):
+            return False
+        marks.set(place, moment)
+        return True
+
+    def load(self, data):
+        return self.attached([(item["name"], item["url_private"]) for item in data.get("files", []) if item.get("url_private")], {"Authorization": f"Bearer {self.secret['token']}"})
+
+    def missed(self):
+        current, last = self.owner(), marks.get(f"slack:{self.item['id']}")
+        if not (current.get("owner") and current.get("place") and last):
+            return
+        try:
+            rows = self.api("conversations.history", channel=current["place"], oldest=last, limit=50).get("messages", [])
+        except (connectors.AppError, urllib.error.HTTPError):
+            return
+        self.catch_up([(row.get("text", ""), self.load(row)) for row in sorted(rows, key=lambda row: float(row["ts"])) if row.get("user") == current["owner"] and self.fresh(row)])
 
     def deliver(self, text, files=(), place=None, voice=False):
         place = place or self.owner().get("place")
@@ -340,12 +428,23 @@ class Matrix(Channel):
 
     def connect(self):
         me = self.api("GET", "/account/whoami")["user_id"]
-        mark = self.api("GET", "/sync", query={"timeout": 0})["next_batch"]
+        place = f"matrix:{self.item['id']}"
+        mark = marks.get(place)
+        if mark:
+            try:
+                self.api("GET", "/sync", query={"timeout": 0, "since": mark, "filter": json.dumps({"room": {"rooms": []}})})
+            except urllib.error.HTTPError as error:
+                mark = None if error.code == 400 else mark
+        if not mark:
+            mark = self.api("GET", "/sync", query={"timeout": 0})["next_batch"]
+            marks.set(place, mark)
         self.tell("online" if self.owner().get("owner") else "pairing")
         while self.live:
             answer = self.api("GET", "/sync", query={"timeout": 25000, "since": mark})
             mark = answer["next_batch"]
             rooms = answer.get("rooms", {})
+            if rooms:
+                marks.set(place, mark)
             for room in rooms.get("invite", {}):
                 self.api("POST", f"/rooms/{urllib.parse.quote(room)}/join", {})
             for room, content in rooms.get("join", {}).items():
@@ -415,38 +514,51 @@ class Email(Channel):
 
 
 class Website(Channel):
-    READ = r"""(() => { const box = document.querySelector('[role=log],[role=main],main') || document.body; return box ? box.innerText.slice(-9000) : ''; })()"""
-    BOX = r"""(() => { const all = [...document.querySelectorAll('textarea,[contenteditable=true],[role=textbox],input[type=text]')].filter(e => { const b = e.getBoundingClientRect(); return b.width > 60 && b.height > 8 && !/search|suche|buscar|recherche/i.test((e.ariaLabel || '') + (e.placeholder || '') + (e.title || '')); }); const e = all.sort((a, b) => b.getBoundingClientRect().bottom - a.getBoundingClientRect().bottom)[0]; if (!e) return 'none'; e.focus(); return 'ok'; })()"""
+    FIND = r"""const fields = [...document.querySelectorAll('textarea,[contenteditable=true],[role=textbox],input[type=text]')].filter(e => { const b = e.getBoundingClientRect(); return b.width > 60 && b.height > 8 && !/search|suche|buscar|recherche|cerca|zoek/i.test((e.ariaLabel || '') + (e.placeholder || '') + (e.title || '')); }); const field = [...document.querySelectorAll('input[type=password]')].some(e => e.offsetWidth) ? null : fields.sort((a, b) => b.getBoundingClientRect().bottom - a.getBoundingClientRect().bottom)[0];"""
+    READ = "(() => { " + FIND + r""" if (!field) return null; let box = field; while (box.parentElement && box.getBoundingClientRect().height < innerHeight * 0.6) box = box.parentElement; return box.innerText.slice(-9000); })()"""
+    BOX = "(() => { " + FIND + r""" if (!field) return 'none'; field.focus(); if (field.isContentEditable) { const caret = getSelection(); caret.selectAllChildren(field); caret.collapseToEnd(); } return field.tagName === 'INPUT' ? 'line' : 'ok'; })()"""
+    ATTACH = "(() => { " + FIND + r""" if (!field) return false; const data = new DataTransfer(); data.items.add(new File([Uint8Array.from(atob(CONTENT), c => c.charCodeAt(0))], NAME, { type: KIND })); field.focus(); const paste = new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }); if (!paste.clipboardData?.files.length) Object.defineProperty(paste, 'clipboardData', { value: data }); if (!field.dispatchEvent(paste)) return true; field.dispatchEvent(new DragEvent('dragenter', { dataTransfer: data, bubbles: true, cancelable: true })); field.dispatchEvent(new DragEvent('dragover', { dataTransfer: data, bubbles: true, cancelable: true })); return !field.dispatchEvent(new DragEvent('drop', { dataTransfer: data, bubbles: true, cancelable: true })); })()"""
+    PICKER = r"""[...document.querySelectorAll('input[type=file]')].filter(e => !e.accept || e.accept.includes('*/*') || (KIND.startsWith('image/') && e.accept.includes('image'))).at(-1)"""
+
+    def __init__(self, bot_id, item):
+        super().__init__(bot_id, item)
+        self.sent, self.shown = [], []
+        self.landed = None
+        self.patience = 0
+
+    def host(self, page):
+        return urllib.parse.urlsplit(page.driver.run("location.href") or "").netloc
 
     def page(self, audio=None):
         from .browser import browsers
         page = browsers.get(self.bot_id, audio)
+        wanted = urllib.parse.urlsplit(self.item["url"]).netloc
         with page_lock(self.bot_id):
-            here = page.driver.run("location.href") or ""
-            if urllib.parse.urlsplit(here).netloc != urllib.parse.urlsplit(self.item["url"]).netloc:
+            here = self.host(page)
+            if here not in (wanted, self.landed) and time.time() > self.patience:
                 page.open(self.item["url"])
                 time.sleep(4)
+                self.landed = self.host(page)
+                self.patience = time.time() + 600 if self.landed != wanted else 0
         return page
+
+    @property
+    def mark(self):
+        return f"website:{self.item['id']}"
 
     def connect(self):
         from .browser import BrowserError
         from .tasks import tasks
         if not self.owner().get("owner"):
             self.item = bots.add_part(self.bot_id, "channels", {**self.owner(), "owner": "page", "place": "page"})
-        known = None
+        self.shown = list(marks.get(self.mark) or ())
+        known = set(self.shown)
         try:
             while self.live:
-                if not tasks.of_bot(self.bot_id):
-                    page = self.page()
-                    lines = [line.strip() for line in (page.driver.run(self.READ) or "").splitlines() if line.strip()]
-                    self.tell("online")
-                    if known is not None:
-                        fresh = [line for line in lines if line not in known and not re.fullmatch(r"[\d:.\sAPMapm]+", line)]
-                        mine = getattr(self, "sent", [])
-                        fresh = [line for line in fresh if not any(line in text or text in line for text in mine)]
-                        if fresh and len(" ".join(fresh)) > 1:
-                            self.news("\n".join(fresh[-12:]), lines)
-                    known = set(lines) | (known or set() if len(known or ()) < 3000 else set())
+                if tasks.of_bot(self.bot_id):
+                    self.patience = 0
+                else:
+                    known = self.look(known)
                 for _ in range(16):
                     if not self.live:
                         return
@@ -454,20 +566,72 @@ class Website(Channel):
         except BrowserError as error:
             raise ValueError(str(error)) from error
 
-    def news(self, fresh, lines):
-        background(self.handle, f"{fresh}", [], False, name="website-message")
+    def look(self, known):
+        text = self.page().driver.run(self.READ)
+        if text is None:
+            self.tell("waiting", "Open the browser, sign in there and open your conversation")
+            return known
+        self.tell("online")
+        lines = [(fingerprint(line), line.strip()) for line in text.splitlines() if line.strip()]
+        if not lines:
+            return known
+        view = [key for key, _ in lines]
+        more = Counter(view) - Counter(self.shown)
+        if known and len(known & set(view)) >= min(3, len(set(view)), len(known)):
+            added = {place for tag, start, _, low, high in SequenceMatcher(None, self.shown, view, False).get_opcodes() if tag in ("insert", "replace") and self.shown and start >= len(self.shown) - 4 for place in range(low, high)}
+            fresh = [line for place, (key, line) in enumerate(lines) if (key not in known or place in added and more[key] and plain(line) in REPEATED) and not re.fullmatch(MOMENT, line) and not self.own(line)]
+            if fresh:
+                background(self.handle, "\n".join(fresh[-12:]), [], False, name="website-message")
+        if view != self.shown:
+            self.shown = view
+            marks.set(self.mark, view[-400:])
+        return set(view) | (known if len(known) < 3000 else set())
+
+    def own(self, line):
+        return any(line == text or min(len(line), len(text)) >= 12 and (line in text or text in line) for text in self.sent)
 
     def deliver(self, text, files=(), place=None, voice=False):
         page = self.page()
-        self.sent = (getattr(self, "sent", []) + [line.strip() for line in text.splitlines() if line.strip()])[-80:]
         with page_lock(self.bot_id):
-            if text:
-                if page.driver.run(self.BOX) != "ok":
+            missing = [str(path) for path in files if not self.attach(page, Path(path))]
+            if missing:
+                text = f"{text}\n\nThis could not be attached here. You find it on the computer: {', '.join(missing)}".strip()
+            for part in self.pieces(text, 3000):
+                state = page.driver.run(self.BOX)
+                if state == "none":
                     raise ValueError("No message field was found on the page. Is the bot signed in there?")
-                page.driver.keys(re.sub(r"\s*\n\s*", " ", text)[:3000])
+                written = [re.sub(r"\s*\n\s*", " ", part)] if state == "line" else part.split("\n")
+                self.sent = (self.sent + [line.strip() for line in written if line.strip()])[-80:]
+                for number, line in enumerate(written):
+                    if number:
+                        page.driver.newline()
+                    page.driver.keys(line)
                 page.driver.keys(page.driver.ENTER)
-        if files:
-            raise ValueError("Files cannot be sent automatically on this website. Use the browser tools and browser_act with upload")
+                time.sleep(0.4)
+
+    def attach(self, page, path):
+        kind = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        values = {"NAME": json.dumps(path.name), "KIND": json.dumps(kind)}
+        self.sent = (self.sent + [path.name])[-80:]
+        done = False
+        if path.stat().st_size < 16 << 20:
+            values["CONTENT"] = json.dumps(base64.b64encode(path.read_bytes()).decode())
+            done = bool(page.driver.run(re.sub("NAME|KIND|CONTENT", lambda found: values[found[0]], self.ATTACH)))
+        if not done:
+            done = page.driver.upload(self.PICKER.replace("KIND", values["KIND"]), str(page.reachable(path)))
+        if done:
+            time.sleep(2.5)
+            page.driver.keys(page.driver.ENTER)
+            time.sleep(1.5)
+        return done
+
+
+def plain(text):
+    return re.sub(r"[^\w]", "", text.lower())
+
+
+def fingerprint(line):
+    return hashlib.blake2s(line.strip().encode(), digest_size=6).hexdigest()
 
 
 LOCKS = {}
@@ -484,6 +648,8 @@ class Channels:
     def __init__(self):
         self.items = {}
         bus.on("approval", self.approval)
+        bus.on("finished", self.report)
+        bus.on("failed", self.report)
 
     def open(self, bot_id, item):
         self.close(item["id"])
@@ -504,7 +670,7 @@ class Channels:
                 raise ValueError(f"{field['name']} is missing")
         if values.get("url") and not re.match(r"https?://", values["url"]):
             values["url"] = "https://" + values["url"]
-        item = {"kind": kind, "name": values.get("name") or info["name"], "url": values.get("url", ""), "code": "atlas-" + "".join(secrets.choice("abcdefghjkmnpqrstuvwxyz23456789") for _ in range(6))}
+        item = {"kind": info.get("as", kind), "name": values.get("name") or info["name"], "url": values.get("url") or info.get("url", ""), "code": "atlas-" + "".join(secrets.choice("abcdefghjkmnpqrstuvwxyz23456789") for _ in range(6))}
         item = bots.add_part(bot_id, "channels", item, values)
         self.open(bot_id, item)
         return item
@@ -523,6 +689,18 @@ class Channels:
             if wanted in (item["id"].lower(), item["name"].lower(), item["kind"]):
                 return self.items.get(item["id"])
         return None
+
+    def report(self, event):
+        task = event["task"]
+        chat = store.get("chats", task["chat_id"]) or {}
+        channel = self.items.get(chat.get("channel"))
+        if not channel or chat.get("kind") != "task" or event.get("told"):
+            return
+        if event["type"] == "finished":
+            background(channel.finish, chat["id"], "completed", event["text"], "")
+        elif not task.get("complained"):
+            store.change("tasks", task["id"], complained=True)
+            background(channel.finish, chat["id"], "failed", "", f"{task['title']}. {event['text'].rstrip('.')}." + (" I try again by myself." if settings.get("auto_resume") else ""))
 
     def approval(self, event):
         view = event["approval"]

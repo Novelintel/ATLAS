@@ -10,6 +10,7 @@ FEATURES = [
     {"need": "never", "name": "Hardware, usage and settings", "about": ""},
     {"need": "once", "name": "Chat models", "about": "Download, then offline", "ready": "models"},
     {"need": "once", "name": "Dictation, calls and reading aloud", "about": "Download, then offline", "ready": "voice"},
+    {"need": "once", "name": "Wake word", "about": "Download, then offline", "ready": "wake"},
     {"need": "once", "name": "Pictures and videos", "about": "Download, then offline", "ready": "studio"},
     {"need": "always", "name": "Finding, downloading and updating models", "about": "Hugging Face and GitHub"},
     {"need": "always", "name": "Web search and websites", "about": "Also signing in on websites"},
@@ -17,6 +18,7 @@ FEATURES = [
     {"need": "always", "name": "Messaging apps", "about": "Telegram, Discord, Slack, Matrix, email and chat websites"},
     {"need": "always", "name": "Community plugins from GitHub", "about": "Adding from a file works offline"},
     {"need": "network", "name": "Lab", "about": "Your own network is enough for friends nearby"},
+    {"need": "network", "name": "MCP servers", "about": "Offline if the server works without internet"},
     {"need": "network", "name": "Other engines", "about": "Offline if they run on this computer"},
 ]
 

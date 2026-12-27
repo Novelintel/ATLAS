@@ -1,6 +1,6 @@
 # ATLAS
 
-ATLAS is a desktop app for Linux in which you create your own AI bots. They run on your computer, talk to you by text or voice, and do work for you: files, terminal, web, apps, routines.
+ATLAS gives AI models hands, eyes and a memory on your Linux computer. You create your own bots, and they do what a person at your desk could do: write, code, browse, sort files, use your programs, teach, plan and chat. You decide how far that goes, from "ask me before everything" to full access, and you talk to them where you like: in the app, by voice, or from your messenger.
 
 No account. No subscription. No ATLAS server. Once a model is downloaded, ATLAS works without internet.
 
@@ -13,13 +13,19 @@ No account. No subscription. No ATLAS server. Once a model is downloaded, ATLAS 
 - Switch the model, the effort and thinking at any time
 - Dictation, files and images, copy, read aloud, archive, delete, search
 - Live calls that you can interrupt, also while a task is running
+- **Quick bar:** press a shortcut in any program, ask, and it is gone again. It can look at your screen, for example to explain an error message
+- **Wake word:** say "Hey Fred" and talk. Off by default, and only your own computer listens
+- Eight ready-made bots to start with, for example for studying, files, writing or code
 
 **Work**
-- Uses files, terminal, its own web browser and, if you allow it, mouse, keyboard and every app on your desktop
-- Tasks continue in the background, for a whole night if needed. When the context of the model is full, the bot writes a handover and continues in a new chat
+- Uses files, terminal, its own web browser and, if you allow it, mouse, keyboard and every app on your desktop, including moving, stretching and arranging windows
+- Tasks continue in the background, for a whole night if needed. When the context of the model is full, the bot writes a handover and continues in a new chat. The older parts stay readable
+- Works quickly in the background, or visibly when you want to watch: the file manager opens at the right place, and a mark shows what the bot reads on a website
 - Every task shows whether it is running, completed, stopped or failed, and why. Failed tasks are tried again automatically. Tasks that you stopped stay stopped until you press Resume
 - After an interruption a bot continues where it stopped. Every step that changes something is written down first, so a message, payment or command is not repeated by accident
-- Routines such as "every weekday at 7, send me the news", made in the profile, in the chat or from your messenger
+- Routines such as "every weekday at 7, send me the news", made in the profile, in the chat or from your messenger. A routine can also react: when a PDF arrives in Downloads, when the battery runs low, when a drive is connected
+- **Teach by showing:** do a task once, and the bot remembers the steps and repeats them later
+- **Undo:** takes back the files a bot created, changed, moved, renamed or deleted
 - Pictures and short videos, if your graphics card can handle it
 
 **Memory**
@@ -32,8 +38,9 @@ No account. No subscription. No ATLAS server. Once a model is downloaded, ATLAS 
 ![Second Brain as a nebula](docs/nebula.png)
 
 **Reach**
-- Telegram, Discord, Slack, Matrix, email, or any chat website through the bot's browser
+- Telegram, Discord, Slack, Matrix, email, and through the bot's browser WhatsApp, Messenger, Instagram, Teams, Google Messages or any other messenger with a website. A message starts the bot by itself, and everything goes into the log of its Second Brain
 - Around 50 app connections, for example Gmail, Google Calendar, GitHub, Notion, Todoist, Home Assistant, and any other service with a web API
+- Tools from every server that speaks MCP, the common standard for connecting AI with programs
 - Optional: a virtual microphone, so that a bot can talk in calls in any other app
 - Optional: the Lab, a separate room for you, your friends and copies of your bots that learn from each other, connected directly and encrypted
 
@@ -44,11 +51,23 @@ No account. No subscription. No ATLAS server. Once a model is downloaded, ATLAS 
 
 **Models**
 - Checks your hardware, recommends models from Hugging Face and lets you search all of them
+- Finds models that LM Studio, Ollama, Jan, GPT4All or Hugging Face already downloaded and uses them without a copy
+- Shows which programs ATLAS relies on, and updates them to the version it needs
 - Downloads, updates and deletes models. Downloads can be paused and continue after a restart
 - Shares the work between graphics card, processor and memory
 - Also works with every server that speaks the OpenAI format, for example Ollama, LM Studio, vLLM or Strata
 
 ## Install
+
+**Ubuntu, Debian, Mint:** download [ATLAS.deb](https://github.com/Novelintel/ATLAS/releases/latest/download/ATLAS.deb) and open it with a double click.
+
+**Every other distribution:** download [ATLAS.run](https://github.com/Novelintel/ATLAS/releases/latest/download/ATLAS.run) and start it:
+
+```bash
+sh ~/Downloads/ATLAS.run
+```
+
+**Or with git:**
 
 ```bash
 git clone https://github.com/Novelintel/ATLAS.git ~/ATLAS
@@ -95,6 +114,9 @@ They ran in containers on one computer, so graphics cards of AMD and Intel, real
 
 - Telegram, Discord and Slack do not let bots make normal phone calls. Bots send voice messages there. Real calls work inside ATLAS, on chat websites that offer them, and in other apps through the call microphone
 - The Matrix connection works only in rooms without encryption
+- Undo covers the file tools of the bots. What they do in the terminal or inside other programs cannot be taken back
+- The shortcut of the quick bar is set up automatically on GNOME. Other desktops need one entry in their keyboard settings
+- The wake word understands names that are written with the letters A to Z, and works best with names that sound English
 - The lab needs a direct connection between two computers. Some routers block that
 - Small models are less reliable with long tasks. Use the largest model that runs well on your computer
 
@@ -111,7 +133,7 @@ python3 -B -m unittest discover -s tests
 |---|---|
 | `atlas/` | The program: bots, tasks, tools, memory, voice, engines |
 | `ui/` | The interface |
-| `assets/` | Icon, launcher and menu entry |
+| `assets/` | Icon, launcher, menu entry and `pack.py`, which builds the files for a release |
 | `tests/` | Tests, they need no model |
 
 Set `ATLAS_DATA` to another folder to try things without touching your own bots.
@@ -122,7 +144,7 @@ ATLAS downloads these projects when you first need them. They keep their own lic
 
 - [llama.cpp](https://github.com/ggml-org/llama.cpp) runs the language models
 - [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) creates pictures and videos
-- [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) with Supertonic, Parakeet, Moonshine and Silero does speech
+- [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) with Supertonic, Parakeet, Moonshine, Silero and a small keyword model does speech
 
 The app icons in `ui/icons` come from [Simple Icons](https://simpleicons.org) and [SVG Logos](https://github.com/gilbarbara/logos), both CC0. The names and logos belong to their owners. ATLAS is not connected with these companies.
 

@@ -1,6 +1,7 @@
-import { appIcon, S, on, api, run, upload, chooseFile, h, fill, icon, button, iconButton, toggle, segment, face, toast, dialog, ask, menu, field, ago, when, bot, go, clock } from "./core.js";
+import { appIcon, S, on, api, run, upload, chooseFile, h, fill, icon, button, iconButton, toggle, segment, face, toast, dialog, ask, menu, field, when, bot, go, clock, set } from "./core.js";
 import { brainView } from "./brain.js";
 import { needVoice } from "./call.js";
+import { teachDialog } from "./teach.js";
 
 const TABS = [["about", "Profile", "user"], ["persona", "Persona", "spark"], ["brain", "Second Brain", "brain"], ["apps", "Apps", "puzzle"], ["accounts", "Accounts", "key"], ["channels", "Messaging", "send"], ["routines", "Routines", "clock"], ["permissions", "Permissions", "shield"]];
 const PERSONA = [["personality", "Personality", "Curious, warm and precise"], ["goals", "Goals", "Help me finish my thesis by June"], ["skills", "Skills", "Finding sources, writing summaries, checking facts"], ["knowledge", "Knowledge", "Biology at university level"], ["context", "Context", "I study in the evening and work during the day"], ["style", "How it talks", "Short sentences, no jargon, a little humour"]];
@@ -12,14 +13,39 @@ export function presetField(preset, change) {
   return h("div", { class: "field stack", style: "gap:6px" }, h("span", { style: "font-weight:500;font-size:.92em" }, "Permissions"), segment([{ id: "careful", name: "Careful" }, { id: "balanced", name: "Balanced" }, { id: "full", name: "Independent" }], preset, value => { explain(value); change(value); }), text);
 }
 
+export function starterField(change) {
+  const about = h("small", { class: "soft" }), own = { id: "", name: "", title: "Empty bot", about: "You decide everything yourself.", colour: "", preset: "balanced" };
+  const pick = (item, node) => {
+    for (const other of box.children) { other.classList.toggle("on", other === node); other.setAttribute("aria-pressed", String(other === node)); }
+    about.textContent = item.about;
+    change(item);
+  };
+  const box = h("div", { class: "starters" }, [own, ...S.starters].map((item, place) => h("button", { type: "button", class: place ? "" : "on", "aria-pressed": String(!place), onclick: event => pick(item, event.currentTarget) }, item.id ? face(item, 24) : icon("plus"), h("span", { class: "cut" }, item.title))));
+  about.textContent = own.about;
+  return h("div", { class: "field stack", style: "gap:6px" }, h("span", { style: "font-weight:500;font-size:.92em" }, "Start with"), box, about);
+}
+
 export function createBot() {
+  let starter = "";
   const name = h("input", { type: "text", maxlength: 40, placeholder: "Research, School, Fred" });
   const about = h("textarea", { rows: 2, placeholder: "Finds sources and explains them simply" });
   let colour = S.colours[S.bots.length % S.colours.length], preset = "balanced";
   const tones = h("div", { class: "tones" }, S.colours.map(item => h("button", { type: "button", class: item === colour ? "on" : "", style: `--c:var(--${item})`, title: item, "aria-label": `Colour ${item}`, onclick: event => { colour = item; for (const other of tones.children) other.classList.toggle("on", other === event.currentTarget); } })));
-  dialog("Create a bot", [field("Name", name), field("What is it for?", about, "Optional. You can change everything later."), field("Colour", tones), presetField(preset, value => { preset = value; })],
+  const rules = h("div", {});
+  const showRules = () => fill(rules, presetField(preset, value => { preset = value; }));
+  showRules();
+  const ready = starterField(item => {
+    const before = S.starters.find(other => other.id === starter);
+    if (!name.value.trim() || name.value === before?.name) name.value = item.name;
+    if (!about.value.trim() || about.value === before?.about) about.value = item.id ? item.about : "";
+    starter = item.id;
+    preset = item.preset;
+    showRules();
+    if (item.colour) { colour = item.colour; [...tones.children].forEach((node, place) => node.classList.toggle("on", S.colours[place] === colour)); }
+  });
+  dialog("Create a bot", [ready, field("Name", name), field("What is it for?", about, "Optional. You can change everything later."), field("Colour", tones), rules],
     [{ name: "Cancel", kind: "plain" }, { name: "Create", kind: "main", run: async () => {
-      const made = await run("bot.create", { name: name.value, bio: about.value, colour, preset });
+      const made = await run("bot.create", { name: name.value, bio: about.value, colour, preset, starter });
       if (!made) return false;
       if (!bot(made.id)) S.bots.push(made);
       go(`/new/${made.id}`);
@@ -112,7 +138,7 @@ export function profileView(root, id, tab = "about", extra) {
       };
       search.oninput = show;
       show();
-      fill(body, h("div", { class: "stack", style: "gap:22px" }, linked.length > 0 && h("section", {}, h("h3", { class: "group-name" }, "Connected"), h("div", { class: "list" }, linked.map(item => h("div", { class: "item" }, appIcon(item.app, item.name), h("div", { class: "grow" }, h("b", {}, item.name), h("p", { class: "small" }, item.who ? `as ${item.who}` : item.group)), button("Disconnect", { kind: "tiny plain danger", click: async () => { if (await ask(`Disconnect ${item.name}`, "The saved access is deleted from this computer.", "Disconnect", "danger")) run("app.remove", { bot_id: id, id: item.id }); } }))))), search, listing));
+      fill(body, h("div", { class: "stack", style: "gap:22px" }, linked.length > 0 && h("section", {}, h("h3", { class: "group-name" }, "Connected"), h("div", { class: "list" }, linked.map(item => h("div", { class: "item" }, appIcon(item.app, item.name), h("div", { class: "grow" }, h("b", {}, item.name), h("p", { class: "small" }, item.who ? `as ${item.who}` : item.about || item.group)), button("Disconnect", { kind: "tiny plain danger", click: async () => { if (await ask(`Disconnect ${item.name}`, "The saved access is deleted from this computer.", "Disconnect", "danger")) run("app.remove", { bot_id: id, id: item.id }); } }))))), search, listing));
     };
     draw();
     stops.push(on("bots", draw));
@@ -120,8 +146,9 @@ export function profileView(root, id, tab = "about", extra) {
 
   function connect(app) {
     const fields = app.fields.map(item => ({ item, input: h("input", { type: item.secret ? "password" : "text", autocomplete: "off", placeholder: item.optional ? "Optional" : "" }) }));
-    dialog(`Connect ${app.name}`, [h("p", { class: "soft" }, app.help || app.about), app.link && button("Open the page for the access data", { icon: "link", kind: "tiny", click: () => run("link", { url: app.link }) }), fields.map(({ item, input }) => field(item.name, input)), h("p", { class: "note" }, icon("shield"), "The access data stays in a protected file on this computer and goes only to this service.")],
+    dialog(`Connect ${app.name}`, [h("p", { class: "soft" }, app.help || app.about), app.link && button(app.id === "mcp" ? "Look at a list of servers" : "Open the page for the access data", { icon: "link", kind: "tiny", click: () => run("link", { url: app.link }) }), fields.map(({ item, input }) => field(item.name, input)), h("p", { class: "note" }, icon("shield"), "The access data stays in a protected file on this computer and goes only to this service.")],
       [{ name: "Cancel", kind: "plain" }, { name: app.google ? "Continue with Google" : "Connect", kind: "main", run: async () => {
+        if (app.id === "mcp") toast("Starting the server and asking for its tools");
         const done = await run("app.connect", { bot_id: id, app: app.id, values: Object.fromEntries(fields.map(({ item, input }) => [item.id, input.value])) });
         if (!done) return false;
         toast(`${app.name} is connected`);
@@ -146,12 +173,12 @@ export function profileView(root, id, tab = "about", extra) {
   function channels() {
     const draw = () => {
       const list = bot(id)?.channels || [];
-      fill(body, h("div", { class: "stack", style: "gap:18px" }, h("p", { class: "soft" }, `Talk to ${who.name} from your phone or another app. ATLAS has to be running on this computer.`),
+      fill(body, h("div", { class: "stack", style: "gap:18px" }, h("p", { class: "soft" }, `Talk to ${who.name} from your phone or another app. Every message starts it by itself, also when it is not working at the moment. Tasks it does there are in its Second Brain too.`), reachable(),
         list.length > 0 && h("div", { class: "list" }, list.map(item => { const state = S.channels[item.id] || {}; return h("div", { class: "item", style: "align-items:flex-start" }, h("span", { class: `dot ${state.state === "online" ? "good" : state.state === "error" ? "bad" : "warn"}`, style: "margin-top:8px" }), appIcon(item.kind, item.name, item.url || ""), h("div", { class: "grow" }, h("b", {}, item.name), h("p", { class: "small" }, state.problem || (item.owner ? `Connected with ${item.owner_name || "you"}` : state.state === "online" ? "Online" : "Connecting")), !item.owner && item.kind !== "website" && h("p", { class: "small pairing" }, "Send this code to the bot once: ", h("b", { class: "mono" }, item.code))), item.kind === "website" && button("Open browser", { kind: "tiny plain", click: () => run("account.open", { bot_id: id, url: item.url }) }), iconButton("trash", "Remove", async () => { if (await ask(`Remove ${item.name}`, "The bot no longer answers there.", "Remove", "danger")) run("channel.remove", { bot_id: id, id: item.id }); })); })),
         h("section", {}, h("h3", { class: "group-name" }, "Add a messaging app"), h("div", { class: "tiles" }, S.kinds.map(kind => h("button", { type: "button", class: "tile", onclick: () => channel(kind) }, appIcon(kind.id, kind.name), h("span", { class: "grow" }, h("b", {}, kind.name), h("small", {}, kind.about))))))));
     };
     draw();
-    stops.push(on("bots", draw), on("channel", draw));
+    stops.push(on("bots", draw), on("channel", draw), on("settings", draw));
   }
 
   function channel(kind) {
@@ -163,8 +190,8 @@ export function profileView(root, id, tab = "about", extra) {
   function routines() {
     const draw = () => {
       const list = S.routines.filter(item => item.bot_id === id);
-      fill(body, h("div", { class: "stack", style: "gap:18px" }, h("p", { class: "soft" }, `Things ${who.name} does on its own at certain times. You can also just tell it in a chat, for example "summarise the news every morning at 7".`),
-        list.length ? h("div", { class: "list" }, list.map(item => h("div", { class: "item" }, icon("clock"), h("div", { class: "grow" }, h("b", {}, item.title), h("p", { class: "small" }, item.text, item.enabled && item.next_run ? `, next ${when(item.next_run)}` : "")), iconButton("play", "Run now", () => run("routine.run", { id: item.id }, `${item.title} was started`)), iconButton("edit", "Edit", () => routineDialog(id, item)), iconButton("trash", "Delete", async () => { if (await ask("Delete routine", `"${item.title}" will not run anymore.`, "Delete", "danger")) run("routine.remove", { id: item.id }); }), toggle(item.enabled, value => run("routine.toggle", { id: item.id, enabled: value }), item.title)))) : h("div", { class: "empty" }, icon("clock"), "No routines yet"), h("div", {}, button("Add routine", { icon: "plus", kind: "main", click: () => routineDialog(id) }))));
+      fill(body, h("div", { class: "stack", style: "gap:18px" }, h("p", { class: "soft" }, `Things ${who.name} does on its own at certain times or when something happens. You can also just tell it in a chat, for example "summarise the news every morning at 7" or "when a PDF arrives in Downloads, sort it".`),
+        list.length ? h("div", { class: "list" }, list.map(item => h("div", { class: "item" }, icon(item.plan.kind === "event" ? "bolt" : "clock"), h("div", { class: "grow" }, h("b", {}, item.title), h("p", { class: "small" }, item.text, item.enabled && item.next_run ? `, next ${when(item.next_run)}` : "")), iconButton("play", "Run now", () => run("routine.run", { id: item.id }, `${item.title} was started`)), iconButton("edit", "Edit", () => routineDialog(id, item)), iconButton("trash", "Delete", async () => { if (await ask("Delete routine", `"${item.title}" will not run anymore.`, "Delete", "danger")) run("routine.remove", { id: item.id }); }), toggle(item.enabled, value => run("routine.toggle", { id: item.id, enabled: value }), item.title)))) : h("div", { class: "empty" }, icon("clock"), "No routines yet"), h("div", {}, button("Add routine", { icon: "plus", kind: "main", click: () => routineDialog(id) }), " ", button("Teach by showing", { icon: "teach", click: () => teachDialog(id) }))));
     };
     draw();
     stops.push(on("routines", draw));
@@ -194,14 +221,16 @@ export function routineDialog(id, item) {
   const plan = item?.plan || { kind: "daily", time: "08:00" };
   const title = h("input", { type: "text", value: item?.title || "", placeholder: "Morning news" }), text = h("textarea", { rows: 4, placeholder: "Look up the three most important science stories and send me a short summary on Telegram." });
   text.value = item?.instructions || "";
-  const kind = h("select", { onchange: () => draw() }, [["daily", "Every day"], ["weekly", "On certain weekdays"], ["monthly", "Every month"], ["interval", "Again and again after some time"], ["once", "Once"]].map(([value, name]) => h("option", { value, selected: value === plan.kind }, name)));
+  const kind = h("select", { onchange: () => draw() }, [["daily", "Every day"], ["weekly", "On certain weekdays"], ["monthly", "Every month"], ["interval", "Again and again after some time"], ["once", "Once"]].map(([value, name]) => h("option", { value, selected: value === plan.kind }, name)),
+    h("optgroup", { label: "When something happens" }, [["file", "A new file arrives in a folder"], ["battery", "The battery runs low"], ["drive", "A USB stick or drive is connected"], ["online", "The internet is back"], ["start", "ATLAS starts"]].map(([value, name]) => h("option", { value: `event:${value}`, selected: plan.kind === "event" && plan.event === value }, name))));
+  const folder = h("input", { type: "text", value: plan.folder || "~/Downloads" }), kinds = h("input", { type: "text", value: plan.name || "", placeholder: "Every file. Or for example *.pdf, *.jpg" }), level = h("input", { type: "number", min: 5, max: 95, value: plan.level || 20 });
   const time = h("input", { type: "time", value: plan.time || "08:00" }), day = h("input", { type: "number", min: 1, max: 31, value: plan.day || 1 }), minutes = h("input", { type: "number", min: 1, value: plan.minutes || 60 }), at = h("input", { type: "datetime-local", value: plan.at || "" });
   const days = new Set(plan.days || [0]);
   const week = h("div", { class: "week" }, ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"].map((name, place) => h("button", { type: "button", class: days.has(place) ? "on" : "", "aria-pressed": String(days.has(place)), onclick: event => { days.has(place) ? days.delete(place) : days.add(place); event.currentTarget.classList.toggle("on"); event.currentTarget.setAttribute("aria-pressed", String(days.has(place))); } }, name)));
   const detail = h("div", { class: "stack" });
-  const draw = () => fill(detail, { daily: [field("Time", time)], weekly: [week, field("Time", time)], monthly: [field("Day of the month", day), field("Time", time)], interval: [field("Minutes between two runs", minutes)], once: [field("Date and time", at)] }[kind.value]);
+  const draw = () => fill(detail, { daily: [field("Time", time)], weekly: [week, field("Time", time)], monthly: [field("Day of the month", day), field("Time", time)], interval: [field("Minutes between two runs", minutes)], once: [field("Date and time", at)], "event:file": [field("Folder", folder), field("Which files?", kinds, "Your bot gets the names of the new files. Files it puts there itself do not count.")], "event:battery": [field("Percent", level)] }[kind.value] || []);
   draw();
-  dialog(item ? "Edit routine" : "Add routine", [field("Title", title), field("What should happen?", text), field("When", kind), detail], [{ name: "Cancel", kind: "plain" }, { name: "Save", kind: "main", run: async () => await run("routine.save", { bot_id: id, id: item?.id || null, title: title.value, instructions: text.value, plan: { kind: kind.value, time: time.value, days: [...days], day: Number(day.value), minutes: Number(minutes.value), at: at.value } }) ? undefined : false }]);
+  dialog(item ? "Edit routine" : "Add routine", [field("Title", title), field("What should happen?", text), field("When", kind), detail], [{ name: "Cancel", kind: "plain" }, { name: "Save", kind: "main", run: async () => await run("routine.save", { bot_id: id, id: item?.id || null, title: title.value, instructions: text.value, plan: { kind: kind.value.split(":")[0], event: kind.value.split(":")[1] || "", folder: folder.value, name: kinds.value, level: Number(level.value), time: time.value, days: [...days], day: Number(day.value), minutes: Number(minutes.value), at: at.value } }) ? undefined : false }]);
 }
 
 export function voicePicker(current, speed, change) {
@@ -213,4 +242,9 @@ export function voicePicker(current, speed, change) {
     return h("div", { class: `voice ${item.id === current ? "on" : ""}` }, h("button", { type: "button", class: "grow", "aria-pressed": String(item.id === current), onclick: event => { for (const other of box.children) other.classList.remove("on"); event.currentTarget.parentNode.classList.add("on"); change({ voice: item.id }); } }, h("b", {}, item.name), h("small", {}, `${item.kind}, ${item.tone}`)), listen);
   }));
   return h("div", { class: "stack" }, h("b", {}, "Voice"), box, h("div", { class: "row" }, h("span", { class: "small soft" }, "Speed"), pace, shown));
+}
+
+export function reachable() {
+  const on = !!(S.settings.keep_running && S.settings.autostart);
+  return h("div", { class: "list" }, h("div", { class: "item" }, icon("bell"), h("div", { class: "grow" }, h("b", {}, "Always reachable"), h("p", { class: "small" }, on ? "ATLAS listens in the background, also when its window is closed, and starts with your computer. The model is only loaded when a message comes in." : "Right now your bots only hear messages while the ATLAS window is open. Switch this on, and ATLAS keeps listening in the background and starts with your computer.")), toggle(on, value => set({ keep_running: value, autostart: value }), "Always reachable")));
 }

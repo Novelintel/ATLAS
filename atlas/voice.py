@@ -415,7 +415,7 @@ class Player:
 class Aloud:
     def __init__(self, service, text, speaker, speed, key):
         self.key = key
-        self.live = True
+        self.live = self.playing = True
         self.player = None
         self.service = service
         threading.Thread(target=self.body, args=(text, speaker, speed), daemon=True, name="aloud").start()
@@ -440,6 +440,7 @@ class Aloud:
         finally:
             if self.player:
                 self.player.close()
+            self.playing = False
             bus.emit("aloud", key=self.key, playing=False)
 
     def stop(self):

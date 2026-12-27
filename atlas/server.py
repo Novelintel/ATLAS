@@ -93,7 +93,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not self.allowed(query if parts.path == "/" else None):
             return self.answer(403, b"Please open ATLAS from the app menu.", "text/plain; charset=utf-8")
         if parts.path == "/" and query.get("t"):
-            return self.answer(303, b"", "text/plain", {"Location": "/" + (f"#{urllib.parse.quote(query['go'][0], safe='/:')}" if query.get("go") else ""), "Set-Cookie": f"atlas{self.server.port}={self.server.token}; HttpOnly; SameSite=Strict; Path=/"})
+            return self.answer(303, b"", "text/plain", {"Location": "/quick.html" if query.get("go") == ["quick"] else "/" + (f"#{urllib.parse.quote(query['go'][0], safe='/:')}" if query.get("go") else ""), "Set-Cookie": f"atlas{self.server.port}={self.server.token}; HttpOnly; SameSite=Strict; Path=/"})
         if parts.path == "/events":
             return self.events()
         if parts.path == "/media":

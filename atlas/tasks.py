@@ -1,8 +1,10 @@
 import threading
 import time
 
-from . import agent, brain, steps, tools
+from . import agent, brain, steps, tools, undo
+from .browser import browsers
 from .bus import bus
+from .desktop import desktop
 from .engine import EngineError, Stopped
 from .errors import explain
 from .log import background, log, trace
@@ -41,6 +43,17 @@ class Tasks:
                 del self.runs[old]
             self.runs[new] = run
 
+    def newest(self, chat_id):
+        chat = store.get("chats", chat_id)
+        seen = set()
+        while chat and chat.get("next") and chat["next"] not in seen:
+            seen.add(chat["next"])
+            following = store.get("chats", chat["next"])
+            if not following:
+                break
+            chat = following
+        return chat
+
     def running(self, chat_id):
         return self.runs.get(chat_id)
 
@@ -52,15 +65,21 @@ class Tasks:
         bus.emit("chats")
         return chat
 
-    def send(self, chat_id, text, files=(), kind=None, speak=None, hidden=False, on_done=None):
-        chat = store.get("chats", chat_id)
+    def send(self, chat_id, text, files=(), kind=None, speak=None, hidden=False, on_done=None, extra=""):
+        chat = self.newest(chat_id)
         if not chat:
             raise ValueError("This chat does not exist anymore")
+        chat_id = chat["id"]
         bot = store.get("bots", chat["bot_id"])
         keeper = self.keepers.pop(chat_id, None)
         if keeper:
             keeper.cancel.set("new message")
-        row = agent.user_row(brain.of_chat(chat), text, files, hidden)
+        home = brain.of_chat(chat)
+        row = agent.user_row(home, text, files, hidden, self.lately(chat, home, hidden))
+        if extra:
+            row["extra"] += f"\n\n{extra}"
+        if text and not hidden:
+            home.log(f"{self.source(chat, kind)}: {' '.join(text.split())[:200]}")
         with self.lock:
             run = self.runs.get(chat_id)
             if run and not run.cancel.is_set():
@@ -76,6 +95,19 @@ class Tasks:
             self.repair(chat_id)
             self.update(task["id"], state="stopped", by_user=True, reason="You went on in the chat")
         return self.launch(chat, bot, row, kind or chat.get("kind") or "chat", speak=speak, on_done=on_done, earlier=earlier), False
+
+    def source(self, chat, kind=None):
+        if kind == "call" or chat.get("kind") == "call":
+            return "Said in a call"
+        bot = store.get("bots", chat["bot_id"]) or {}
+        name = next((item["name"] for item in bot.get("channels", []) if item["id"] == chat.get("channel")), "")
+        return f"Message on {name}" if name else "Message in ATLAS"
+
+    def lately(self, chat, home, hidden=False):
+        rows = store.messages(chat["id"])
+        if hidden or rows and time.time() - rows[-1].get("created", 0) < 1800:
+            return ""
+        return brain.lately(home)
 
     def launch(self, chat, bot, row=None, kind="chat", task=None, speak=None, on_done=None, earlier=()):
         run = agent.Run(chat, bot, kind, task, speak)
@@ -103,11 +135,14 @@ class Tasks:
         except Exception as error:
             trace("run")
             state, reason = "failed", explain(error)
+        browsers.rest(run.bot["id"])
+        desktop.leave(run)
         live = run.live
         if live and live["text"].strip() and state != "completed":
             run.add({"role": "assistant", "content": live["text"].strip(), "cut": True})
         run.live = None
         self.settle(run, state, reason, answer)
+        self.changed(run)
         with self.lock:
             for key in [key for key, value in self.runs.items() if value is run]:
                 del self.runs[key]
@@ -136,6 +171,16 @@ class Tasks:
                 if self.keepers.get(run.chat_id) is run:
                     del self.keepers[run.chat_id]
 
+    def changed(self, run):
+        found = undo.of_turn(run.turn)
+        if found:
+            chat = store.get("chats", run.chat_id)
+            task = store.get("tasks", run.task_id) if run.task_id else None
+            origin = (self.newest((task or {}).get("origin")) or {}).get("id")
+            for place in {run.chat_id if chat else None, origin} - {None}:
+                row = store.add_message(place, {"role": "changes", "content": "", "turn": run.turn, "count": len(found)})
+                bus.emit("message", chat_id=place, message=row)
+
     def settle(self, run, state, reason, answer):
         task = store.get("tasks", run.task_id) if run.task_id else None
         if state == "failed":
@@ -156,11 +201,11 @@ class Tasks:
         except OSError:
             trace("task")
         if state == "completed":
-            bus.emit("finished", task=task, bot=run.bot, text=answer)
+            bus.emit("finished", task=task, bot=run.bot, text=answer, told=run.told)
         elif state == "failed":
-            bus.emit("failed", task=task, bot=run.bot, text=reason)
-        origin = task.get("origin")
-        if origin and store.get("chats", origin) and state in ("completed", "failed"):
+            bus.emit("failed", task=task, bot=run.bot, text=reason, told=run.told)
+        origin = (self.newest(task.get("origin")) or {}).get("id")
+        if origin and state in ("completed", "failed"):
             text = answer if state == "completed" else f"I could not finish it: {reason}"
             row = store.add_message(origin, {"role": "assistant", "content": text, "about": task["title"], "task_id": task["id"], "files": [path for path in run.files][-12:]})
             bus.emit("message", chat_id=origin, message=row)
@@ -168,7 +213,7 @@ class Tasks:
 
     def start(self, bot, title, instructions, until=0, origin=None, routine=None, channel=None, files=()):
         source = store.get("chats", origin) if origin else None
-        chat = self.new_chat(bot, title[:60], "task", titled=True, memory=source.get("memory", True) if source else True, brain_id=(source.get("brain_id") or source["id"]) if source else None, model=source.get("model") if source else None, channel=channel)
+        chat = self.new_chat(bot, title[:60], "task", titled=True, memory=source.get("memory", True) if source else True, watch=bool(source and source.get("watch")), brain_id=(source.get("brain_id") or source["id"]) if source else None, model=source.get("model") if source else None, channel=channel)
         task = self.create(bot, chat["id"], title, instructions, True, until, origin, routine)
         extra = f"\n\nWork on this until {time.strftime('%A %H:%M', time.localtime(until))}." if until else ""
         self.launch(chat, bot, agent.user_row(brain.of_chat(chat), instructions + extra, files), "task", task)
@@ -203,8 +248,13 @@ class Tasks:
         task = self.update(task_id, state="running", activity="picking up where it stopped", reason="", finished=0, tries=task.get("tries", 0) if automatic else 0)
         note = f"Your work was interrupted ({cause}). The steps above are already done. Check the current state shortly and continue until the task is finished: {task.get('instructions') or task['title']}" + (f"\n\n{known}" if known else "")
         store.add_message(chat["id"], {"role": "note", "content": "Resumed automatically" if automatic else "Resumed"})
-        self.launch(chat, bot, {"role": "user", "content": note, "hidden": True}, "task" if task.get("background") else chat.get("kind") or "chat", task, earlier=earlier)
+        self.launch(chat, bot, {"role": "user", "content": note, "hidden": True}, "task" if task.get("background") else chat.get("kind") or "chat", task, on_done=self.answerer(chat), earlier=earlier)
         return task
+
+    def answerer(self, chat):
+        from .channels import channels
+        channel = channels.items.get(chat.get("channel")) if chat.get("kind") == "channel" else None
+        return (lambda run, state, answer, reason: channel.finish(run.chat_id, state, answer, reason) if state == "completed" else None) if channel else None
 
     def repair(self, chat_id):
         rows = store.messages(chat_id)

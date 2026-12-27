@@ -12,19 +12,132 @@ from . import net, paths, runtime
 from .engine import free_port
 from .log import background, log
 from .process import spawn
-from .store import settings
+from .store import settings, store
 from .ws import Closed, WebSocket
 
 FIREFOX = ("firefox", "firefox-esr", "librewolf", "waterfox")
-CHROMIUM = ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "brave-browser", "microsoft-edge", "vivaldi")
+CHROMIUM = ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "brave-browser", "brave", "microsoft-edge", "vivaldi")
 FLATPAK = {"firefox": "org.mozilla.firefox", "librewolf": "io.gitlab.librewolf-community", "chromium": "org.chromium.Chromium", "google-chrome": "com.google.Chrome", "brave-browser": "com.brave.Browser", "microsoft-edge": "com.microsoft.Edge", "vivaldi": "com.vivaldi.Vivaldi"}
 
+VIEW = r"""
+  const view = window[Symbol.for('atlas')] ||= {
+    job: 0, home: null, host: null, root: null, stop: null,
+    clear() {
+      this.job += 1;
+      if (this.stop) this.stop.abort();
+      if (this.host) this.host.remove();
+      this.host = this.root = this.stop = null;
+    },
+    async settle() {
+      const home = this.home;
+      this.clear();
+      this.home = null;
+      if (home === null || Math.abs(scrollY - home) < 2) return;
+      scrollTo({top: home, behavior: 'instant'});
+      await new Promise(done => setTimeout(done, 50));
+    },
+    node(style, text) {
+      if (!this.root) {
+        this.host = document.createElement('div');
+        this.host.setAttribute('aria-hidden', 'true');
+        Object.assign(this.host.style, {all: 'initial', position: 'absolute', left: '0', top: '0', width: '0', height: '0', zIndex: '2147483647', pointerEvents: 'none'});
+        this.root = this.host.attachShadow({mode: 'closed'});
+        document.documentElement.append(this.host);
+      }
+      const e = document.createElement('div');
+      Object.assign(e.style, {position: 'absolute', boxSizing: 'border-box', pointerEvents: 'none', ...style});
+      if (text) e.textContent = text;
+      this.root.append(e);
+      return e;
+    },
+    place(b) {
+      const o = this.host ? this.host.getBoundingClientRect() : {left: -scrollX, top: -scrollY};
+      return {left: b.left - o.left + 'px', top: b.top - o.top + 'px', width: b.width + 'px', height: b.height + 'px'};
+    },
+    say(text) {
+      this.node({position: 'fixed', left: '16px', bottom: '16px', padding: '6px 12px', borderRadius: '8px', background: 'rgba(28,30,34,.92)', color: '#f1f1ee', font: '500 13px/1.4 system-ui,sans-serif', boxShadow: '0 4px 14px rgba(0,0,0,.25)'}, text);
+    },
+    end(wait) {
+      const job = this.job;
+      setTimeout(() => { if (this.job === job) this.clear(); }, wait);
+    },
+    act(e, name, kind) {
+      try {
+        this.clear();
+        this.say(name + (kind === 'type' ? ' is typing' : ' clicks'));
+        const b = e.getBoundingClientRect();
+        const wide = {left: b.left - 4, top: b.top - 4, width: b.width + 8, height: b.height + 8};
+        const frame = this.node({border: '2px solid rgba(214,140,46,.95)', borderRadius: '8px', background: 'rgba(240,180,60,.16)', ...this.place(wide)});
+        if (kind === 'click') frame.animate([{transform: 'scale(1.12)', opacity: 0}, {transform: 'none', opacity: 1}], {duration: 160});
+        this.end(kind === 'type' ? 2600 : 1400);
+      } catch (_) {}
+    },
+    read(name, start, size) {
+      try {
+        this.clear();
+        const job = this.job;
+        const main = document.querySelector('main,article,[role=main]');
+        const from = main && main.innerText.length > 400 ? main : document.body;
+        const walker = document.createTreeWalker(from, 4), seen = new Set(), blocks = [];
+        let passed = 0, total = 0, rounds = 0;
+        while (walker.nextNode() && blocks.length < 150 && total < size && rounds++ < 5000) {
+          const words = walker.currentNode.data.trim().length;
+          if (!words) continue;
+          let e = walker.currentNode.parentElement;
+          while (e && e !== from && getComputedStyle(e).display.startsWith('inline')) e = e.parentElement;
+          if (!e || e === from) continue;
+          if (seen.has(e)) { const known = blocks.find(item => item.e === e); if (known) known.words += words; continue; }
+          seen.add(e);
+          const b = e.getBoundingClientRect();
+          if (b.width < 8 || b.height < 6) continue;
+          passed += words;
+          if (passed <= start) continue;
+          total += words;
+          if (b.bottom < 0) continue;
+          blocks.push({e, words});
+        }
+        if (!blocks.length) return;
+        this.say(name + ' is reading');
+        const band = this.node({background: 'rgba(240,180,60,.2)', borderLeft: '3px solid rgba(214,140,46,.95)', borderRadius: '4px', transition: 'left .16s ease,top .16s ease,width .16s ease,height .16s ease'});
+        this.stop = new AbortController();
+        for (const kind of ['wheel', 'pointerdown', 'keydown', 'touchstart']) addEventListener(kind, () => { if (this.job === job) { this.home = null; this.clear(); } }, {capture: true, passive: true, signal: this.stop.signal});
+        const home = this.home = scrollY;
+        const pace = Math.min(4, 9000 / Math.max(1, total));
+        let at = -1, until = 0, back = false;
+        const step = now => {
+          if (this.job !== job) return;
+          if (back) {
+            const left = home - scrollY;
+            if (Math.abs(left) < 3) { scrollTo({top: home, behavior: 'instant'}); this.home = null; this.clear(); return; }
+            const before = scrollY;
+            scrollTo({top: scrollY + (Math.abs(left) < 12 ? left : left * .16), behavior: 'instant'});
+            if (scrollY === before) { this.home = null; this.clear(); return; }
+            return requestAnimationFrame(step);
+          }
+          if (now >= until) {
+            at += 1;
+            if (at >= blocks.length) { back = true; band.style.opacity = '0'; return requestAnimationFrame(step); }
+            until = now + Math.max(70, Math.min(900, blocks[at].words * pace));
+          }
+          const b = blocks[at].e.getBoundingClientRect();
+          if (b.width) Object.assign(band.style, this.place({left: b.left - 7, top: b.top - 3, width: b.width + 14, height: Math.min(b.height, innerHeight * 1.5) + 6}));
+          const low = b.top + Math.min(b.height, innerHeight * .4);
+          if (low > innerHeight * .72) scrollTo({top: scrollY + Math.max(1, (low - innerHeight * .5) * .1), behavior: 'instant'});
+          requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      } catch (_) {}
+    }
+  };
+  await view.settle();
+"""
+
 LOOK = r"""
-(() => {
+(async () => {VIEW
   const old = document.querySelectorAll('[data-atlas]');
   old.forEach(e => e.removeAttribute('data-atlas'));
   const wanted = 'a[href],button,input,textarea,select,summary,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[role=radio],[role=switch],[role=option],[role=textbox],[role=combobox],[contenteditable=""],[contenteditable=true],[onclick]';
-  const lines = [], seen = new Set();
+  const lines = [], seen = new Set(), fields = new Set();
   let count = 0;
   const shown = e => {
     const b = e.getBoundingClientRect();
@@ -36,10 +149,12 @@ LOOK = r"""
   const visit = root => {
     for (const e of root.querySelectorAll('*')) {
       if (e.shadowRoot) visit(e.shadowRoot);
+      if (e.tagName === 'INPUT' && e.type === 'file' && !e.disabled) { fields.add(e); continue; }
       if (count >= LIMIT || !e.matches(wanted) || !shown(e)) continue;
       const b = e.getBoundingClientRect();
       const near = b.bottom > -200 && b.top < innerHeight * 2.2;
       if (!near) continue;
+      if (e.type === 'file') { fields.add(e); continue; }
       const tag = e.tagName.toLowerCase();
       let kind = e.getAttribute('role') || (tag === 'a' ? 'link' : tag === 'input' ? (e.type || 'text') : tag);
       let name = clean(e.getAttribute('aria-label') || (e.labels && e.labels[0] && e.labels[0].innerText) || e.innerText || e.placeholder || e.title || e.alt || e.name || (e.querySelector && e.querySelector('img') && e.querySelector('img').alt)).slice(0, 90);
@@ -58,31 +173,50 @@ LOOK = r"""
     }
   };
   visit(document);
+  for (const e of [...fields].slice(0, 8)) {
+    count += 1;
+    e.setAttribute('data-atlas', count);
+    const name = clean(e.getAttribute('aria-label') || (e.labels && e.labels[0] && e.labels[0].innerText) || e.title || e.name || e.id).slice(0, 60);
+    lines.push('[' + count + '] file field for upload ' + name + (e.accept ? ' accepts ' + clean(e.accept).slice(0, 60) : '') + (e.files && e.files.length ? ' = "' + e.files[0].name.slice(0, 60) + '"' : ''));
+  }
   const main = document.querySelector('main,article,[role=main]');
   let text = main && main.innerText.length > 400 ? main.innerText : (document.body ? document.body.innerText : '');
   text = text.replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim();
-  return JSON.stringify({title: document.title, url: location.href, text: text.slice(START, START + SIZE), length: text.length, items: lines, top: Math.round(scrollY), height: document.documentElement.scrollHeight, view: innerHeight, ready: document.readyState});
+  let from = START;
+  if (VISIBLE && scrollY > 40) {
+    for (const e of (main || document.body).querySelectorAll('h1,h2,h3,h4,p,li,td,pre,blockquote,dd,article')) {
+      const b = e.getBoundingClientRect();
+      if (b.top < 0 || b.top > innerHeight || b.height < 6) continue;
+      const line = e.innerText.replace(/[ \t]+/g, ' ').trim().split('\n')[0].slice(0, 80);
+      const at = line.length > 11 ? text.indexOf(line) : -1;
+      if (at >= 0) { from = at; break; }
+    }
+  }
+  if (NAME) setTimeout(() => view.read(NAME, from, SIZE), 0);
+  return JSON.stringify({title: document.title, url: location.href, text: text.slice(from, from + SIZE), from, length: text.length, items: lines, top: Math.round(scrollY), height: document.documentElement.scrollHeight, view: innerHeight, ready: document.readyState});
 })()
 """
 
 POINT = r"""
-(() => {
+(async () => {VIEW
   const all = root => { let f = root.querySelector('[data-atlas="REF"]'); if (f) return f; for (const e of root.querySelectorAll('*')) if (e.shadowRoot) { f = all(e.shadowRoot); if (f) return f; } return null; };
   const e = all(document);
   if (!e) return JSON.stringify({missing: true});
   e.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'});
   const b = e.getBoundingClientRect();
+  if (NAME && KIND) view.act(e, NAME, KIND);
   const form = e.form;
   return JSON.stringify({x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2), tag: e.tagName.toLowerCase(), type: e.type || '', name: (e.getAttribute('aria-label') || e.innerText || e.value || e.placeholder || '').slice(0, 120), field: [e.name, e.id, e.autocomplete, e.placeholder].join(' ').slice(0, 160), form: form ? (form.action || '') + ' ' + [...form.elements].map(i => i.name || '').join(' ').slice(0, 200) : ''});
 })()
 """
 
 FOCUS = r"""
-(() => {
+(async () => {VIEW
   const all = root => { let f = root.querySelector('[data-atlas="REF"]'); if (f) return f; for (const e of root.querySelectorAll('*')) if (e.shadowRoot) { f = all(e.shadowRoot); if (f) return f; } return null; };
   const e = all(document);
   if (!e) return 'missing';
   e.focus();
+  if (NAME) view.act(e, NAME, 'type');
   if (e.tagName === 'SELECT') {
     const wanted = VALUE.toLowerCase();
     const option = [...e.options].find(o => o.text.trim().toLowerCase() === wanted || o.value.toLowerCase() === wanted) || [...e.options].find(o => o.text.toLowerCase().includes(wanted));
@@ -97,6 +231,21 @@ FOCUS = r"""
   return 'ready';
 })()
 """
+
+FIELD = r"""
+(() => {
+  const deep = (root, wanted) => { const f = root.querySelector(wanted); if (f) return f; for (const e of root.querySelectorAll('*')) if (e.shadowRoot) { const g = deep(e.shadowRoot, wanted); if (g) return g; } return null; };
+  const file = 'input[type=file]:not([disabled])';
+  const e = deep(document, '[data-atlas="REF"]');
+  if (!e) return null;
+  if (e.matches(file)) return e;
+  if (e.control && e.control.matches(file)) return e.control;
+  for (let at = e; at; at = at.parentNode || at.host) { const f = at.querySelector && deep(at, file); if (f) return f; }
+  return null;
+})()
+"""
+
+CLEAR = "(async () => {VIEW return location.href; })()".replace("VIEW", VIEW)
 
 
 class BrowserError(Exception):
@@ -115,10 +264,33 @@ def there(name):
     return bool(shutil.which(name) or packed(name))
 
 
-def available():
+def profile_of(name, bot_id):
+    label, app = f"ATLAS-{paths.safe_name(bot_id)}", packed(name)
+    if app:
+        return Path.home() / ".var/app" / app / "data" / label
+    if snapped(name):
+        return Path.home() / "snap" / name / "common" / label
+    return paths.BOTS / paths.safe_name(bot_id) / f"browser-{name}"
+
+
+def used(bot_id, names):
+    found = []
+    for name in names:
+        try:
+            found.append((profile_of(name, bot_id).stat().st_mtime, name))
+        except OSError:
+            continue
+    return max(found)[1] if found else None
+
+
+def available(bot_id=None):
     order = list(FIREFOX) + list(CHROMIUM)
     chosen = settings.get("browser")
     family = FIREFOX if chosen == "firefox" else CHROMIUM if chosen == "chromium" else ()
+    if bot_id:
+        known = used(bot_id, [item for item in family or order if there(item)])
+        if known:
+            return known
     match = next((item for item in family if there(item)), None)
     if match:
         return match
@@ -190,6 +362,17 @@ class Link:
             raise BrowserError(str(detail.get("message") if isinstance(detail, dict) else detail)[:300])
         return answer.get("result", {})
 
+    def expect(self, method, work, seconds=3):
+        self.events.clear()
+        work()
+        limit = time.time() + seconds
+        while time.time() < limit:
+            found = next((item["params"] for item in list(self.events) if item["method"] == method), None)
+            if found:
+                return found
+            time.sleep(0.05)
+        return None
+
     def close(self):
         self.socket.close()
 
@@ -197,7 +380,7 @@ class Link:
 class Bidi:
     def __init__(self, port):
         self.link = Link(f"ws://127.0.0.1:{port}/session")
-        self.link.call("session.new", {"capabilities": {"alwaysMatch": {"unhandledPromptBehavior": {"default": "accept"}}}})
+        self.link.call("session.new", {"capabilities": {"alwaysMatch": {"unhandledPromptBehavior": {"default": "accept", "file": "dismiss"}}}})
         self.tab = self.tabs()[0]
 
     def tabs(self):
@@ -240,17 +423,32 @@ class Bidi:
         for start in range(0, len(steps), 600):
             self.link.call("input.performActions", {"context": self.tab, "actions": [{"type": "key", "id": "keys", "actions": steps[start:start + 600]}]}, 90)
 
+    def newline(self):
+        self.link.call("input.performActions", {"context": self.tab, "actions": [{"type": "key", "id": "keys", "actions": [{"type": "keyDown", "value": "\ue008"}, {"type": "keyDown", "value": self.ENTER}, {"type": "keyUp", "value": self.ENTER}, {"type": "keyUp", "value": "\ue008"}]}]})
+
     def history(self, delta):
         self.link.call("browsingContext.traverseHistory", {"context": self.tab, "delta": delta})
 
     def shot(self):
         return base64.b64decode(self.link.call("browsingContext.captureScreenshot", {"context": self.tab})["data"])
 
-    def upload(self, ref, path):
-        node = self.link.call("browsingContext.locateNodes", {"context": self.tab, "locator": {"type": "css", "value": f'[data-atlas="{ref}"]'}})["nodes"]
-        if not node:
-            raise BrowserError("That element is gone")
-        self.link.call("input.setFiles", {"context": self.tab, "element": {"sharedId": node[0]["sharedId"]}, "files": [path]})
+    def upload(self, code, path):
+        found = self.link.call("script.evaluate", {"expression": code, "target": {"context": self.tab}, "awaitPromise": False}).get("result", {})
+        if not found.get("sharedId"):
+            return False
+        self.link.call("input.setFiles", {"context": self.tab, "element": {"sharedId": found["sharedId"]}, "files": [path]})
+        return True
+
+    def choose(self, x, y, path):
+        try:
+            self.link.call("session.subscribe", {"events": ["input.fileDialogOpened"]})
+        except BrowserError:
+            return False
+        found = self.link.expect("input.fileDialogOpened", lambda: self.click(x, y))
+        if not (found or {}).get("element"):
+            return False
+        self.link.call("input.setFiles", {"context": found["context"], "element": {"sharedId": found["element"]["sharedId"]}, "files": [path]})
+        return True
 
     ENTER, TAB, ESCAPE, DELETE = "\ue007", "\ue004", "\ue00c", "\ue003"
 
@@ -315,6 +513,10 @@ class Cdp:
             if delay:
                 time.sleep(delay / 1000)
 
+    def newline(self):
+        for kind in ("keyDown", "keyUp"):
+            self.link.call("Input.dispatchKeyEvent", {"type": kind, "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "modifiers": 8, **({"text": "\r"} if kind == "keyDown" else {})})
+
     def history(self, delta):
         state = self.link.call("Page.getNavigationHistory")
         index = state["currentIndex"] + delta
@@ -324,10 +526,23 @@ class Cdp:
     def shot(self):
         return base64.b64decode(self.link.call("Page.captureScreenshot", {"format": "png"})["data"])
 
-    def upload(self, ref, path):
-        root = self.link.call("DOM.getDocument")["root"]["nodeId"]
-        node = self.link.call("DOM.querySelector", {"nodeId": root, "selector": f'[data-atlas="{ref}"]'})["nodeId"]
-        self.link.call("DOM.setFileInputFiles", {"nodeId": node, "files": [path]})
+    def upload(self, code, path):
+        found = self.link.call("Runtime.evaluate", {"expression": code}).get("result", {})
+        if not found.get("objectId"):
+            return False
+        self.link.call("DOM.setFileInputFiles", {"objectId": found["objectId"], "files": [path]})
+        return True
+
+    def choose(self, x, y, path):
+        self.link.call("Page.setInterceptFileChooserDialog", {"enabled": True})
+        try:
+            found = self.link.expect("Page.fileChooserOpened", lambda: self.click(x, y))
+            if not (found or {}).get("backendNodeId"):
+                return False
+            self.link.call("DOM.setFileInputFiles", {"backendNodeId": found["backendNodeId"], "files": [path]})
+            return True
+        finally:
+            self.link.call("Page.setInterceptFileChooserDialog", {"enabled": False})
 
     ENTER, TAB, ESCAPE, DELETE = "\r", "\t", "\x1b", "\x08"
 
@@ -335,21 +550,16 @@ class Cdp:
 class Browser:
     def __init__(self, bot_id, audio=None):
         self.bot_id = bot_id
-        self.name = available()
+        self.name = available(bot_id)
         if not self.name:
             raise BrowserError("No supported browser is installed. Install Firefox, Chromium, Chrome, Brave or Edge")
         self.port = free_port()
         self.driver = None
-        label = f"ATLAS-{paths.safe_name(bot_id)}"
         firefox = self.name in FIREFOX
         app = packed(self.name)
-        if app:
-            self.profile = Path.home() / ".var/app" / app / "data" / label
-        elif snapped(self.name):
-            self.profile = Path.home() / "snap" / self.name / "common" / label
-        else:
-            self.profile = paths.BOTS / paths.safe_name(bot_id) / f"browser-{self.name}"
+        self.profile = profile_of(self.name, bot_id)
         self.profile.mkdir(parents=True, exist_ok=True)
+        shutil.rmtree(self.profile / "atlas-upload", ignore_errors=True)
         hidden = os.environ.get("ATLAS_HEADLESS_BROWSER")
         if firefox:
             self.prefs()
@@ -388,12 +598,22 @@ class Browser:
     def alive(self):
         return self.driver is not None and self.driver.link.open
 
-    def look(self, start=0, size=5000, limit=70):
+    def reader(self):
+        if not settings.get("show_browsing"):
+            return ""
+        return (store.get("bots", self.bot_id) or {}).get("name", "ATLAS")
+
+    def fit(self, code, **values):
+        values = {"VIEW": VIEW, **values, "NAME": json.dumps(self.reader())}
+        return re.sub(r"\b(?:" + "|".join(values) + r")\b", lambda match: str(values[match.group()]), code)
+
+    def look(self, start=0, size=5000, limit=70, visible=False):
         self.driver.newest()
+        self.marked = bool(settings.get("show_browsing"))
         raw = None
         for _ in range(3):
             try:
-                raw = self.driver.run(LOOK.replace("LIMIT", str(limit)).replace("START", str(start)).replace("SIZE", str(size)))
+                raw = self.driver.run(self.fit(LOOK, LIMIT=limit, START=start, SIZE=size, VISIBLE="true" if visible else "false"))
                 break
             except BrowserError:
                 time.sleep(0.6)
@@ -409,19 +629,45 @@ class Browser:
         self.driver.go(url)
         time.sleep(0.7)
 
-    def point(self, ref):
-        spot = json.loads(self.driver.run(POINT.replace("REF", str(int(ref)))))
+    def point(self, ref, kind=""):
+        spot = json.loads(self.driver.run(self.fit(POINT, REF=int(ref), KIND=json.dumps(kind))))
         if spot.get("missing"):
             raise BrowserError(f"There is no element [{ref}] anymore. Look at the page again")
         return spot
 
     def click(self, ref, count=1):
-        spot = self.point(ref)
+        spot = self.point(ref, "click")
         self.driver.click(spot["x"], spot["y"], count)
         time.sleep(0.9)
 
+    marked = False
+
+    def unmark(self):
+        if self.marked:
+            self.marked = False
+            self.driver.run(CLEAR)
+
+    def reachable(self, path):
+        if not packed(self.name) and not snapped(self.name):
+            return path
+        folder = self.profile / "atlas-upload" / str(time.time_ns())
+        folder.mkdir(parents=True)
+        return shutil.copyfile(path, folder / Path(path).name)
+
+    def upload(self, ref, path):
+        path = str(self.reachable(path))
+        if not self.driver.upload(FIELD.replace("REF", str(int(ref))), path):
+            spot = self.point(ref, "click")
+            if not self.driver.choose(spot["x"], spot["y"], path):
+                raise BrowserError("This element does not take files. The upload area may be open now, so read the page again and use the file field for upload, or the button that chooses a file")
+        time.sleep(1.5)
+
+    def shot(self):
+        self.driver.run(CLEAR)
+        return self.driver.shot()
+
     def type(self, ref, text, submit=False):
-        state = self.driver.run(FOCUS.replace("REF", str(int(ref))).replace("VALUE", json.dumps(text)))
+        state = self.driver.run(self.fit(FOCUS, REF=int(ref), VALUE=json.dumps(text)))
         if state == "missing":
             raise BrowserError(f"There is no element [{ref}] anymore. Look at the page again")
         if state == "no option":
@@ -440,7 +686,7 @@ class Browser:
 
     def scroll(self, direction):
         amount = {"up": -0.8, "down": 0.8, "top": -99999, "bottom": 99999}.get(direction, 0.8)
-        self.driver.run(f"scrollBy({{top: innerHeight * {amount}, behavior: 'instant'}})")
+        self.driver.run(f"(async () => {{{VIEW} scrollBy({{top: innerHeight * {amount}, behavior: 'instant'}}); }})()")
         time.sleep(0.4)
 
     def back(self):
@@ -480,6 +726,20 @@ class Browsers:
             self.items[bot_id] = Browser(bot_id, audio)
             self.audio[bot_id] = audio
             return self.items[bot_id]
+
+    def rest(self, bot_id):
+        page = self.items.get(bot_id)
+        if not page or not page.marked or not page.alive():
+            return
+
+        def work():
+            from .channels import page_lock
+            with page_lock(bot_id):
+                try:
+                    page.unmark()
+                except (BrowserError, OSError):
+                    pass
+        background(work, name="browser-rest")
 
     def running(self, bot_id):
         current = self.items.get(bot_id)
