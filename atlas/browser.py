@@ -9,11 +9,12 @@ import time
 import urllib.parse
 from pathlib import Path
 
-from . import net, paths, runtime
+from . import net, paths, runtime, saving
 from .engine import free_port
 from .log import background, log
 from .process import spawn
 from .store import settings, store
+from .system import downloads
 from .ws import Closed, WebSocket
 
 FIREFOX = ("firefox", "firefox-esr", "librewolf", "waterfox")
@@ -324,6 +325,7 @@ class Link:
         self.waiting = {}
         self.events = []
         self.open = True
+        self.heard = None
         background(self.pump, name="browser-link")
 
     def pump(self):
@@ -335,6 +337,8 @@ class Link:
                     slot[1] = message
                     slot[0].set()
                 elif message.get("method"):
+                    if self.heard:
+                        self.heard(message)
                     self.events.append(message)
                     del self.events[:-60]
         except (OSError, ValueError, Closed):
@@ -407,6 +411,14 @@ class Bidi:
 
     def allow(self, url):
         pass
+
+    def save_to(self, loads):
+        self.link.heard = loads.heard
+        for event in ("browsingContext.downloadWillBegin", "browsingContext.downloadEnd"):
+            try:
+                self.link.call("session.subscribe", {"events": [event]})
+            except BrowserError:
+                pass
 
     def tie(self):
         self.link.call("script.addPreloadScript", {"functionDeclaration": VOICE})
@@ -536,11 +548,21 @@ class Cdp:
     def tie(self):
         pass
 
-    def allow(self, url):
-        parts = urllib.parse.urlsplit(url)
+    def whole(self):
         if not self.root or not self.root.open:
             self.root = Link(net.request(f"http://127.0.0.1:{self.port}/json/version", timeout=5)["webSocketDebuggerUrl"])
-        self.root.call("Browser.grantPermissions", {"origin": f"{parts.scheme}://{parts.netloc}", "permissions": ["audioCapture"]})
+        return self.root
+
+    def save_to(self, loads):
+        if self.root and self.root.open and self.root.heard:
+            return
+        root = self.whole()
+        root.heard = loads.heard
+        root.call("Browser.setDownloadBehavior", {"behavior": "allowAndName", "downloadPath": str(loads.folder), "eventsEnabled": True})
+
+    def allow(self, url):
+        parts = urllib.parse.urlsplit(url)
+        self.whole().call("Browser.grantPermissions", {"origin": f"{parts.scheme}://{parts.netloc}", "permissions": ["audioCapture"]})
 
     def go(self, url):
         self.newest()
@@ -617,6 +639,9 @@ class Browser:
         if not self.name:
             raise BrowserError("No supported browser is installed. Install Firefox, Chromium, Chrome, Brave or Edge")
         self.port = free_port()
+        folder = downloads()
+        folder.mkdir(parents=True, exist_ok=True)
+        self.loads = saving.Loads(folder)
         self.driver = None
         firefox = self.name in FIREFOX
         app = packed(self.name)
@@ -651,12 +676,20 @@ class Browser:
             raise BrowserError("The browser could not be started. If it was just updated, restart it once")
         if audio:
             self.driver.tie()
+        self.catch()
+
+    def catch(self):
+        try:
+            self.driver.save_to(self.loads)
+        except (BrowserError, OSError, ValueError, KeyError) as error:
+            log("browser", f"downloads: {error}")
 
     def prefs(self):
         values = {
             "browser.shell.checkDefaultBrowser": False, "browser.aboutwelcome.enabled": False, "datareporting.policy.dataSubmissionEnabled": False, "toolkit.telemetry.reportingpolicy.firstRun": False,
             "browser.sessionstore.resume_from_crash": False, "media.navigator.permission.disabled": True, "media.autoplay.default": 0, "browser.startup.homepage_override.mstone": "ignore",
             "termsofuse.bypassNotification": True, "browser.tabs.warnOnClose": False, "signon.rememberSignons": False,
+            "browser.download.useDownloadDir": True, "browser.download.folderList": 2, "browser.download.dir": str(self.loads.folder), "browser.download.always_ask_before_handling_new_types": False, "browser.download.alwaysOpenPanel": False,
         }
         (self.profile / "user.js").write_text("".join(f"user_pref({json.dumps(key)}, {json.dumps(value)});\n" for key, value in values.items()))
 
@@ -730,6 +763,9 @@ class Browser:
                 raise BrowserError("This element does not take files. The upload area may be open now, so read the page again and use the file field for upload, or the button that chooses a file")
         time.sleep(1.5)
 
+    def find(self, ref=0):
+        return json.loads(self.driver.run(saving.FIND.replace("REF", str(int(ref or 0)))))
+
     def shot(self):
         self.driver.run(CLEAR)
         return self.driver.shot()
@@ -771,6 +807,8 @@ class Browser:
             except (BrowserError, OSError):
                 pass
             self.driver.link.close()
+            if getattr(self.driver, "root", None):
+                self.driver.root.close()
         if self.process.poll() is None:
             try:
                 self.process.wait(5)

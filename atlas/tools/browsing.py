@@ -1,23 +1,54 @@
 import json
+import re
+import time
 import urllib.parse
 
-from .. import paths, sight
+from .. import net, paths, saving, sight
 from ..browser import BrowserError, browsers
 from ..channels import page_lock
+from ..errors import explain
 from ..permissions import Denied, is_payment, require
 from ..store import new_id, store, vault
 from . import choice, number, tool
 from .files import locate, short
+from .web import FACE, MOST, public
+
+LOAD = r"download|save|export|herunterladen|speichern|descargar|guardar|télécharger|enregistrer|scarica|salva|baixar|opslaan|pobierz|indir|ladda ner|скачать|下载|ダウンロード"
 
 
 def page_text(run, page, start=0, visible=False):
+    news = page.loads.news()
     look = page.look(int(start or 0), visible=visible)
     start = look["from"]
     sight.mark(run, "page", name=look["title"], address=look["url"], picture="")
     items = "\n".join(look["items"]) or "nothing to click"
     more = f"\n[the text continues, use browser_act with action read and start={int(start or 0) + 5000}]" if look["length"] > int(start or 0) + 5000 else ""
     place = f"scrolled {round(100 * look['top'] / max(1, look['height'] - look['view']))}%" if look["height"] > look["view"] + 40 else "whole page visible"
-    return f"{look['title']}\n{look['url']} ({place})\n\nElements:\n{items}\n\nText:\n{look['text']}{more}"
+    return f"{news}{chr(10) * 2 if news else ''}{look['title']}\n{look['url']} ({place})\n\nElements:\n{items}\n\nText:\n{look['text']}{more}"
+
+
+def saved(run, page, element):
+    found = page.find(element or 0)
+    if found.get("missing"):
+        raise BrowserError(f"There is no element [{element}] anymore. Look at the page again")
+    if found.get("none"):
+        raise BrowserError("There is no picture or file here. Take a screenshot to see the page")
+    require(run, "browser", f"Save a {'picture' if found['picture'] else 'file'} from {site(page.driver.run('location.href'))}")
+    if found.get("data"):
+        kind, content = saving.split(found["data"])
+    elif found["url"].startswith(("http://", "https://")):
+        try:
+            content, headers = net.request(found["url"], None, FACE, raw=True, timeout=60, limit=MOST, allowed=public)
+        except OSError as error:
+            raise BrowserError(f"The file could not be saved: {explain(error)}. Click the download button of the page instead") from error
+        kind = headers.get_content_type()
+        if len(content) >= MOST:
+            raise BrowserError("This file is too large to save this way. Click the download button of the page instead")
+    else:
+        raise BrowserError("The website does not hand out this file. Click the download button of the page instead")
+    target = saving.store(page.loads.folder, found, kind, content)
+    size = f", {found['wide']} x {found['high']} pixels" if found["wide"] else ""
+    return f"Saved: {target}{size}\nTo send the file into the chat use show_file with this path."
 
 
 def site(address):
@@ -30,14 +61,22 @@ def browser_open(run, url):
     page = browsers.get(run.bot["id"], browsers.audio.get(run.bot["id"]))
     with page_lock(run.bot["id"]):
         sight.mark(run, "page", name="", address=url, picture="")
-        page.open(url)
+        page.catch()
+        begun = time.time()
+        try:
+            page.open(url)
+        except BrowserError:
+            page.loads.wait(run.cancel, begun, 2)
+            if not page.loads.begun(begun):
+                raise
+        page.loads.wait(run.cancel, begun)
         return page_text(run, page)
 
 
-@tool("browser_act", "Do something on the open web page. Use the element numbers from the last look. To send a picture or file, for example for a reverse image search, use upload on the file field or directly on the upload button. Never click such a button, it opens a window you cannot use.", {
-    "action": choice("What to do", "click", "type", "press", "scroll", "back", "read", "screenshot", "upload"), "element?": number("Element number for click, type and upload", 1),
+@tool("browser_act", "Do something on the open web page. Use the element numbers from the last look. To send a picture or file, for example for a reverse image search, use upload on the file field or directly on the upload button. Never click such a button, it opens a window you cannot use. To download a picture use save: with the number of a picture or link, or without a number for the largest picture on the page. Other downloads start with a click and go to the Downloads folder by themselves, the result tells you the path.", {
+    "action": choice("What to do", "click", "type", "press", "scroll", "back", "read", "screenshot", "upload", "save"), "element?": number("Element number for click, type, upload and save", 1),
     "text?": "Text to type, option to choose, key to press (enter, tab, escape), up or down for scroll, file path for upload", "submit?": {"type": "boolean", "description": "Press enter after typing"}, "start?": number("Text position for read", 0),
-}, "browser", lambda a: {"click": "clicking on the page", "type": "typing on the page", "read": "reading the page", "scroll": "scrolling the page", "screenshot": "looking at the page"}.get(a.get("action"), "using the browser"))
+}, "browser", lambda a: {"click": "clicking on the page", "type": "typing on the page", "read": "reading the page", "scroll": "scrolling the page", "screenshot": "looking at the page", "save": "saving a file from the page"}.get(a.get("action"), "using the browser"))
 def browser_act(run, action, element=None, text="", submit=False, start=0):
     if not browsers.running(run.bot["id"]):
         raise BrowserError("No page is open. Use browser_open first")
@@ -50,7 +89,10 @@ def browser_act(run, action, element=None, text="", submit=False, start=0):
             address = page.driver.run("location.href")
             money = is_payment(spot["name"]) and spot["tag"] not in ("a",) or is_payment(address) and (spot["type"] == "submit" or spot["tag"] == "button")
             require(run, "browser", f"Click '{spot['name'][:60] or spot['tag']}' on {site(address)}", money=money)
+            page.catch()
+            begun = time.time()
             page.click(element)
+            page.loads.wait(run.cancel, begun, 5 if re.search(LOAD, spot["name"], re.I) else 0)
         elif action == "type":
             spot = page.point(element)
             if spot["type"] == "password":
@@ -66,6 +108,8 @@ def browser_act(run, action, element=None, text="", submit=False, start=0):
             return page_text(run, page, start, not start)
         elif action == "back":
             page.back()
+        elif action == "save":
+            return saved(run, page, element)
         elif action == "upload":
             target = locate(run, text)
             require(run, "browser", f"Upload {target.name} to {site(page.driver.run('location.href'))}")

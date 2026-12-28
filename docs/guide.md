@@ -97,6 +97,8 @@ A bot reads a website in its own browser window: ATLAS asks the browser for the 
 
 While a bot reads, a coloured mark moves over the text in its browser window, and buttons and fields light up when the bot uses them. The bot gets the text at once, and the mark goes over the same text at a speed you can follow. It ends when the bot starts to answer, does the next step or is stopped. It does not slow the bot down, and you can switch it off under Settings, Safety.
 
+Files that a bot downloads in its browser go straight into your Downloads folder, without a window that asks where to save them. The bot hears when a download is complete and where the file is. It can also save a picture directly from a page. Ask it to send the file into the chat if you want to have it there.
+
 A bot can send a picture or another file to a website, for example for a reverse image search. Tell it which file and which website. Only use pictures of people if you are allowed to.
 
 **See and control the desktop** under Settings, Safety is for apps without another way in. There the bot reads the names of buttons and fields first, and uses screenshots where an app does not offer them, which needs a model that sees images. Websites still go through the browser.

@@ -3,6 +3,7 @@ import http.server
 import inspect
 import io
 import os
+import tempfile
 import threading
 import time
 import unittest
@@ -11,10 +12,11 @@ import urllib.error
 import zipfile
 from datetime import datetime
 from email.message import Message
+from pathlib import Path
 from types import SimpleNamespace
 
 from base import PLACE, Base, begin, quiet
-from atlas import agent, net, paths, permissions, routines, sight, tools
+from atlas import agent, net, paths, permissions, routines, saving, sight, tools
 from atlas.store import settings, store
 from atlas.tasks import tasks
 from atlas.tools import browsing, computer, web, work
@@ -324,7 +326,7 @@ class SightTests(Base):
         self.assertIsNone(self.run_.place)
 
     def test_the_own_browser_and_other_work(self):
-        page = SimpleNamespace(look=lambda *_, **__: {"from": 0, "items": [], "length": 3, "height": 1, "view": 1, "top": 0, "title": "Shop", "url": "https://example.org/a", "text": "abc"})
+        page = SimpleNamespace(loads=saving.Loads(PLACE), look=lambda *_, **__: {"from": 0, "items": [], "length": 3, "height": 1, "view": 1, "top": 0, "title": "Shop", "url": "https://example.org/a", "text": "abc"})
         self.look(mode="screenshot")
         browsing.page_text(self.run_, page)
         self.assertEqual((self.run_.place["kind"], self.run_.place["name"], self.run_.place["whole"], self.run_.place["picture"]), ("page", "Shop", False, ""))
@@ -342,6 +344,50 @@ class SightTests(Base):
         self.assertEqual(sight.window("Clicked\nOpen windows: A - b\nElements of A - b: c:\n[1] x"), "A - b: c")
         self.assertEqual(sight.window("Files - Music is in front"), "Files - Music")
         self.assertEqual(sight.window("Clicked. Take a screenshot to see the result."), "")
+
+
+class SavingTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.folder = Path(tempfile.mkdtemp(dir=PLACE))
+        self.loads = saving.Loads(self.folder)
+
+    def chrome(self, name, content, guid="g1", state="completed"):
+        self.loads.heard({"method": "Browser.downloadWillBegin", "params": {"guid": guid, "url": "https://example.org/x", "suggestedFilename": name}})
+        (self.folder / guid).write_bytes(content)
+        self.loads.heard({"method": "Browser.downloadProgress", "params": {"guid": guid, "receivedBytes": 5, "totalBytes": 10, "state": state}})
+
+    def test_a_file_of_the_user_is_never_replaced(self):
+        (self.folder / "cat.png").write_bytes(b"mine")
+        self.chrome("cat.png", b"new")
+        self.assertEqual((self.folder / "cat.png").read_bytes(), b"mine")
+        self.assertEqual((self.folder / "cat (1).png").read_bytes(), b"new")
+        self.assertIn("cat (1).png", self.loads.news())
+        self.assertEqual(self.loads.news(), "")
+        self.chrome("../../evil.png", b"x", "g2")
+        self.assertEqual(len(list(self.folder.iterdir())), 3)
+        self.assertTrue(all(item.resolve().parent == self.folder.resolve() for item in self.folder.iterdir()))
+
+    def test_running_and_stopped(self):
+        self.chrome("big.zip", b"half", state="inProgress")
+        self.assertIn("50%", self.loads.news())
+        self.loads.heard({"method": "Browser.downloadProgress", "params": {"guid": "g1", "state": "canceled"}})
+        self.assertIn("stopped", self.loads.news())
+
+    def test_firefox_without_an_end(self):
+        self.loads.heard({"method": "browsingContext.downloadWillBegin", "params": {"navigation": "n", "url": "u", "suggestedFilename": "a.jpg"}})
+        (self.folder / "a.jpg").write_bytes(b"")
+        (self.folder / "a.xy.jpg.part").write_bytes(b"1")
+        self.assertIn("still running", self.loads.news())
+        (self.folder / "a.xy.jpg.part").replace(self.folder / "a.jpg")
+        self.assertIn(str(self.folder / "a.jpg"), self.loads.news())
+
+    def test_a_picture_gets_a_name_and_the_right_ending(self):
+        found = {"url": "https://example.org/images/red%20cat.jpg?w=5", "name": "Cat", "picture": True}
+        self.assertEqual(saving.store(self.folder, found, "image/jpeg", b"\x89PNG123").name, "red cat.png")
+        self.assertEqual(saving.store(self.folder, {**found, "url": "data:image/gif;base64,x"}, "image/gif", b"GIF89a").name, "Cat.gif")
+        self.assertRaises(ValueError, saving.store, self.folder, found, "text/html", b"<!DOCTYPE html>no")
+        self.assertEqual(saving.split("data:text/plain;base64,aGk="), ("text/plain", b"hi"))
 
 
 if __name__ == "__main__":
