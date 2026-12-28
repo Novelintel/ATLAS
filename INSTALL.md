@@ -144,6 +144,12 @@ This writes `ATLAS.deb` and `ATLAS.run` into the folder `ATLAS-release` next to 
 
 ## Problems
 
+**"Unable to locate package ATLAS.deb".** `apt` needs the path of the file. In the folder with the file it is `sudo apt install ./ATLAS.deb`
+
+**"dependency problems" after `dpkg -i`.** `dpkg` does not download missing packages. Run `sudo apt update` and then `sudo apt --fix-broken install`. If `apt` wants to remove `atlas-bots`, answer no and look at the next point.
+
+**`gstreamer1.0-pipewire` cannot be installed.** Your PipeWire comes from the backports of your distribution, and this package has to come from there too. On Debian 13 run `sudo apt -t trixie-backports install gstreamer1.0-pipewire`, on Parrot 7 use `echo-backports` instead of `trixie-backports`. If ATLAS is only half installed, run `sudo apt -t trixie-backports --fix-broken install`, again with the name for your system. Bots need this package to see the screen on Wayland. Everything else works without it.
+
 **The window does not open.** Run `~/.local/bin/atlas` in a terminal and read the message. `~/.local/bin/atlas --browser` shows ATLAS in your web browser instead.
 
 **ATLAS crashed.** It starts again by itself, up to three times in a row. If the database or the settings were damaged, they are restored from the last copy, and the damaged file is kept in `~/.local/share/ATLAS/backups`.

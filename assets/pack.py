@@ -14,7 +14,8 @@ SITE = "https://github.com/Novelintel/ATLAS"
 SINGLE = ("atlas.py", "install.sh", "uninstall.sh", "INSTALL.md", "LICENSE", "README.md")
 GROUPS = ("atlas/**/*.py", "ui/**/*", "assets/**/*", "docs/*")
 PROGRAMS = ("install.sh", "uninstall.sh", "assets/atlas")
-NEEDS = "python3 (>= 3.10), python3-gi, python3-pil, python3-cryptography, gir1.2-gtk-3.0, gir1.2-webkit2-4.1, gir1.2-atspi-2.0, gir1.2-gst-plugins-base-1.0, gstreamer1.0-pipewire, gstreamer1.0-tools, gstreamer1.0-plugins-good, libgtk-3-bin, pipewire-bin, pulseaudio-utils, poppler-utils, xdg-utils, libopus0, ca-certificates"
+NEEDS = "python3 (>= 3.10), python3-gi, python3-pil, python3-cryptography, gir1.2-gtk-3.0, gir1.2-webkit2-4.1, gir1.2-atspi-2.0, gir1.2-gst-plugins-base-1.0, gstreamer1.0-tools, gstreamer1.0-plugins-good, libgtk-3-bin, pipewire-bin, pulseaudio-utils, poppler-utils, xdg-utils, libopus0, ca-certificates"
+HELPS = "gstreamer1.0-pipewire"
 STARTER = '#!/bin/sh\nATLAS_FOLDER=/opt/ATLAS exec /opt/ATLAS/assets/atlas "$@"\n'
 
 HEAD = '''#!/bin/sh
@@ -113,7 +114,7 @@ def package():
         ("./usr/share/doc/atlas-bots/copyright", (ROOT / "LICENSE").read_bytes(), 0o644),
     ]
     size = sum(len(body) for _, body, _ in inside) // 1024 + 1
-    control = f"Package: atlas-bots\nVersion: {VERSION}\nArchitecture: all\nMaintainer: Novelintel <Novelintel@users.noreply.github.com>\nInstalled-Size: {size}\nDepends: {NEEDS}\nSection: utils\nPriority: optional\nHomepage: {SITE}\nDescription: Local AI bots that work on your computer\n ATLAS gives AI models on your computer hands, eyes and a memory.\n Everything runs locally, without an account.\n"
+    control = f"Package: atlas-bots\nVersion: {VERSION}\nArchitecture: all\nMaintainer: Novelintel <Novelintel@users.noreply.github.com>\nInstalled-Size: {size}\nDepends: {NEEDS}\nRecommends: {HELPS}\nSection: utils\nPriority: optional\nHomepage: {SITE}\nDescription: Local AI bots that work on your computer\n ATLAS gives AI models on your computer hands, eyes and a memory.\n Everything runs locally, without an account.\n"
     result = b"!<arch>\n"
     for name, body in (("debian-binary", b"2.0\n"), ("control.tar.gz", bundle([("./control", control.encode(), 0o644)])), ("data.tar.gz", bundle(inside))):
         result += f"{name:<16}{0:<12}{0:<6}{0:<6}{'100644':<8}{len(body):<10}`\n".encode() + body + b"\n" * (len(body) % 2)
