@@ -9,11 +9,11 @@ export function jobBar(job) {
 
 const facts = model => [model.vision && "sees images", model.tools && "uses tools", model.billions ? `${model.billions}B` : "", model.context ? `${Math.round(model.context / 1024)}k context` : ""].filter(Boolean).join(", ");
 
-export function pick(model, first) {
+function pick(model, first) {
   return h("button", { type: "button", class: `advice ${first ? "first" : ""}`, onclick: () => details(model.repo, model.group) }, h("div", { class: "row" }, h("b", { class: "grow cut" }, model.name), first && h("span", { class: "tag accent" }, "Best for this computer")), h("p", { class: "small soft" }, model.reasons.join(", ")), h("p", { class: "small faint num" }, `${bytes(model.size)} download, about ${Math.round(model.speed)} tokens per second`));
 }
 
-export async function details(repo, wanted) {
+async function details(repo, wanted) {
   const body = h("div", { class: "stack" }, h("div", { class: "row soft" }, orbit(), "Reading the details from Hugging Face"));
   const handle = dialog(repo.split("/").pop().replace(/[-_.]?GGUF$/i, ""), body, [], true);
   try {
@@ -21,11 +21,11 @@ export async function details(repo, wanted) {
     if (!model.quants.length) return fill(body, h("p", { class: "soft" }, "This project has no files that ATLAS can run."));
     let chosen = model.quants.find(item => item.id === wanted) || model.quants.find(item => item.best) || model.quants[0];
     const have = id => S.models.some(item => item.repo === repo && id.includes(item.quant) && item.quant);
-    const fit = { gpu: ["Runs on your graphics card", "good"], mixed: ["Graphics card and memory together", "accent"], cpu: ["Processor only", ""], no: ["Too large for this computer", "bad"] };
+    const fit = { gpu: ["Runs on your graphics card", "good"], mixed: ["Graphics card and memory together", "accent"], drive: ["Reads parts from the drive", "accent"], cpu: ["Processor only", ""], no: ["Too large for this computer", "bad"] };
     const list = h("div", { class: "list quants" });
     const start = button("Download", { kind: "main", icon: "download", click: async () => { if (await run("model.download", { repo, group: chosen.id })) { handle.close(); toast("The download has started"); } } });
     const draw = () => {
-      fill(list, model.quants.map(item => h("button", { type: "button", class: `item ${item === chosen ? "on" : ""}`, "aria-pressed": String(item === chosen), onclick: () => { chosen = item; draw(); } }, h("span", { class: "grow" }, h("b", {}, item.quant || item.id), item.best && h("span", { class: "tag accent", style: "margin-left:8px" }, "Recommended")), h("span", { class: `small ${fit[item.fits][1]}` }, fit[item.fits][0]), h("span", { class: "small faint num", style: "width:62px;text-align:right" }, bytes(item.size)))));
+      fill(list, model.quants.map(item => h("button", { type: "button", class: `item ${item === chosen ? "on" : ""}`, "aria-pressed": String(item === chosen), onclick: () => { chosen = item; draw(); } }, h("span", { class: "grow" }, h("b", {}, item.quant || item.id), item.note && h("span", { class: "small faint", style: "margin-left:8px" }, item.note), item.best && h("span", { class: "tag accent", style: "margin-left:8px" }, "Recommended")), h("span", { class: `small ${fit[item.fits][1]}` }, fit[item.fits][0], item.speed > 0 && h("span", { class: "faint num" }, `, about ${Math.round(item.speed)} tokens/s`)), h("span", { class: "small faint num", style: "width:62px;text-align:right" }, bytes(item.size)))));
       start.disabled = chosen.fits === "no";
     };
     draw();
@@ -33,7 +33,7 @@ export async function details(repo, wanted) {
   } catch (error) { fill(body, h("p", { class: "bad" }, error.message)); }
 }
 
-export function finder() {
+function finder() {
   const text = h("input", { type: "search", placeholder: "Search Hugging Face or paste a link", "aria-label": "Search models" });
   const sort = h("select", { "aria-label": "Order", style: "width:auto" }, [["trending", "Trending"], ["downloads", "Most downloads"], ["likes", "Most liked"], ["new", "Newest"]].map(([value, name]) => h("option", { value }, name)));
   const list = h("div", { class: "list" }), more = h("div", { class: "row", style: "justify-content:center" });
@@ -54,12 +54,12 @@ export function finder() {
   return h("div", { class: "stack" }, h("div", { class: "row" }, text, sort), list, more);
 }
 
-export function advice(root, onfound) {
+function advice(root, onfound) {
   fill(root, h("div", { class: "row soft", style: "padding:14px 2px" }, orbit(), "Comparing your hardware with current models on Hugging Face"));
   api("model.recommend").then(found => { fill(root, h("div", { class: "advices" }, found.map((model, place) => pick(model, !place)))); onfound?.(found); }).catch(error => fill(root, h("div", { class: "note" }, icon("warn"), h("span", { class: "grow" }, `${error.message}. Models you already have still work offline.`), button("Try again", { kind: "tiny", click: () => advice(root, onfound) }))));
 }
 
-export function foundModels(root, first) {
+function foundModels(root, first) {
   const waiting = new Set();
   let items = [];
   const draw = () => fill(root, items.length > 0 && h("section", {}, h("h3", { class: "group-name" }, "Already on this computer"), h("p", { class: "small soft", style: "margin:-4px 0 10px" }, "Found in other apps and folders. ATLAS uses these files where they are. Nothing is copied or downloaded again."), h("div", { class: "list" }, items.map(item => h("div", { class: "item" }, icon("models"), h("div", { class: "grow" }, h("b", { class: "cut", style: "display:block" }, item.name), h("p", { class: "small", title: item.path || item.url }, item.problem || [item.source === "File" ? item.path.replace(S.home, "~") : item.source, item.size && bytes(item.size), item.eyes && "sees images", !item.tools && "chats, but is not made for tasks"].filter(Boolean).join(", "))), !item.problem && button(waiting.has(item.id) ? "Adding" : "Use", { kind: "tiny main", icon: "check", disabled: waiting.has(item.id), click: async () => {

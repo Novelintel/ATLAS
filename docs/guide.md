@@ -12,11 +12,12 @@ The quick bar is a small field over whatever you are doing. Switch on its shortc
 
 - Type a question and press Enter. The answer appears below. Questions within a quarter of an hour stay in the same chat, which you can open in ATLAS
 - The microphone lets you speak instead of typing
+- **Insert** writes the answer into the program you came from. Dictate a text and press Insert without asking the bot, and the quick bar becomes dictation for every program. It needs **See and control the desktop** under Safety. Otherwise ATLAS copies the text, and you paste it yourself
 - The eye lets the bot look at your screen once, for example at an error message. The bar itself is not in the picture. This needs **See and control the desktop** under Safety and a model that sees images
 - The picture on the left chooses the bot
 - Esc closes the bar. A bot that is still working goes on
 
-On desktops other than GNOME, Settings shows a command that you add in the keyboard settings of your system.
+ATLAS sets the shortcut up on GNOME, KDE Plasma, Cinnamon, Budgie, Sway, Hyprland and in every X11 session. Elsewhere Settings shows a command that you add in the keyboard settings of your system.
 
 ## Wake word
 
@@ -52,6 +53,44 @@ A note has a section. Choose **Other** to make a section of your own. The bot ca
 
 The menu **⋯** of a Second Brain has backup, restore, export and import. The look can be a list, a graph or a nebula. The nebula follows the idea of the Obsidian plugin [Nebula](https://github.com/7evyr/obsidian-nebula), written from scratch for ATLAS.
 
+## Documents
+
+Ask for what you need, for example "make a budget for our trip as an Excel file with a chart" or "write this up as a Word document". Bots create and change Word, Excel, PowerPoint and PDF files.
+
+- Formulas in Excel files are calculated by ATLAS before the file is saved, so every program shows the right numbers. If a formula has a mistake, the bot is told and corrects it
+- Charts are real charts. In Excel they are linked to the cells and follow when you change a number
+- A bot changes only the part you ask for. The rest of the file stays as it was, and **Undo** brings back the version from before
+- A bot can join PDF files, remove pages and change their order. The text of a finished PDF cannot be changed, so the bot makes a new file for that
+- The finished file appears in the chat with its first page. Click it to look through all pages
+
+With LibreOffice on your computer the pages look exactly as they will be printed, and bots can also read old formats such as `.doc`, `.xls` and `.ppt`. Without it you see a simple preview, and everything else works the same.
+
+## Your files
+
+Under Settings, **Your files**, choose the folders your bots may search. Then ask, for example "What does my rental contract say about pets?" The bot answers from your documents, and small buttons below the answer open the file it used, at the right page if there is one.
+
+ATLAS reads text, Markdown, code, PDF, Office files, e-books and saved emails. The first time takes a while for large folders. It runs in the background and gives way to everything else. After that ATLAS looks for changes every ten minutes. The search also finds other forms of a word, and the bot adds words in the language of your files, so you can ask in a different one.
+
+Everything stays on this computer. The text of your files is kept in the data folder of ATLAS and is deleted when you remove the folder from the list. Your files themselves are never changed by this. Scanned pages without text cannot be searched, and Settings lists them. A model that sees images can still read them one by one.
+
+## Skills
+
+A skill is a written instruction for one kind of job, for example how you want your meeting notes. It is a note in the section Skills of a Second Brain. Bots read it when a task fits.
+
+- Say "remember how to do this" after a task, or write one yourself with **New note**
+- Add a finished one under Settings, **Skills and plugins**, or in a Second Brain. Give the link to a GitHub project, to a folder in it or to a `SKILL.md` file, or choose a ZIP file from your computer. ATLAS uses the common SKILL.md format, so skills made for other AI programs work too
+- You see the whole text before you add it. Read it, because the bot will follow it. ATLAS warns you about suspicious lines, but it does not find everything. Programs that come with a skill never run by themselves. They need the Terminal permission like every other command
+
+**Skills improve themselves** is optional and off at the start. If a bot follows one of its skills and something goes wrong, it corrects the instruction afterwards. Every earlier version is kept in the note under **Earlier versions**. If the new version works less well, ATLAS goes back to the old one. The model itself is never trained or changed.
+
+## Working on code
+
+Press **Folder** below the message field and choose a project. The bot then works in there and follows the notes in `AGENTS.md` or `CLAUDE.md` if the project has them.
+
+Below the answer you see how many lines were changed. Click it for the list of files and every added and removed line. **Undo this part** takes back a single place, and everything else stays. This works for the file tools of the bots, not for what a command in the terminal changed.
+
+Two buttons help in every chat: **Answer again** below an answer, and the pencil next to a message you sent, to change it and ask again. Both continue from that point. Files that were changed stay as they are. The branch symbol goes on from there in a new chat and leaves the old one untouched.
+
 ## Websites and the desktop
 
 A bot reads a website in its own browser window: ATLAS asks the browser for the text of the page and a numbered list of its buttons and fields. That is faster and more exact than a picture. A screenshot is only used when a page consists of pictures.
@@ -70,7 +109,9 @@ With it a bot can do what you do with mouse and keyboard:
 
 The pointer takes one straight way to its goal and presses only there. After every step ATLAS compares the screen before and after. If nothing happened, the bot is told so and looks for another way instead of clicking again. Only one bot uses mouse and keyboard at a time.
 
-Exact window positions work on GNOME and in every X11 session. On other Wayland desktops, such as KDE Plasma, bots use the shortcuts of the system and drag windows with the mouse. How well a bot finds its way still depends on its model.
+Exact window positions work on GNOME, KDE Plasma, Sway, Hyprland and in every X11 session. On Budgie bots use halves and maximize, or drag windows with the mouse. How well a bot finds its way still depends on its model.
+
+**Live view** under Settings, Safety lets a bot follow your screen instead of looking at single screenshots. It is off at the start. While a bot works on the desktop, and during calls, it gets the current screen at every step together with up to three small pictures of what changed since its last look. It can also watch for up to a minute, for example a video, a game or a progress bar, and gets the most telling moments in order. This is a quick series of pictures and not a real video, since local models read pictures. It needs a big model that understands pictures and a strong graphics card. With a small model every step on the desktop takes some seconds longer. The live view starts only when a bot already has permission to look at the screen. Its pictures go only to the model you chose, so with a server on another computer they leave this one. They are not kept in the chat. Only recordings the bot makes with its watch tool are stored with the pictures of ATLAS.
 
 If you stop the screen sharing with the button of your system, the bot stops too and asks before it goes on.
 
@@ -231,6 +272,24 @@ Settings, **Updates** shows the programs that ATLAS relies on, which version is 
 
 A download can be paused, continued and discarded. It also continues after a restart.
 
+### Large models
+
+Some large models consist of many small parts called experts and use only a few of them for each word. Their names often contain MoE or something like 35B-A3B. ATLAS keeps the parts that are used most on the graphics card and the others in memory. Such a model runs well even if it is several times larger than the graphics memory.
+
+If it does not fit into the memory either, ATLAS reads the missing parts from the drive while the model works. This needs a fast drive (NVMe SSD) and a graphics card, and it is slower. Models shows the expected speed before you download anything. Hardware shows how the work of the loaded model is shared.
+
+### Electricity
+
+Hold the pointer over the time below an answer to see how much electricity it needed. Settings, **Usage** shows the last 30 days for every model. Enter the price of one kilowatt hour there, and ATLAS also shows the cost. Hardware shows what is used right now.
+
+The graphics card is measured. The processor is measured if your system allows it, otherwise estimated. Screen, fans and the rest of the computer are not included.
+
+### Models for other programs
+
+Optional: under Settings, Models, **For other programs**, ATLAS gives your models a local address. A code editor, a note app or your own script can then use them. Enter the address and the key where that program asks for an OpenAI address, often called Base URL. Programs made for the Anthropic format work as well.
+
+They get only the model, never your bots, chats, notes or files. Only programs on this computer that know the key can use it. ATLAS loads the model when a program asks for it. If a bot is using another model at that moment, the program waits.
+
 ## Without internet
 
 | Works offline | After one download | Needs internet |
@@ -240,6 +299,8 @@ A download can be paused, continued and discarded. It also continues after a res
 | Second Brains, backups, export | Pictures and videos | Most connected apps and messengers |
 
 Settings, Internet shows the same list with the state of your computer. The sidebar shows **Offline** when there is no connection, and bots know it too.
+
+Web searches need no account: ATLAS asks DuckDuckGo, and Startpage when DuckDuckGo is busy. Do you run your own SearXNG? Write its address under Settings, Internet, and your bots search only there.
 
 ## Interrupted tasks
 

@@ -1,8 +1,11 @@
-import { S, on, api, run, upload, chooseFile, h, fill, icon, button, iconButton, toggle, face, orbit, toast, dialog, ask, menu, clock, bot, chatOf, modelFor, go, bytes, set } from "./core.js";
+import { S, on, api, run, upload, chooseFile, h, fill, icon, button, iconButton, toggle, face, orbit, toast, dialog, ask, menu, clock, bot, chatOf, modelFor, go, bytes, energy, cost, set } from "./core.js";
 import { markdown, copyText } from "./markdown.js";
 import { createBot } from "./profile.js";
 import { startCall, callMenu, needVoice } from "./call.js";
 import { changesCard } from "./undo.js";
+import { isPaper, paperCard } from "./papers.js";
+import { pickFolder, sourceChips, tidy } from "./library.js";
+import { diffText } from "./code.js";
 import { teachDialog } from "./teach.js";
 
 const drafts = new Map();
@@ -128,7 +131,7 @@ function chatMenu(anchor, item, current) {
 
 function conversation(root, who, chat) {
   const stops = [];
-  const wanted = { memory: true, watch: false, thinking: true, effort: who.effort || "medium", model: "" };
+  const wanted = { memory: true, watch: false, thinking: true, effort: who.effort || "medium", model: "", folder: "" };
   const option = key => chat ? (chat[key] ?? wanted[key]) : wanted[key];
   const scroll = h("div", { class: "scroll" });
   const thread = h("div", { class: "thread" });
@@ -137,7 +140,8 @@ function conversation(root, who, chat) {
   const jump = h("button", { type: "button", class: "jump icon", title: "To the newest message", onclick: () => stick(true) }, icon("down"));
   const seen = new Map();
   let header_tools, speed;
-  let turn = null, live = null, sticky = true, frame = 0, queued = [];
+  let turn = null, live = null, sticky = true, frame = 0, queued = [], rows = [], asked = null, changing = null, spent = {};
+  const notice = h("div", { class: "row small notice", hidden: true });
 
   async function change(values) {
     if (!chat) { Object.assign(wanted, values); tools(); return true; }
@@ -160,7 +164,7 @@ function conversation(root, who, chat) {
   const levels = h("div", { class: "levels" }, Array.from({ length: 28 }, () => h("i")));
   const options = h("div", { class: "options" });
   const closed = h("div", { class: "continued row" });
-  const composer = h("div", { class: "composer" }, files, h("div", { class: "line" }, plus, input, levels, micro, send), options);
+  const composer = h("div", { class: "composer" }, notice, files, h("div", { class: "line" }, plus, input, levels, micro, send), options);
   const key = chat?.id || `new:${who.id}`;
   let attached = drafts.get(key)?.attached || [];
   input.value = drafts.get(key)?.text || "";
@@ -185,6 +189,7 @@ function conversation(root, who, chat) {
       h("button", { type: "button", class: "chip", onclick: event => menu(event.currentTarget, S.effort.map(item => ({ name: item.name, about: { low: "Fast answers", medium: "Good for most things", high: "Thinks longer and works through more steps", max: "Takes as long as it needs" }[item.id], on: item.id === option("effort"), run: () => change({ effort: item.id }) }))) }, icon("sliders"), h("span", {}, `${S.effort.find(item => item.id === option("effort"))?.name || "Medium"} effort`), icon("down")),
       h("button", { type: "button", class: `chip ${option("thinking") ? "on" : ""}`, "aria-pressed": String(!!option("thinking")), onclick: () => change({ thinking: !option("thinking") }) }, icon("spark"), h("span", {}, option("thinking") ? "Thinking on" : "Thinking off")),
       h("button", { type: "button", class: `chip ${option("watch") ? "on" : ""}`, "aria-pressed": String(!!option("watch")), title: option("watch") ? `${who.name} works visibly: folders and files open on your screen and every step can be followed` : `${who.name} takes the quickest way in the background. Switch this on to watch every step on your screen`, onclick: () => change({ watch: !option("watch") }) }, icon("eye"), h("span", {}, option("watch") ? "Showing steps" : "Show steps")),
+      h("button", { type: "button", class: `chip ${option("folder") ? "on" : ""}`, title: option("folder") ? `${who.name} works in ${tidy(option("folder"))}` : `Choose a folder for this chat, for example a project. ${who.name} then works in there`, onclick: event => folderMenu(event.currentTarget) }, icon("folder"), h("span", { class: "cut" }, option("folder") ? option("folder").split("/").pop() || "/" : "Folder")),
       h("button", { type: "button", class: "chip", title: `Show ${who.name} a task once, and it remembers the steps`, onclick: () => teachDialog(who.id) }, icon("teach"), h("span", {}, "Teach")),
       chat && h("span", { class: "speed small faint num", ref: node => { speed = node; } }));
   }
@@ -196,6 +201,17 @@ function conversation(root, who, chat) {
       if (own) dialog("Memory is on again", h("p", { class: "soft" }, `New notes are shared with the other chats of ${who.name} from now on. This chat also has ${own.notes} note${own.notes === 1 ? "" : "s"} of its own from before. Should the other chats see ${own.notes === 1 ? "it" : "them"} too?`), [{ name: "Keep separate", kind: "plain" }, { name: "Share them too", kind: "main", run: async () => { await run("brain.join", { chat_id: chat.id }, "The notes were added"); } }]);
     }
     return done || undefined;
+  }
+
+  async function chooseFolder() {
+    const folder = await pickFolder(`Where should ${who.name} work?`, "Work in this folder", option("folder"));
+    if (folder) change({ folder });
+  }
+
+  function folderMenu(anchor) {
+    const folder = option("folder");
+    if (!folder) return chooseFolder();
+    menu(anchor, [{ name: "Choose another folder", icon: "folder", run: chooseFolder }, { name: "Open the folder", icon: "eye", run: () => run("open", { path: folder }) }, "-", { name: "No folder", icon: "close", run: () => change({ folder: "" }) }]);
   }
 
   function pickModel(anchor) {
@@ -247,6 +263,10 @@ function conversation(root, who, chat) {
       target = await run("chat.new", { bot_id: who.id, ...wanted });
       if (!target) return;
       S.chats.unshift(target);
+    }
+    if (changing) {
+      if (!await rewind(changing)) return;
+      settle();
     }
     input.value = "";
     const before = attached;
@@ -329,7 +349,7 @@ function conversation(root, who, chat) {
   function step(body, row) {
     const node = steps(body);
     const more = (row.content || "").trim();
-    node.querySelector("ol").append(h("li", {}, h("details", {}, h("summary", {}, h("span", { class: row.ok ? "good" : "bad" }, icon(row.ok ? "check" : "close")), h("span", { class: "grow cut" }, row.label || row.name)), more && h("pre", {}, more.slice(0, 4000)))));
+    node.querySelector("ol").append(h("li", {}, h("details", {}, h("summary", {}, h("span", { class: row.ok ? "good" : "bad" }, icon(row.ok ? "check" : "close")), h("span", { class: "grow cut" }, row.label || row.name)), row.diff ? diffText(row.diff) : more && h("pre", {}, more.slice(0, 4000)))));
     const total = node.querySelectorAll("ol>li").length;
     const failed = node.querySelectorAll("ol>li>details>summary>.bad").length;
     node.querySelector("summary .grow").textContent = total === 1 ? row.label || row.name : `${total} steps${failed ? `, ${failed} tried again` : ""}, last: ${row.label || row.name}`;
@@ -337,11 +357,12 @@ function conversation(root, who, chat) {
 
   function media(paths) {
     const shown = paths.filter(path => /\.(png|jpe?g|webp|gif|bmp)$/i.test(path)), films = paths.filter(path => /\.(mp4|webm|mov|m4v)$/i.test(path)), sounds = paths.filter(path => /\.(wav|mp3|ogg|opus|flac|m4a)$/i.test(path));
-    const others = paths.filter(path => ![...shown, ...films, ...sounds].includes(path));
+    const papers = paths.filter(isPaper), others = paths.filter(path => ![...shown, ...films, ...sounds, ...papers].includes(path));
     const source = path => `/media?path=${encodeURIComponent(path)}`;
     return [
       shown.length && h("div", { class: "pictures" }, shown.map(path => h("button", { type: "button", onclick: () => dialog(path.split("/").pop(), h("img", { src: source(path), class: "large", alt: "" }), [{ name: "Show in folder", icon: "folder", kind: "plain", run: () => run("open", { path, folder: true }) }, { name: "Open", run: () => run("open", { path }) }], true) }, h("img", { src: source(path), alt: path.split("/").pop(), onload: () => stick() })))),
       films.map(path => h("video", { src: source(path), controls: true, loop: true, onloadeddata: () => stick() })), sounds.map(path => h("audio", { src: source(path), controls: true })),
+      papers.length && h("div", { class: "papers" }, papers.map(path => paperCard(path, () => stick()))),
       others.length && h("div", { class: "files" }, others.map(path => h("button", { type: "button", class: "file", title: path, onclick: event => menu(event.currentTarget, [{ name: "Open", icon: "file", run: () => run("open", { path }) }, { name: "Show in folder", icon: "folder", run: () => run("open", { path, folder: true }) }]) }, icon("file"), h("span", { class: "cut" }, path.split("/").pop())))),
     ];
   }
@@ -359,7 +380,7 @@ function conversation(root, who, chat) {
     if (row.role === "note" || row.role === "error") {
       turn = null;
       seen.set(row.id, null);
-      thread.append(h("div", { class: `mark ${row.role}` }, icon(row.role === "error" ? "warn" : row.content.startsWith("Call") ? "phone" : "info"), h("span", {}, row.content), row.link && button("Open", { kind: "tiny plain", click: () => go(`/chat/${row.link}`) })));
+      thread.append(h("div", { class: `mark ${row.role}` }, icon(row.role === "error" ? "warn" : row.content.startsWith("Call") ? "phone" : "info"), h("span", {}, row.content), row.link && button("Open", { kind: "tiny plain", click: () => go(`/chat/${row.link}`) }), row.brain && button("Look", { kind: "tiny plain", click: () => go(row.brain === "shared" ? "/brain" : `/bot/${who.id}/brain`) })));
       return;
     }
     if (row.role === "changes") {
@@ -380,11 +401,16 @@ function conversation(root, who, chat) {
       const place = open(true);
       const attachedFiles = (row.files || []).map(item => item.path);
       place.body.append(...[media(attachedFiles), row.content && h("div", { class: "bubble", title: clock(row.created) }, row.content)].flat(3).filter(Boolean));
+      asked = row;
+      if (direct()) place.body.append(h("div", { class: "acts" }, iconButton("edit", "Change this message and ask again", () => rework(row), "tiny"), iconButton("branch", "Go on from here in a new chat", async () => { const fresh = await run("chat.fork", { chat_id: chat.id, message_id: last(row) }); if (fresh) { S.chats.unshift(fresh); go(`/chat/${fresh.id}`); } }, "tiny")));
+      rows.push(row);
       seen.set(row.id, null);
       turn = null;
+      spent = { seconds: 0, produced: 0, energy: 0 };
       return;
     }
     const place = open(false);
+    for (const key in spent) spent[key] += row[key] || 0;
     if (row.about) place.body.append(h("div", { class: "about small soft" }, icon("tasks"), `Report: ${row.about}`));
     if (row.think) place.body.append(thought(row.think, row.seconds));
     let text = null;
@@ -394,12 +420,54 @@ function conversation(root, who, chat) {
     }
     seen.set(row.id, text);
     if (row.files?.length) place.body.append(...media(row.files).flat(3).filter(Boolean));
+    if (row.sources?.length) place.body.append(sourceChips(row.sources));
     if (row.content && !row.calls?.length) {
       const reader = iconButton(playing.has(row.id) ? "stop" : "speaker", "Read aloud", async () => { if (playing.has(row.id)) return run("message.quiet"); if (await needVoice()) run("message.read", { message_id: row.id }); }, "tiny");
       reader.dataset.read = row.id;
       const copy = iconButton("copy", "Copy", () => { copyText(row.content); fill(copy, icon("check")); setTimeout(() => fill(copy, icon("copy")), 1400); }, "tiny");
-      place.body.append(h("div", { class: "acts" }, copy, reader, h("span", { class: "small faint" }, clock(row.created))));
+      const question = asked;
+      place.body.append(h("div", { class: "acts" }, copy, reader, direct() && question && iconButton("refresh", "Answer again", () => repeat(question), "tiny"), h("span", { class: "small faint", title: facts(row) || null }, clock(row.created))));
     }
+    rows.push(row);
+  }
+
+  const direct = () => !chat?.kind || chat.kind === "chat";
+
+  function last(row) {
+    const after = rows.slice(rows.indexOf(row) + 1), next = after.findIndex(item => item.role === "user");
+    return ((next < 0 ? after : after.slice(0, next)).at(-1) || row).id;
+  }
+
+  function facts(row) {
+    const price = cost(spent.energy);
+    return spent.produced ? [row.model, `${spent.seconds.toFixed(1)} seconds`, `${spent.produced} tokens written`, row.speed && `${row.speed} tokens per second`, spent.energy > 0 && `${energy(spent.energy)}${price && `, ${price}`}`].filter(Boolean).join("\n") : "";
+  }
+
+  async function rewind(row) {
+    if (S.runs.has(chat.id)) { toast("Stop the bot first", "error"); return null; }
+    return await run("chat.rewind", { chat_id: chat.id, message_id: row.id }) || null;
+  }
+
+  async function repeat(row) {
+    if (rows.filter(item => item.role === "user").at(-1) !== row && !await ask("Answer again", "Everything after this question is removed from the chat. Files that were changed stay as they are.", "Answer again")) return;
+    const before = await rewind(row);
+    if (before) run("chat.send", { chat_id: chat.id, text: before.text, files: before.files.map(item => item.path) });
+  }
+
+  function rework(row) {
+    changing = row;
+    input.value = row.content;
+    attached = (row.files || []).map(item => ({ ...item, done: true, part: 1 }));
+    fill(notice, icon("edit"), h("span", { class: "grow" }, "You are changing an earlier message. When you send it, everything after it is removed from this chat."), button("Cancel", { kind: "tiny plain", click: () => { settle(); input.value = ""; attached = []; showFiles(); grow(); } }));
+    notice.hidden = false;
+    showFiles();
+    grow();
+    input.focus();
+  }
+
+  function settle() {
+    changing = null;
+    notice.hidden = true;
   }
 
   function flow() {
@@ -479,7 +547,7 @@ function conversation(root, who, chat) {
         if (event.state === "thinking" || event.state === "idle") endLive();
         indicate(event);
         state();
-        if (event.state === "idle") { queued.forEach(item => item.node.remove()); queued = []; if (speed) speed.textContent = S.engine.speed ? `${S.engine.speed} words per second`.replace("words", "tokens") : ""; }
+        if (event.state === "idle") { queued.forEach(item => item.node.remove()); queued = []; if (speed) speed.textContent = S.engine.speed ? `${S.engine.speed} tokens per second` : ""; }
       })),
       on("queued", mine(event => { const node = h("article", { class: "turn own wait" }, h("div", { class: "body" }, h("div", { class: "bubble" }, event.text), h("small", { class: "faint" }, `${who.name} reads this after the current step`))); queued.push({ text: event.text, node }); thread.append(node); stick(true); })),
       on("continued", mine(event => {
@@ -490,7 +558,7 @@ function conversation(root, who, chat) {
       })),
       on("approvals", asks),
     );
-    api("chat.messages", { chat_id: chat.id }).then(result => {
+    const load = () => api("chat.messages", { chat_id: chat.id }).then(result => {
       chat = result.chat || chat;
       if (!result.messages.length && !result.run) welcome();
       result.messages.forEach(show);
@@ -502,6 +570,18 @@ function conversation(root, who, chat) {
       setTimeout(() => stick(), 120);
       input.focus();
     }).catch(error => { fill(thread, h("div", { class: "empty" }, icon("warn"), error.message)); });
+    stops.push(on("rewound", event => {
+      if (event.chat_id !== chat.id) return;
+      ready = false;
+      early.length = 0;
+      seen.clear();
+      rows = [];
+      turn = asked = null;
+      endLive();
+      fill(thread);
+      load();
+    }));
+    load();
   }
   stops.push(
     on("mic", event => { if (!recording) return; const bars = levels.children; for (let place = 0; place < bars.length - 1; place++) bars[place].style.height = bars[place + 1].style.height; bars[bars.length - 1].style.height = `${8 + Math.min(1, event.level * 1.6) * 92}%`; }),
@@ -517,6 +597,6 @@ function conversation(root, who, chat) {
 export function approvalCard(item, away = false) {
   const answer = value => run("approval.answer", { id: item.id, answer: value });
   const owner = bot(item.bot_id);
-  return h("div", { class: `approval ${item.money ? "money" : ""}` }, h("div", { class: "row" }, icon(item.money ? "warn" : "shield"), h("div", { class: "grow" }, h("b", {}, `${item.bot} asks: ${item.group_name}`), h("p", {}, item.summary)), away && face(owner, 30)), item.detail && h("pre", {}, item.detail),
+  return h("div", { class: `approval ${item.money ? "money" : ""}` }, h("div", { class: "row" }, icon(item.money ? "warn" : "shield"), h("div", { class: "grow" }, h("b", {}, `${item.bot} asks: ${item.group_name}`), h("p", {}, item.summary)), away && face(owner, 30)), item.detail && (item.diff ? diffText(item.detail) : h("pre", {}, item.detail)),
     h("div", { class: "row wrap" }, button("Allow once", { kind: "main tiny", click: () => answer("once") }), !item.money && !item.forced && button("Allow in this chat", { kind: "tiny", click: () => answer("chat") }), !item.money && !item.forced && button("Always allow", { kind: "tiny", click: () => answer("always") }), button("No", { kind: "tiny danger", click: () => answer("deny") }), away && button("Open chat", { kind: "tiny plain", click: () => go(`/chat/${item.chat_id}`) })));
 }

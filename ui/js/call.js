@@ -1,7 +1,7 @@
 import { S, on, api, run, h, fill, icon, button, iconButton, face, toast, dialog, menu, bot, go, rgb, bytes } from "./core.js";
 
 const VERTEX = "attribute vec2 p;varying vec2 v;void main(){v=p;gl_Position=vec4(p,0.,1.);}";
-const FRAGMENT = `precision highp float;varying vec2 v;uniform float t,level,mood,dark;uniform vec3 accent,ink;uniform vec2 shape;
+const FRAGMENT = `precision highp float;varying vec2 v;uniform float t,level,mood;uniform vec3 accent,ink;uniform vec2 shape;
 float hash(vec3 p){p=fract(p*.3183099+.1);p*=17.;return fract(p.x*p.y*p.z*(p.x+p.y+p.z));}
 float noise(vec3 x){vec3 i=floor(x),f=fract(x);f=f*f*(3.-2.*f);return mix(mix(mix(hash(i),hash(i+vec3(1,0,0)),f.x),mix(hash(i+vec3(0,1,0)),hash(i+vec3(1,1,0)),f.x),f.y),mix(mix(hash(i+vec3(0,0,1)),hash(i+vec3(1,0,1)),f.x),mix(hash(i+vec3(0,1,1)),hash(i+vec3(1,1,1)),f.x),f.y),f.z);}
 mat3 turn(float a,float b){float c=cos(a),s=sin(a),d=cos(b),e=sin(b);return mat3(c,0,-s,0,1,0,s,0,c)*mat3(1,0,0,0,d,e,0,-e,d);}
@@ -25,14 +25,14 @@ void main(){vec2 q=v*vec2(max(1.,shape.x/shape.y),max(1.,shape.y/shape.x))*1.28;
  float glitch=step(.985,hash(vec3(floor(q.y*26.),floor(t*9.),2.)))*.025*(.4+level*2.);q.x+=glitch;
  vec4 front=layer(q,1.,.72,.24+mood*.42),back=layer(q,-1.,.72,.24+mood*.42);
  float r=length(q);float a=atan(q.y,q.x);
- float ring=0.;for(int i=0;i<3;i++){float k=float(i);vec2 e=turn(0.,0.)[0].xy*0.+q;float c=cos(.5+k*1.05+t*.07),s=sin(.5+k*1.05+t*.07);e=vec2(c*q.x+s*q.y,-s*q.x+c*q.y);e.y*=3.1+k*.7;float d=abs(length(e)-(.93+k*.05+level*.07));float w=1.-smoothstep(.003,.012+fwidth(d)*1.4,d);float head=fract(atan(e.y,e.x)/6.28318-t*(.09+k*.05+mood*.1));float hide=r<.72&&e.y>0.?.12:1.;ring+=w*(.13+.87*pow(head,7.))*hide;}
+ float ring=0.;for(int i=0;i<3;i++){float k=float(i);float c=cos(.5+k*1.05+t*.07),s=sin(.5+k*1.05+t*.07);vec2 e=vec2(c*q.x+s*q.y,-s*q.x+c*q.y);e.y*=3.1+k*.7;float d=abs(length(e)-(.93+k*.05+level*.07));float w=1.-smoothstep(.003,.012+fwidth(d)*1.4,d);float head=fract(atan(e.y,e.x)/6.28318-t*(.09+k*.05+mood*.1));float hide=r<.72&&e.y>0.?.12:1.;ring+=w*(.13+.87*pow(head,7.))*hide;}
  float halo=smoothstep(1.2,.72,r)*(1.-step(r,.7))*(.05+level*.22);
  float body=front.x+back.x*.7+ring+halo;
  vec3 tone=mix(accent,ink,clamp(front.x*.32+front.y*.12+ring*.2,0.,.62));
  float alpha=clamp(body,0.,1.)+front.w*.07;
  gl_FragColor=vec4(tone*alpha,alpha);}`;
 
-export function orb(canvas) {
+function orb(canvas) {
   let level = 0, wanted = 0, mood = 0, aim = 0, frame = 0, live = true, time = 0, last = performance.now();
   const gl = canvas.getContext("webgl", { alpha: true, premultipliedAlpha: true, antialias: false });
   let paint;

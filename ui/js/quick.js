@@ -1,19 +1,19 @@
 import { S, on, fire, api, h, fill, icon, iconButton, button, face, orbit, bot } from "./core.js";
-import { markdown } from "./markdown.js";
+import { markdown, copyText } from "./markdown.js";
 import { theme } from "./theme.js";
 
 const root = document.getElementById("quick");
 const WORDS = { connecting: "One moment", listening: "Listening", thinking: "Thinking", speaking: "Speaking" };
-let who = null, chat = "", look = false, talking = false, recording = false, busy = false, text = "", frame = 0, asked = "";
+let who = null, chat = "", look = false, talking = false, recording = false, busy = false, text = "", frame = 0, asked = "", spoken = false, tall = 0;
 
-const input = h("input", { type: "text", autocomplete: "off", spellcheck: "false", "aria-label": "Ask your bot" });
+const input = h("input", { type: "text", autocomplete: "off", spellcheck: "false", "aria-label": "Ask your bot", oninput: () => { if (spoken && !input.value) { spoken = false; draw(); } } });
 const names = h("select", { title: "Choose the bot", "aria-label": "Bot", onchange: () => { choose(names.value); input.focus(); } }), portrait = h("span"), chooser = h("label", { class: "quick-who" }, portrait, names);
 const eye = iconButton("eye", "Let it look at your screen", () => { look = !look; draw(); input.focus(); });
 const micro = iconButton("mic", "Speak instead of typing", dictate);
 const send = iconButton("send", "Ask", submit);
 const bar = h("form", { class: "quick-line", onsubmit: event => { event.preventDefault(); submit(); } }, chooser, input, eye, micro, send);
 const question = h("p", { class: "quick-asked cut" }), status = h("div", { class: "quick-state small soft" }), answer = h("div", { class: "quick-answer text" }), problem = h("p", { class: "quick-problem bad small" });
-const foot = h("div", { class: "quick-foot row" }, h("span", { class: "small faint grow" }), button("Stop", { kind: "tiny", icon: "stop", click: () => api(talking ? "call.end" : "chat.stop", talking ? {} : { chat_id: chat }).catch(show) }), button("Open in ATLAS", { kind: "tiny", icon: "chat", click: () => api("quick.show", { chat_id: chat }).catch(show) }));
+const foot = h("div", { class: "quick-foot row" }, h("span", { class: "small faint grow" }), button("Stop", { kind: "tiny", icon: "stop", click: () => api(talking ? "call.end" : "chat.stop", talking ? {} : { chat_id: chat }).catch(show) }), button("Copy", { kind: "tiny", icon: "copy", click: () => { copyText(chosen()); fill(status, h("span", {}, "Copied")); draw(); } }), button("Insert", { kind: "tiny", icon: "edit", title: "Write this into the app you came from", click: put }), button("Open in ATLAS", { kind: "tiny", icon: "chat", click: () => api("quick.show", { chat_id: chat }).catch(show) }));
 const box = h("section", { class: "quick-box" }, bar, question, status, answer, problem, foot);
 root.append(box);
 
@@ -41,10 +41,16 @@ function draw() {
   status.hidden = !status.childNodes.length;
   answer.hidden = !text;
   problem.hidden = !problem.textContent;
-  foot.hidden = !(busy || text || talking);
-  foot.children[0].textContent = talking ? "Esc hangs up." : busy ? "Esc closes this. Your bot goes on working." : "Esc closes this.";
+  const ready = !busy && !talking && !recording && Boolean(text || spoken);
+  foot.hidden = !(busy || text || talking || spoken);
+  foot.children[0].textContent = talking ? "Esc hangs up." : busy ? "Esc closes this. Your bot goes on working." : spoken && !text ? "Enter asks your bot." : "Esc closes this.";
   foot.children[1].hidden = !busy && !talking;
-  requestAnimationFrame(() => api("quick.size", { height: Math.ceil(box.getBoundingClientRect().height) + 36 }).catch(() => {}));
+  foot.children[2].hidden = foot.children[3].hidden = !ready;
+  foot.children[4].hidden = !chat;
+  requestAnimationFrame(() => {
+    const height = Math.ceil(box.getBoundingClientRect().height) + 36;
+    if (height !== tall) api("quick.size", { height: tall = height }).catch(() => {});
+  });
 }
 
 function state(words) {
@@ -62,9 +68,23 @@ function write(done) {
   });
 }
 
+const chosen = () => (text ? answer.innerText : input.value).trim();
+
+async function put() {
+  const taken = chosen();
+  if (!S.settings.desktop) {
+    copyText(taken);
+    return fill(status, h("span", {}, "Copied. Paste it with Ctrl + V. If you allow mouse and keyboard in the settings under Safety, ATLAS inserts it by itself.")), draw();
+  }
+  try {
+    await api("quick.put", { text: taken });
+    if (!text) { input.value = ""; spoken = false; }
+  } catch (error) { show(error); }
+}
+
 function clean() {
   text = asked = "";
-  busy = false;
+  busy = spoken = false;
   fill(answer);
   fill(status);
   problem.textContent = "";
@@ -83,7 +103,7 @@ async function dictate() {
     recording = false;
     draw();
     const words = await api("dictation.stop");
-    if (words) input.value = `${input.value} ${words}`.trim();
+    if (words) { input.value = `${input.value} ${words}`.trim(); spoken = true; }
     else problem.textContent = "Nothing was heard";
     draw();
     input.focus();

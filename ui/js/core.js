@@ -76,7 +76,7 @@ export function h(tag, props, ...children) {
   return node;
 }
 
-export function add(node, children) {
+function add(node, children) {
   for (const child of children.flat(Infinity)) {
     if (child === undefined || child === null || child === false) continue;
     node.append(child instanceof Node ? child : document.createTextNode(String(child)));
@@ -90,7 +90,7 @@ export function fill(node, ...children) {
 }
 
 const PATHS = {
-  undo: "M9 6L4.500 10.500 9 15M5 10.500h9a5 5 0 010 10h-3", teach: "M9 11V5.500a1.500 1.500 0 013 0V11M12 10.500V9a1.500 1.500 0 013 0v2M15 11a1.500 1.500 0 013 0v4a5.500 5.500 0 01-5.500 5.500c-2.500 0-3.700-1-5-3L5 14.500a1.500 1.500 0 012.500-1.700L9 14.500V11", bolt: "M13 3L5 14h6l-1 7 8-11h-6z", ear: "M7 10a5 5 0 0110 0c0 3.500-3.500 4-3.500 7a3 3 0 01-5.500 1.700M10 10.500a2 2 0 114 0c0 1.500-1.500 1.700-1.500 3",
+  undo: "M9 6L4.500 10.500 9 15M5 10.500h9a5 5 0 010 10h-3", branch: "M7 8a2 2 0 100-4 2 2 0 000 4zM7 20a2 2 0 100-4 2 2 0 000 4zM17 10a2 2 0 100-4 2 2 0 000 4zM7 8v8M17 10c0 4-10 2-10 6", teach: "M9 11V5.500a1.500 1.500 0 013 0V11M12 10.500V9a1.500 1.500 0 013 0v2M15 11a1.500 1.500 0 013 0v4a5.500 5.500 0 01-5.500 5.500c-2.500 0-3.700-1-5-3L5 14.500a1.500 1.500 0 012.500-1.700L9 14.500V11", bolt: "M13 3L5 14h6l-1 7 8-11h-6z", ear: "M7 10a5 5 0 0110 0c0 3.500-3.500 4-3.500 7a3 3 0 01-5.500 1.700M10 10.500a2 2 0 114 0c0 1.500-1.500 1.700-1.500 3",
   chat: "M4 5h16v11H9l-5 4z", tasks: "M4 6l1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17M12 6.5h8M12 12.5h8M12 18.5h8", brain: "M12 9.5a2.5 2.5 0 100 5 2.5 2.5 0 000-5zM3 12c0-2.8 4-5 9-5s9 2.200 9 5-4 5-9 5-9-2.200-9-5zM17.500 5.500v.01M6 18.500v.01",
   inbox: "M4 13l2.500-8h11L20 13v6H4zM4 13h5l1 2.500h4l1-2.500h5", hardware: "M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4", settings: "M4 7h9M17 7h3M4 17h3M11 17h9M15 4.800a2.200 2.200 0 100 4.400 2.200 2.200 0 000-4.400zM9 14.800a2.200 2.200 0 100 4.400 2.200 2.200 0 000-4.400z",
   models: "M12 3l8 4.500v9L12 21l-8-4.500v-9zM4 7.500l8 4.500 8-4.500M12 12v9", lab: "M9 3h6M10 3v6l-5 9a2 2 0 002 3h10a2 2 0 002-3l-5-9V3M7.500 15h9", plus: "M12 5v14M5 12h14", send: "M12 19V5M6 11l6-6 6 6", stop: "M7 7h10v10H7z", mic: "M12 4a3 3 0 013 3v4a3 3 0 01-6 0V7a3 3 0 013-3zM6 11a6 6 0 0012 0M12 17v3", micoff: "M9 5.500A3 3 0 0115 7v4M9 9v2a3 3 0 004.500 2.600M6 11a6 6 0 009.500 4.900M12 17v3M4 4l16 16",
@@ -260,6 +260,13 @@ export function menu(anchor, items) {
 export const bytes = value => value >= 1e9 ? `${(value / 1e9).toFixed(1)} GB` : value >= 1e6 ? `${Math.round(value / 1e6)} MB` : `${Math.max(1, Math.round(value / 1e3))} KB`;
 export const memory = value => `${(value / 2 ** 30).toFixed(1)} GB`;
 export const compact = value => value >= 1e6 ? `${(value / 1e6).toFixed(1)}M` : value >= 1e3 ? `${Math.round(value / 1e3)}k` : String(Math.round(value));
+export const energy = joules => { const value = joules / 3600; return value >= 1000 ? `${(value / 1000).toFixed(2)} kWh` : `${value.toFixed(value >= 100 ? 0 : value >= 1 ? 1 : 2)} Wh`; };
+export function cost(joules) {
+  const found = String(S.settings.power_price || "").match(/^\s*([^\d\s.,]*)\s*(\d+(?:[.,]\d+)?)\s*(.*?)\s*$/);
+  if (!found) return "";
+  const value = joules / 3.6e6 * Number(found[2].replace(",", ".")), text = value >= 0.01 || !value ? value.toFixed(2) : "0.01";
+  return `${value && value < 0.01 ? "less than " : ""}${found[1]}${text}${found[3] && ` ${found[3]}`}`;
+}
 export function ago(moment) {
   const seconds = Math.max(0, Date.now() / 1000 - moment);
   if (seconds < 50) return "just now";
@@ -272,7 +279,7 @@ export const clock = moment => new Date(moment * 1000).toLocaleTimeString([], { 
 export const when = moment => new Date(moment * 1000).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 export const bot = id => S.bots.find(item => item.id === id);
 export const chatOf = id => S.chats.find(item => item.id === id);
-export const modelOf = id => S.models.find(item => item.id === id);
+const modelOf = id => S.models.find(item => item.id === id);
 export const colour = name => getComputedStyle(document.documentElement).getPropertyValue(`--${name}`).trim();
 export function rgb(name) {
   const value = document.createElement("canvas").getContext("2d");

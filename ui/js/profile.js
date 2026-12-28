@@ -124,11 +124,11 @@ export function profileView(root, id, tab = "about", extra) {
   }
 
   function apps() {
+    const search = h("input", { type: "search", placeholder: "Search apps", "aria-label": "Search apps" });
     const draw = () => {
-      const current = bot(id);
+      const current = bot(id), typing = document.activeElement === search;
       if (!current) return;
       const linked = current.apps || [];
-      const search = h("input", { type: "search", placeholder: "Search apps", "aria-label": "Search apps" });
       const listing = h("div", { class: "stack", style: "gap:22px" });
       const show = () => {
         const text = search.value.trim().toLowerCase();
@@ -140,6 +140,7 @@ export function profileView(root, id, tab = "about", extra) {
       search.oninput = show;
       show();
       fill(body, h("div", { class: "stack", style: "gap:22px" }, linked.length > 0 && h("section", {}, h("h3", { class: "group-name" }, "Connected"), h("div", { class: "list" }, linked.map(item => h("div", { class: "item" }, appIcon(item.app, item.name), h("div", { class: "grow" }, h("b", {}, item.name), h("p", { class: "small" }, item.who ? `as ${item.who}` : item.about || item.group)), button("Disconnect", { kind: "tiny plain danger", click: async () => { if (await ask(`Disconnect ${item.name}`, "The saved access is deleted from this computer.", "Disconnect", "danger")) run("app.remove", { bot_id: id, id: item.id }); } }))))), search, listing));
+      if (typing) search.focus();
     };
     draw();
     stops.push(on("bots", draw));
@@ -224,12 +225,12 @@ export function profileView(root, id, tab = "about", extra) {
   }
 }
 
-export async function joinNotes(own, name) {
+async function joinNotes(own, name) {
   if (!await ask("Add the notes of this chat", `${own.notes} note${own.notes === 1 ? "" : "s"} from "${own.title}" move into the Second Brain that all chats of ${name} with memory use. A backup is made first.`, "Add")) return false;
   return await run("brain.join", { chat_id: own.chat_id }, "The notes were added") !== undefined;
 }
 
-export function routineDialog(id, item) {
+function routineDialog(id, item) {
   const plan = item?.plan || { kind: "daily", time: "08:00" };
   const title = h("input", { type: "text", value: item?.title || "", placeholder: "Morning news" }), text = h("textarea", { rows: 4, placeholder: "Look up the three most important science stories and send me a short summary on Telegram." });
   text.value = item?.instructions || "";

@@ -1,4 +1,4 @@
-import { appIcon, S, on, api, run, h, fill, icon, button, iconButton, face, toast, dialog, field, ago, memory, bytes, bot, chatOf, go } from "./core.js";
+import { appIcon, S, on, api, run, h, fill, icon, button, iconButton, face, toast, dialog, field, ago, memory, bytes, cost, bot, chatOf, go } from "./core.js";
 import { brainView } from "./brain.js";
 import { reachable } from "./profile.js";
 
@@ -76,7 +76,7 @@ export function inboxView(root) {
   return () => stops.forEach(stop => stop());
 }
 
-function track(title, unit) {
+function track(title) {
   const past = [];
   const now = h("span", { class: "figure num" }), about = h("p", { class: "small soft" });
   const area = h("div", { class: "track" });
@@ -124,12 +124,14 @@ export function hardwareView(root) {
       const now = await api("hardware");
       system.textContent = `${now.cpu}, ${now.cores} cores, ${memory(now.memory.total)} memory${now.gpus.length ? `, ${now.gpus.map(gpu => gpu.name).join(", ")}` : ""}`;
       add("cpu", "Processor", now.busy, `${Math.round(now.busy)} %`, `${now.threads} threads${now.heat ? `, ${now.heat} °C` : ""}`);
-      add("ram", "Memory (RAM)", now.memory.used / now.memory.total * 100, memory(now.memory.used), `of ${memory(now.memory.total)}${now.engine_memory ? `, the model uses ${memory(now.engine_memory)}` : ""}`);
+      add("ram", "Memory (RAM)", now.memory.used / now.memory.total * 100, memory(now.memory.used), `of ${memory(now.memory.total)}${now.engine_memory ? `, the model uses ${memory(now.engine_memory)}${now.engine_ready > 1e9 ? ` and keeps ${memory(now.engine_ready)} ready` : ""}` : ""}`);
       now.gpus.forEach((gpu, place) => {
         const name = now.gpus.length > 1 ? ` ${place + 1}` : "";
         if (gpu.busy !== null) add(`gpu${place}`, `Graphics card${name}`, gpu.busy, `${gpu.busy} %`, `${gpu.name}${gpu.heat ? `, ${gpu.heat} °C` : ""}${gpu.watts ? `, ${Math.round(gpu.watts)} W` : ""}`);
         add(`vram${place}`, gpu.shared ? `Shared graphics memory${name}` : `Graphics memory (VRAM)${name}`, gpu.used / gpu.total * 100, memory(gpu.used), `of ${memory(gpu.total)}`);
       });
+      const use = now.power, watts = use.graphics + use.processor, price = cost(watts * 3600);
+      add("power", "Electricity", watts / use.limit * 100, `${Math.round(watts)} W`, [use.both ? "graphics and processor" : [use.graphics > 0 && `graphics card ${Math.round(use.graphics)} W`, `processor ${use.exact ? "" : "about "}${Math.round(use.processor)} W`].filter(Boolean).join(", "), price && `${price} an hour`].filter(Boolean).join(", "));
       const model = S.models.find(item => item.id === now.engine.model), plan = now.engine.plan, on = now.engine.state === "ready" || now.engine.state === "on" || now.engine.model && now.engine.state !== "off";
       fill(engine, h("section", {}, h("h3", { class: "group-name" }, "How the work is shared"), h("div", { class: "list" }, h("div", { class: "item" }, icon("models"), h("div", { class: "grow" }, h("b", {}, on && model ? model.name : "No model is loaded"), h("p", { class: "small" }, on && now.engine.summary ? now.engine.summary : "ATLAS loads the model with your next message and frees the memory again after a while.")), now.engine.speed > 0 && on && h("span", { class: "tag num" }, `${now.engine.speed} tokens/s`), on && model && button("Free memory", { kind: "tiny", click: async () => { const done = await run("model.unload"); if (done === false) toast("The model is working at the moment"); } })),
         on && plan && h("div", { class: "item" }, h("div", { class: "split grow" }, h("div", { style: `flex:${Math.max(1, plan.vram || 0)}`, class: plan.vram ? "" : "none" }, h("i", { class: "one" }), h("span", { class: "small" }, `Graphics card ${bytes(plan.vram || 0)}`)), h("div", { style: `flex:${Math.max(1, plan.ram || 0)}`, class: plan.ram > 5e7 ? "" : "none" }, h("i", { class: "two" }), h("span", { class: "small" }, `Memory ${bytes(plan.ram || 0)}`)))),

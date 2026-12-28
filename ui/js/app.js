@@ -1,4 +1,4 @@
-import { S, on, fire, api, run, h, fill, icon, logo, face, toast, dialog, button, bot, chatOf, go, set } from "./core.js";
+import { S, on, fire, api, run, h, fill, icon, logo, face, toast, dialog, ask, button, bot, chatOf, go, set } from "./core.js";
 import { theme } from "./theme.js";
 import { lessonCard } from "./teach.js";
 import { chatView, approvalCard } from "./chat.js";
@@ -21,7 +21,13 @@ function navigation() {
   fill(side, h("button", { type: "button", class: "brand", title: S.settings.sidebar === false ? "Expand" : "Minimise", "aria-expanded": String(S.settings.sidebar !== false), onclick: () => set({ sidebar: S.settings.sidebar === false }) }, logo(), h("b", {}, "ATLAS")),
     NAV.filter(entry => entry[0] !== "lab" || S.settings.lab).map(entry => item(entry, entry[0] === "tasks" && (waiting ? h("span", { class: "badge" }, waiting) : active ? h("span", { class: "badge quiet" }, active) : null) || entry[0] === "models" && [...S.jobs.values()].some(job => job.state === "running") && h("span", { class: "dot live right" }))), h("span", { class: "grow" }),
     S.online === false && h("a", { class: "nav offline", href: "#/settings/internet", title: "This computer is offline. See what still works" }, icon("offline"), h("span", {}, "Offline")),
+    S.newer && h("button", { type: "button", class: "nav fresh", title: `ATLAS ${S.newer} is installed. Restart to use it`, onclick: restart }, icon("refresh"), h("span", {}, "Restart to update")),
     h("a", { class: `nav ${now === "settings" ? "on" : ""}`, href: "#/settings", title: "Settings" }, S.settings.user_avatar ? face({ name: S.settings.user_name || "You", avatar: S.settings.user_avatar, colour: "slate" }, 24) : icon("settings"), h("span", {}, "Settings"), S.updates > 0 && h("span", { class: "dot warn right", title: "Updates are waiting in the settings" })));
+}
+
+async function restart() {
+  if (S.runs.size && !await ask("Restart ATLAS", "Bots are still working. Their progress is saved and you can press Resume in the Tasks panel later.", "Restart")) return;
+  run("window.restart");
 }
 
 function show() {
@@ -82,6 +88,7 @@ function receive(event) {
   if (type === "job") { S.jobs.set(event.job.key, event.job); navigation(); if (event.job.state === "failed") toast(`${event.job.label}: ${event.job.error}`, "error", { name: "Try again", run: () => run("job.again", { key: event.job.key }) }); if (event.job.state === "done") toast(`${event.job.label} is ready`); }
   if (type === "job_gone") { S.jobs.delete(event.key); return fire("job", { job: { key: event.key, state: "gone" } }); }
   if (type === "online") { S.online = event.online; navigation(); }
+  if (type === "newer") { S.newer = event.version; navigation(); }
   if (type === "bridge") S.bridge = event.on;
   if (type === "teach") { S.teach = event.lesson; lessonCard(); }
   if (type === "engine") S.engine = event.engine;

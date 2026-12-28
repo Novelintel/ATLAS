@@ -2,7 +2,7 @@ import { S, on, api, run, set, chooseFile, upload, h, fill, icon, button, iconBu
 import { markdown } from "./markdown.js";
 import { nebula } from "./nebula.js";
 import { TONES, mix, board, related } from "./sky.js";
-
+import { addSkill, skillTools } from "./skills.js";
 
 export function brainView(root, key, compactHead = false) {
   let data = { notes: [], sections: [] }, matches = null, chosen = null, drawing = null, view = S.settings.brain_view || "nebula", timer;
@@ -60,7 +60,7 @@ export function brainView(root, key, compactHead = false) {
     box.classList.toggle("reading", !!chosen);
     if (!chosen) return fill(reader);
     fill(reader, h("header", { class: "row" }, h("span", { class: "tag" }, chosen.section), h("span", { class: "grow" }), data.editable !== false && iconButton("edit", "Edit", () => edit(chosen)), data.editable !== false && iconButton("trash", "Delete", async () => { if (await ask("Delete note", `"${chosen.title}" is removed from this Second Brain.`, "Delete", "danger")) { await run("brain.delete", { key, id: chosen.id }); chosen = null; load(); } }), iconButton("close", "Close", () => pick(null))),
-      h("h2", {}, chosen.title), h("small", { class: "faint" }, `Changed ${when(chosen.updated)}${chosen.by === "user" ? " by you" : data.lab && chosen.by ? ` by ${chosen.by}` : ""}`), shot(chosen) && h("img", { class: "note-picture", src: shot(chosen), alt: chosen.title }), h("div", { class: "text" }, markdown(chosen.body)));
+      h("h2", {}, chosen.title), h("small", { class: "faint" }, `Changed ${when(chosen.updated)}${chosen.by === "user" ? " by you" : data.lab && chosen.by ? ` by ${chosen.by}` : ""}`), shot(chosen) && h("img", { class: "note-picture", src: shot(chosen), alt: chosen.title }), !data.lab && chosen.section === "Skills" && skillTools(key, chosen, load), h("div", { class: "text" }, markdown(chosen.body)));
   }
 
   const shot = note => note?.picture ? `/media?path=${encodeURIComponent(note.picture)}` : "";
@@ -97,6 +97,7 @@ export function brainView(root, key, compactHead = false) {
     menu(event.currentTarget, [
       { name: "Export", icon: "download", about: "Save all notes in one file", run: async () => { const result = await run("brain.export", { key }); if (result) toast(`Saved as ${result.path}`, "", { name: "Show", run: () => run("open", { path: result.path, folder: true }) }); } },
       data.editable !== false && { name: "Import", icon: "upload", about: "Add notes from a file", run: bring },
+      !data.lab && { name: "Add a skill", icon: "bolt", about: "Ready-made instructions from GitHub or a file", run: () => addSkill(key, load) },
       ...(data.lab ? [] : [
       { name: "Backup now", icon: "archive", run: () => run("brain.backup", { key }, "Backup saved") },
       { name: "Restore a backup", icon: "refresh", run: restore }, "-",

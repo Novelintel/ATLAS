@@ -81,6 +81,7 @@ The names for Void and Gentoo were compared with their package lists, but not in
 | PipeWire tools or `parec` and `pacat` from PulseAudio | dictation and calls |
 | Opus | calls in Discord voice channels |
 | Poppler tools | reading PDF files |
+| LibreOffice, optional | exact previews of documents and reading old Office files such as `.doc` |
 | xdg-utils | opening links and files |
 | `libssl.so.3` from OpenSSL 3 | the engine |
 
@@ -98,11 +99,12 @@ The first model also downloads the engine, up to about 1 GB. Speech is a separat
 
 ## Differences between systems
 
-- **Desktop control** works in every X11 session, and on Wayland where the desktop offers the RemoteDesktop portal, for example GNOME and KDE Plasma. On other Wayland desktops bots still use files, terminal, their browser and connected apps
+- **Desktop control** works in every X11 session, for example Cinnamon, XFCE and MATE, and on Wayland with GNOME, KDE Plasma, Budgie, Sway and Hyprland. On other Wayland desktops bots still use files, terminal, their browser and connected apps
+- **Permission for desktop control:** GNOME and KDE Plasma ask you once in a window of their own. The other desktops have no such question, so there only the switch in ATLAS and the permissions of each bot decide
 - **NVIDIA with CUDA** and **pictures and videos** need glibc 2.38 or newer, for example Ubuntu 24.04 or Debian 13. On older systems ATLAS uses Vulkan or the processor for chat
 - **Systems without glibc**, such as Alpine, have no ready-made engine. ATLAS builds it once, which takes some minutes. Speech is not available there
 - **Sound** works with PipeWire, PulseAudio and, without the choice of devices, plain ALSA
-- **The shortcut of the quick bar** is set up by ATLAS on GNOME and desktops based on it. On other desktops Settings, Quick access shows a command, which you add in the keyboard settings
+- **The shortcut of the quick bar** is set up by ATLAS on GNOME, KDE Plasma, Cinnamon, Budgie, Sway, Hyprland and in every X11 session. Elsewhere Settings, Quick access shows a command, which you add in the keyboard settings
 - **Fedora Silverblue** and similar systems need a restart after the installer
 
 ## Where things are
@@ -119,7 +121,7 @@ The program folder never contains personal data. To back up everything, close AT
 ## Move or update
 
 - **Moved the folder?** Run `sh install.sh` again. The launcher also looks in your home, Documents, Downloads and Desktop folders
-- **Update ATLAS:** replace the folder or run `git pull`, then start ATLAS again. Your data stays
+- **Update ATLAS:** replace the folder or run `git pull`. Your data stays. If ATLAS is still open, press **Restart to update** at the bottom left. In the background it restarts by itself as soon as no bot is working
 - **Update models and the engine:** open Models and press Check for updates
 
 ## Remove
@@ -150,7 +152,7 @@ This writes `ATLAS.deb` and `ATLAS.run` into the folder `ATLAS-release` next to 
 
 **An NVIDIA card is not used.** Check that `nvidia-smi` works in a terminal. If not, install the driver of your distribution and restart.
 
-**The bot cannot control the desktop.** On Wayland your desktop asks once whether ATLAS may see and control the screen. Confirm it and choose the whole screen. If the bot does not find the buttons of an app that was already open, restart that app.
+**The bot cannot control the desktop.** GNOME and KDE Plasma ask once whether ATLAS may see and control the screen. Confirm it and choose the whole screen. If the bot does not find the buttons of an app that was already open, restart that app.
 
 **A new engine version causes trouble.** Models, Engine has the button Back to the tested version.
 

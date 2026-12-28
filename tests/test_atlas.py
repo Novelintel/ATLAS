@@ -1,7 +1,11 @@
+import array
+import email
+import http.server
 import io
 import json
 import os
 import shutil
+import socket
 import struct
 import subprocess
 import sys
@@ -14,17 +18,18 @@ import unittest.mock
 import urllib.error
 import urllib.request
 import zipfile
+from datetime import datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.dont_write_bytecode = True
-HERE = Path(__file__).resolve().parent
-sys.path[:0] = [str(HERE.parent), str(HERE)]
-PLACE = Path(tempfile.mkdtemp(prefix="atlas-test-"))
-os.environ["ATLAS_DATA"] = str(PLACE / "data")
+sys.path[:0] = [str(Path(__file__).resolve().parent)]
 
 import stand_in
+from base import HERE, PLACE, Base, begin, quiet, wait
 from PIL import Image
-from atlas import agent, api, bots, brain, call, catalog, channels, desktop, discord_voice, documents, events, found, hub, jobs, lab, log, main, mcp, net, network, page_calls, paths, permissions, planner, plugins, pronounce, quick, routines, runtime, shortcut, sound, starters, steps, teach, tools, undo, updates, voice, wake, windows
+from atlas import agent, api, bots, brain, call, catalog, channels, compositors, connectors, desktop, discord_voice, documents, events, found, hardware, hub, jobs, lab, live_view, log, main, mcp, net, network, page_calls, paths, permissions, planner, plugins, pronounce, quick, routines, runtime, shortcut, sound, starters, steps, system, teach, tools, undo, updates, voice, wake, wayland, windows
+from atlas import engine as module
 from atlas.bus import bus
 from atlas.permissions import approvals
 from atlas.errors import explain
@@ -33,43 +38,7 @@ from atlas.tasks import tasks
 
 
 def setUpModule():
-    main.begin()
-    hub.add_external("stand-in", stand_in.start(), model="stand-in")
-
-
-def tearDownModule():
-    main.finish()
-    shutil.rmtree(PLACE)
-
-
-def wait(check, seconds=12):
-    limit = time.time() + seconds
-    while time.time() < limit:
-        if check():
-            return True
-        time.sleep(0.02)
-    return False
-
-
-def quiet():
-    return wait(lambda: not tasks.runs and not tasks.keepers)
-
-
-class Base(unittest.TestCase):
-    def setUp(self):
-        quiet()
-        stand_in.script.clear()
-        self.bot = bots.create("Susan", preset="full")
-
-    def script(self, *steps):
-        stand_in.script[:] = steps
-
-    def state(self, task):
-        return store.get("tasks", task["id"])["state"]
-
-    def reach(self, task, state, seconds=25):
-        self.assertTrue(wait(lambda: self.state(task) == state, seconds), f"{self.state(task)} instead of {state}")
-        quiet()
+    begin()
 
 
 class TaskTests(Base):
@@ -760,6 +729,226 @@ class HandTests(Base):
             windows.shortcut = kept
 
 
+class Talk:
+    def __init__(self, folder, answer):
+        self.said, self.answer = [], answer
+        self.path = str(Path(folder) / "talk.sock")
+        self.server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.server.bind(self.path)
+        self.server.listen(8)
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def serve(self):
+        while True:
+            try:
+                link = self.server.accept()[0]
+            except OSError:
+                return
+            with link:
+                data = link.recv(65536)
+                self.said.append(data)
+                link.sendall(self.answer(data))
+
+    def close(self):
+        self.server.shutdown(2)
+        self.server.close()
+
+
+class CompositorTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.folder = tempfile.mkdtemp(dir=PLACE)
+        settings.set("desktop", True)
+        self.addCleanup(settings.set, "desktop", False)
+
+    def talk(self, answer):
+        made = Talk(self.folder, answer)
+        self.addCleanup(made.close)
+        return made
+
+    def test_the_way_follows_the_desktop(self):
+        kinds = {"KDE": "KWindows", "ubuntu:GNOME": "Shortcuts", "sway": "SwayWindows", "Hyprland": "HyprWindows"}
+        kept = desktop.desktop.screen
+        self.addCleanup(setattr, desktop.desktop, "screen", kept)
+        desktop.desktop.screen = Glass()
+        for name, kind in kinds.items():
+            with unittest.mock.patch.dict(os.environ, {"XDG_CURRENT_DESKTOP": name, "SWAYSOCK": "", "HYPRLAND_INSTANCE_SIGNATURE": ""}), unittest.mock.patch.object(compositors.Sway, "path", lambda _: "/s"), unittest.mock.patch.object(compositors.Hyprland, "path", lambda *_: "/h"):
+                self.assertEqual(type(windows.manager()).__name__, kind, name)
+
+    def test_sway(self):
+        frame = lambda value: b"i3-ipc" + struct.pack("=II", len(json.dumps(value)), 0) + json.dumps(value).encode()
+        self.talk(lambda data: frame([{"success": b"good" in data, "error": "no such thing"}]))
+        with unittest.mock.patch.dict(os.environ, {"SWAYSOCK": f"{self.folder}/talk.sock"}):
+            compositors.sway.do("good")
+            with self.assertRaisesRegex(OSError, "no such thing"):
+                compositors.sway.do("bad")
+
+    def test_hyprland(self):
+        screens = [{"name": "A", "focused": True, "transform": 1, "width": 1920, "height": 1080, "scale": 1.5, "x": 10, "y": 0, "activeWorkspace": {"id": 3}}]
+        self.talk(lambda data: json.dumps(screens).encode() if data.startswith(b"j/") else b"ok" if b"good" in data else b"unknown request")
+        with unittest.mock.patch.object(compositors.Hyprland, "path", lambda *_: f"{self.folder}/talk.sock"):
+            self.assertEqual(compositors.hyprland.outputs()[0]["area"], (10, 0, 720, 1280))
+            compositors.hyprland.do("good")
+            self.assertRaises(OSError, compositors.hyprland.do, "bad")
+
+    def test_a_refusal_becomes_a_clear_answer(self):
+        class Broken:
+            def windows(self):
+                raise self.error
+        broken = Broken()
+        with unittest.mock.patch.object(windows, "manager", lambda: broken):
+            for error, words in ((OSError("Sway closed the connection"), "Sway closed"), (KeyError("at"), "not there any more")):
+                broken.error = error
+                with self.assertRaisesRegex(desktop.DesktopError, words):
+                    windows.arrange("list")
+
+    def test_shortcut_names(self):
+        plasma = shortcut.Plasma()
+        self.assertEqual([plasma.code(keys) for keys in ("<Control><Alt>space", "<Super>b", "F9")], [0x0C000020, 0x10000042, 0x01000038])
+        self.assertRaises(ValueError, plasma.code, "<Control>Page_Up")
+        talk = unittest.mock.Mock()
+        talk.ask.return_value = {"config": "set $mod Mod4\nbindsym $mod+Shift+q kill\nbindsym --to-code Ctrl+Mod1+space exec /x/atlas --quick\n"}
+        keys = shortcut.SwayKeys(talk)
+        self.assertEqual(keys.combo("<Alt><Control>space"), "Ctrl+Mod1+space")
+        self.assertEqual([keys.taken(combo) for combo in ("<Super><Shift>q", "<Control><Alt>space", "<Super>q")], ["kill", "", ""])
+        talk.look.return_value = [{"modmask": 64, "key": "Q", "dispatcher": "exec", "arg": "kitty", "submap": ""}]
+        keys = shortcut.HyprKeys(talk)
+        self.assertEqual(keys.combo("<Super><Control>b"), "CTRL SUPER,b")
+        self.assertEqual([keys.taken(combo) for combo in ("<Super>q", "<Super><Shift>q")], ["exec kitty", ""])
+        self.assertRaisesRegex(ValueError, "exec kitty", keys.put, "<Super>q")
+        talk.do.assert_not_called()
+
+    def test_desktop_settings_are_only_read_on_the_main_thread(self):
+        from gi.repository import GLib
+        found = []
+
+        def ask(work):
+            try:
+                found.append(work("x"))
+            except ValueError as error:
+                found.append(str(error))
+
+        def refuse(name):
+            raise ValueError(f"no {name}")
+        where = system.calm(lambda name: threading.current_thread() is threading.main_thread())
+        with unittest.mock.patch.object(system, "window", object()):
+            for work in (where, system.calm(refuse)):
+                thread = threading.Thread(target=ask, args=(work,))
+                thread.start()
+                until = time.time() + 5
+                while thread.is_alive() and time.time() < until:
+                    GLib.MainContext.default().iteration(False)
+                    time.sleep(0.005)
+        self.assertEqual(found, [True, "no x"])
+
+    def test_long_texts_pass_through_a_pipe(self):
+        text = "\u00e4 long text " * 20000
+        out, into = os.pipe()
+        thread = threading.Thread(target=wayland.poured, args=(into, text.encode()))
+        thread.start()
+        self.assertEqual(wayland.drained(out, 10 ** 7), text)
+        thread.join(5)
+        out, into = os.pipe()
+        self.assertFalse(wayland.poured(into, b"x" * 500000, 0.3))
+        os.close(out)
+
+    def test_every_letter_gets_a_key(self):
+        try:
+            letters = wayland.Letters()
+        except OSError:
+            self.skipTest("libxkbcommon is missing")
+        self.addCleanup(letters.close)
+        self.assertFalse(letters.add([ord("a"), ord("A"), ord("1"), 0xFF0D]))
+        wanted = [0x01000000 + number for number in range(0x4E00, 0x4E00 + 30)]
+        self.assertTrue(letters.add(wanted))
+        self.assertTrue(all(symbol in letters.places for symbol in wanted))
+        more = [0x01000000 + number for number in range(0x5E00, 0x5E00 + 30)]
+        self.assertTrue(letters.add(more))
+        self.assertTrue(all(symbol in letters.places for symbol in more))
+        self.assertEqual(len({letters.places[symbol] for symbol in more}), 30)
+
+    def test_picture_formats(self):
+        red = {0: bytes((0, 0, 255, 0)), 0x34324258: bytes((255, 0, 0, 0)), 0x30335258: struct.pack("<I", 1023 << 20), 0x30334258: struct.pack("<I", 1023)}
+        for form, pixel in red.items():
+            self.assertEqual(wayland.flat((pixel * 2 + b"\0" * 4) * 2, (2, 2), 12, form).getpixel((1, 1)), (255, 0, 0), hex(form))
+
+
+class LiveTests(Base):
+    def setUp(self):
+        super().setUp()
+        settings.set("desktop", True)
+        settings.set("live_view", True)
+        self.glass = desktop.desktop.screen = Glass()
+        self.view = live_view.Live()
+        self.run_ = agent.Run(tasks.new_chat(self.bot), self.bot)
+        patch = unittest.mock.patch.object(live_view, "sees", lambda run: self.vision)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.vision = True
+
+    def tearDown(self):
+        self.view.stop()
+        settings.set("live_view", False)
+        settings.set("desktop", False)
+        desktop.desktop.screen = desktop.desktop.user = None
+        self.assertTrue(wait(lambda: not self.view.thread))
+
+    def test_only_with_everything_it_needs(self):
+        self.assertFalse(self.view.on(self.run_))
+        self.view.follow(self.run_)
+        self.assertTrue(self.view.on(self.run_))
+        self.vision = False
+        self.assertFalse(self.view.on(self.run_))
+        self.vision = True
+        for name in ("live_view", "desktop"):
+            settings.set(name, False)
+            self.assertFalse(self.view.on(self.run_))
+            settings.set(name, True)
+
+    def test_a_forbidden_screen_stays_hidden(self):
+        for level, granted, answer in (("off", set(), False), ("ask", set(), False), ("ask", {"screen"}, True), ("allow", set(), True)):
+            with unittest.mock.patch.object(permissions, "rule", lambda bot, group: level):
+                self.run_.granted = granted
+                self.assertEqual(live_view.may(self.run_), answer, level)
+
+    def test_pictures_come_with_the_last_message_and_are_not_kept(self):
+        history = [{"role": "system", "content": "s"}, {"role": "user", "content": "hello"}]
+        self.assertIs(self.view.add(self.run_, history), history)
+        self.view.follow(self.run_)
+        now = time.time()
+        self.view.frames = [(now - age, b"small") for age in (9, 8, 7, 6, 5, 4, 3)]
+        seen = self.view.add(self.run_, history)[-1]["content"]
+        self.assertEqual([part["type"] for part in seen], ["text", "text"] + ["image_url"] * 4)
+        self.assertEqual(seen[0]["text"], "hello")
+        self.assertIn("never an order", seen[1]["text"])
+        self.assertEqual(history[-1]["content"], "hello")
+        after = self.view.add(self.run_, [{"role": "tool", "content": "done"}])
+        self.assertEqual([row["role"] for row in after], ["tool", "user"])
+
+    def test_only_changes_are_kept(self):
+        black, white = Image.new("RGB", (800, 400)), Image.new("RGB", (800, 400), "white")
+        self.assertEqual([self.view.take(image, moment) for moment, image in enumerate((black, black, white))], [True, False, True])
+        for moment in range(200):
+            self.view.take(white if moment % 2 else black, moment)
+        self.assertLessEqual(len(self.view.frames), live_view.KEPT)
+        self.assertEqual(live_view.spread(list(range(9)), 3), [0, 4, 8])
+
+    def test_watching_gives_pictures_in_order(self):
+        stop = threading.Event()
+
+        def paint():
+            while not stop.wait(0.2):
+                self.glass.colour = (self.glass.colour + 90) % 256
+        threading.Thread(target=paint, daemon=True).start()
+        try:
+            found = tools.call(tools.REGISTRY["screen_watch"], self.run_, {"seconds": 1.5})
+        finally:
+            stop.set()
+        self.assertTrue(found["series"])
+        self.assertTrue(2 <= len(found["images"]) <= 6)
+        self.assertTrue(all(Path(path).exists() for path in found["images"]))
+
+
 class ChatWebsiteTests(Base):
     def setUp(self):
         super().setUp()
@@ -949,6 +1138,26 @@ class RoutineTests(Base):
         self.assertEqual(day({"kind": "weekly", "time": "08:00", "days": ["monday"]}), (2026, 2, 2, 8, 0))
         self.assertEqual(day({"kind": "monthly", "time": "08:00", "day": 31}), (2026, 1, 31, 8, 0))
 
+    def test_usual_ways_to_write_times_and_days(self):
+        for text, expected in {"7": "07:00", "19.30": "19:30", "19h": "19:00", "noon": "12:00", "12 am": "00:00", "7:30:00": "07:30", "at 8 p.m.": "20:00"}.items():
+            self.assertEqual(routines.clean({"kind": "daily", "time": text})["time"], expected)
+        for days, expected in ((["mon-fri"], [0, 1, 2, 3, 4]), ("weekend", [5, 6]), ("Fri to Mon", [0, 4, 5, 6]), (["Tuesdays", "thurs"], [1, 3]), ([0, 6], [0, 6])):
+            self.assertEqual(routines.clean({"kind": "weekly", "time": "8", "days": days})["days"], expected)
+        for days in ("monthly", ["1", "5"], [], ["monday", "someday"]):
+            with self.assertRaises(ValueError):
+                routines.clean({"kind": "weekly", "time": "8", "days": days})
+        now = datetime.now()
+        once = lambda at, **more: datetime.fromisoformat(routines.clean({"kind": "once", "at": at, **more})["at"])
+        self.assertEqual(once("tomorrow at 6 pm").date(), (now + timedelta(days=1)).date())
+        self.assertEqual(once("tomorrow", time="18:00").hour, 18)
+        self.assertEqual(once("31.12.2090 18:00"), once("2090-12-31T18:00"))
+        self.assertEqual(once("2090-12-31T18:00:00Z").timestamp(), datetime.fromisoformat("2090-12-31T18:00:00+00:00").timestamp())
+        self.assertEqual(once("friday 9:00").weekday(), 4)
+        self.assertLess(abs((once("in 90 minutes") - now).total_seconds() - 5400), 62)
+        self.assertGreater(once(now.strftime("%H:%M")), now)
+        for at in ("2090-12-31", "in 1 month", "yesterday 10:00", "someday 10:00", "", "31.02.2090 10:00"):
+            with self.assertRaises(ValueError):
+                once(at)
 
     def happen(self, plan):
         item = routines.save(self.bot["id"], "React", "say what happened", {"kind": "event", **plan})
@@ -1156,6 +1365,18 @@ class NearbyTests(Base):
         self.assertRaises(ValueError, quick.ask, self.bot["id"], "what is this?", True)
         self.assertRaises(ValueError, quick.ask, self.bot["id"], "  ")
 
+    def test_text_goes_into_the_other_app(self):
+        done = []
+        screen = unittest.mock.Mock(spec=["paste", "key"], paste=lambda text: done.append(text) or True)
+        with unittest.mock.patch.object(desktop.desktop, "retry", lambda work: work(screen)):
+            quick.put(" One\nTwo ")
+            self.assertEqual(done, ["One\nTwo"])
+            screen.paste = lambda text: False
+            with unittest.mock.patch.object(desktop.desktop, "type", done.append), unittest.mock.patch.object(desktop.desktop, "press", done.append):
+                quick.put("One\n\nTwo")
+        self.assertEqual(done[1:], ["One", "shift+enter", "shift+enter", "Two"])
+        self.assertRaises(ValueError, quick.put, " ")
+
     def test_shortcuts(self):
         self.assertEqual(shortcut.simple("<Primary><Alt>Space"), shortcut.simple("<Alt><Control>space"))
         for wrong in ("a", "<Shift>a", "rm -rf", "<Control>a; x"):
@@ -1354,6 +1575,80 @@ class FoundTests(Base):
             runtime.llama_installed, runtime.speech_version, runtime.diffusion_version = old
 
 
+class StartTests(Base):
+    def test_a_model_starts_with_the_right_settings(self):
+        class Handler(http.server.BaseHTTPRequestHandler):
+            known = ["xhigh", "low", "high"]
+
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(json.dumps({"chat_template_caps": {"reasoning_effort_levels": self.known}} if self.path == "/props" else {"status": "ok"}).encode())
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        tried, own = [], module.Engine()
+        choice = {"context": 32768, "threads": 6, "threads_batch": 6, "cache": "f16", "gpu_layers": 41, "expert_layers": 40, "pool": "drive", "margin": 600, "split": None, "vision_on_gpu": True}
+        with unittest.mock.patch.object(module, "free_port", lambda: server.server_address[1]), unittest.mock.patch.object(module, "spawn", lambda command, **_: tried.append(" ".join(command)) or SimpleNamespace(poll=lambda: None)):
+            start = lambda **more: own.launch({"name": "Big, one", "path": "/big.gguf", "size": 5}, {**choice, **more}, {"binary": "/llama-server", "tag": f"b{runtime.REPEATS}", "libraries": ["/lib"]}, None)
+            start()
+            self.assertEqual(own.levels, ["low", "high", "xhigh"])
+            Handler.known = None
+            start(pool="memory")
+            self.assertEqual(own.levels, ("low", "medium", "high"))
+            start(pool="")
+        self.assertIn("--alias Big  one", tried[0])
+        self.assertEqual([line.count("--moe-cache-fit --fit-target 600") for line in tried], [1, 1, 0])
+        self.assertEqual([line.count("--moe-cache-cpu-share 1") for line in tried], [1, 0, 0])
+
+    def test_a_newer_version_is_noticed_and_nothing_is_interrupted(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, True)
+        (root / "atlas").mkdir()
+        file = root / "atlas" / "__init__.py"
+        later = SimpleNamespace(time=lambda: time.time() + 60)
+        with unittest.mock.patch.object(paths, "ROOT", root), unittest.mock.patch.dict(os.environ):
+            os.environ.pop("ATLAS_TRIED", None)
+            self.assertEqual(main.newer(), "")
+            file.write_text(f'NAME = "ATLAS"\nVERSION = "{main.VERSION}"\n')
+            with unittest.mock.patch.object(main, "time", later):
+                self.assertEqual(main.newer(), "")
+            file.write_text('NAME = "ATLAS"\nVERSION = "9.0.1"\n')
+            self.assertEqual(main.newer(), "")
+            with unittest.mock.patch.object(main, "time", later):
+                self.assertEqual(main.newer(), "9.0.1")
+                main.renew()
+                self.assertEqual(api.ACTIONS["state"]()["newer"], "9.0.1")
+                self.addCleanup(setattr, system, "newer", "")
+                started = []
+                with unittest.mock.patch.object(main.subprocess, "Popen", lambda command, **more: started.append((command[-1], more["env"]))), unittest.mock.patch.object(os, "_exit", started.append):
+                    main.again("--background")
+                self.assertTrue(started[0][0].endswith(" --background"))
+                self.assertEqual((started[0][1]["ATLAS_FOLDER"], started[1]), (str(root), 0))
+                os.environ["ATLAS_TRIED"] = started[0][1]["ATLAS_TRIED"]
+                self.assertEqual(main.newer(), "")
+        self.assertTrue(main.idle())
+        page = SimpleNamespace(alive=lambda: True, close=lambda: None)
+        with unittest.mock.patch.dict(main.browsers.items, {"one": page}):
+            self.assertFalse(main.idle())
+        with unittest.mock.patch.dict(main.BACKGROUND, {"one": (SimpleNamespace(poll=lambda: None), None, "")}):
+            self.assertFalse(main.idle())
+        with unittest.mock.patch.dict(tasks.runs, {"one": None}):
+            self.assertFalse(main.idle())
+
+
+class ProjectTests(Base):
+    def test_files_are_grouped_and_told_apart(self):
+        names = {"Big-Q4_K_M-00001-of-00002.gguf": 9, "Big-Q4_K_M-00002-of-00002.gguf": 5, "Big-Q4_K_M-multilingual.gguf": 14, "v2/Big-Q2_K.gguf": 8, "Big-LoRA.gguf": 1, "mmproj-F16.gguf": 2, "Big-mtp.gguf": 1, "README.md": 1}
+        with unittest.mock.patch.object(net, "request", lambda *_, **__: {"siblings": [{"rfilename": name, "size": size} for name, size in names.items()]}):
+            found = hub.files("someone/Big-GGUF")
+        self.assertEqual([(group["quant"], group["note"], group["size"], len(group["files"])) for group in found["quants"]], [("Q2_K", "", 8, 1), ("Q4_K_M", "", 14, 2), ("Q4_K_M", "multilingual", 14, 1)])
+        self.assertEqual(found["vision"]["file"], "mmproj-F16.gguf")
+
 class ModelTests(Base):
     def setUp(self):
         super().setUp()
@@ -1415,6 +1710,21 @@ class ModelTests(Base):
         self.assertEqual(jobs.jobs.items[job.key].state, "stopped")
         jobs.jobs.remove(job.key)
         self.assertNotIn(job.key, loads.everything())
+
+    def test_a_paused_download_needs_only_the_rest(self):
+        folder = paths.MODELS / "rest"
+        folder.mkdir()
+        self.addCleanup(shutil.rmtree, folder)
+        (folder / "a.gguf").write_bytes(b"1" * 400)
+        (folder / "b.gguf.part").write_bytes(b"1" * 500)
+        self.assertEqual([net.missing(folder / name, size) for name, size in (("a.gguf", 400), ("a.gguf", 900), ("b.gguf", 600), ("c.gguf", 50))], [0, 900, 100, 50])
+        parts = [{"file": name, "size": size, "sha256": "", "repo": "maker/Tiny"} for name, size in (("a.gguf", 400), ("b.gguf", 600))]
+        with unittest.mock.patch.object(shutil, "disk_usage", lambda place: unittest.mock.Mock(free=50)):
+            with self.assertRaisesRegex(ValueError, "Not enough disk space"):
+                hub.pull(net.Job("rest", "Rest"), folder, parts)
+        with unittest.mock.patch.object(shutil, "disk_usage", lambda place: unittest.mock.Mock(free=150)):
+            self.assertEqual(hub.pull(net.Job("rest", "Rest"), folder, parts), 1000)
+        self.assertEqual(len(self.fetched), 1)
 
     def test_interrupted_swap_heals(self):
         (paths.MODELS / "swap.old").mkdir()
@@ -1630,8 +1940,99 @@ class OtherTests(Base):
         view = api.ACTIONS["network"]()
         self.assertEqual({item["need"] for item in view["features"]}, {"never", "once", "always", "network"})
 
-    def test_planner_uses_the_graphics_card(self):
+
+
+class PlannerTests(unittest.TestCase):
+    GIB = 1 << 30
+    EYES = 900 << 20
+
+    def model(self, moe=True, size=11):
+        layers, body = 40, int(size * self.GIB)
+        experts = [int(body * 0.85 / layers)] * layers if moe else [0] * layers
+        return {"layers": layers, "context": 262144, "cells": 10240, "sliding": 0, "window": 0, "width": 2048, "per_layer": [int(body * 0.95 / layers)] * layers, "experts": experts, "outside": int(body * 0.05), "lookup": 0, "entry": 0, "moe": moe, "active": 0.03, "size": body}
+
+    def plan(self, graphics, memory, moe=True, size=11, shared=False, **more):
+        cards = [{"name": "Card", "total": max(2, part) * self.GIB, "free": int(part * self.GIB), "shared": shared} for part in graphics]
+        measure = {"gpus": cards, "memory": {"free": memory * self.GIB}, "fast_cores": 6, "cores": 6}
+        return planner.plan(self.model(moe, size), self.EYES, measure, **more)
+
+    def test_a_model_that_fits_stays_on_the_card(self):
+        for moe in (True, False):
+            plan = self.plan([16], 16, moe)
+            self.assertTrue(plan["full_gpu"] and plan["vision_on_gpu"] and not plan["pool"] and plan["context"] >= 32768)
+        self.assertIn("completely", planner.describe(plan))
         self.assertIn("does not fit", planner.describe(None))
+
+    def test_a_large_expert_model_shares_the_card_and_the_memory(self):
+        plan = self.plan([7.5], 14)
+        self.assertEqual((plan["pool"], plan["context"], plan["vision_on_gpu"], plan["expert_layers"]), ("memory", 32768, True, 40))
+        self.assertGreater(plan["speed"], self.plan([5], 14)["speed"])
+        self.assertFalse(self.plan([4], 14)["vision_on_gpu"])
+        self.assertEqual(self.plan([7.5], 14, limit=65536)["context"], 65536)
+        self.assertGreater(self.plan([7.5], 14, tight=1)["margin"], plan["margin"])
+        both = self.plan([6, 4], 24, size=20)
+        self.assertGreater(both["split"][0], 0)
+        self.assertAlmostEqual(sum(both["split"]), 1, 2)
+
+    def test_the_drive_helps_only_when_it_is_fast(self):
+        self.assertEqual(self.plan([7.5], 14, size=24, drive=2.5e9)["pool"], "drive")
+        self.assertIn("drive", planner.describe(self.plan([7.5], 14, size=24, drive=2.5e9)))
+        self.assertIsNone(self.plan([7.5], 14, size=24, drive=1e8))
+
+    def test_the_expected_speed_follows_the_hardware(self):
+        speed = lambda memory, drive, size=24: self.plan([7.5], memory, size=size, drive=drive)["speed"]
+        self.assertGreater(speed(14, 5e9), speed(14, 2e9))
+        self.assertGreater(speed(20, 2e9), speed(8, 2e9))
+        self.assertGreater(speed(40, 2e9), speed(20, 2e9))
+        self.assertGreater(speed(14, 2e9), speed(14, 2e9, 34))
+        self.assertEqual(speed(60, 2e9), speed(60, 5e9))
+
+    def test_older_engines_and_shared_graphics_keep_the_simple_way(self):
+        for more in ({"pooled": False}, {"shared": True}):
+            plan = self.plan([7.5], 14, **more)
+            self.assertTrue(not plan["pool"] and 0 < plan["expert_layers"] < 40)
+
+    def test_normal_models_are_split_by_layers(self):
+        plan = self.plan([6], 14, moe=False)
+        self.assertTrue(0 < plan["gpu_layers"] < 40 and not plan["pool"] and not plan["expert_layers"])
+        self.assertEqual(self.plan([], 24, moe=False)["gpu_layers"], 0)
+
+    def test_the_kind_of_drive_is_found(self):
+        with tempfile.TemporaryDirectory() as folder, unittest.mock.patch.object(hardware, "SYS", folder):
+            place = Path(folder, "class/block")
+            for name, turning in (("nvme0n1", "0"), ("sda", "0"), ("sdb", "1")):
+                (place / name / "queue").mkdir(parents=True)
+                (place / name / "queue/rotational").write_text(turning)
+            (place / "nvme0n1/nvme0n1p2").mkdir()
+            (place / "nvme0n1p2").symlink_to("nvme0n1/nvme0n1p2")
+            for name, below in (("dm-0", "nvme0n1p2"), ("dm-1", "sdb")):
+                (place / name / "slaves" / below).mkdir(parents=True)
+            rates = {name: hardware.hardware.pace(name) for name in ("nvme0n1p2", "dm-0", "sda", "sdb", "dm-1", "gone", "")}
+        self.assertTrue(rates["nvme0n1p2"] == rates["dm-0"] > planner.QUICK > rates["sda"] > rates["sdb"] == rates["dm-1"] > 0)
+        self.assertEqual((rates["gone"], rates[""]), (0, 0))
+
+
+class MailTests(unittest.TestCase):
+    def mail(self, *lines):
+        return email.message_from_bytes(b"\r\n".join(lines))
+
+    def test_broken_heads_and_unknown_alphabets_can_be_read(self):
+        heads = {b"=?utf-8?b?a?=": "=?utf-8?b?a?=", "Grüße".encode("latin-1"): "Grüße", "Grüße".encode(): "Grüße", b"=?x-odd?q?hi=20there?=": "hi there", b"=?utf-8?q?J=C3=B6rg?=\r\n is here": "Jörg is here"}
+        for raw, wanted in heads.items():
+            self.assertEqual(connectors.decode(self.mail(b"Subject: " + raw, b"", b"hi")["Subject"]), wanted)
+        for name in (b"x-odd", b'"utf-8; format=flowed"', b"iso-8859-1"):
+            self.assertEqual(connectors.body_of(self.mail(b"Content-Type: text/plain; charset=" + name, b"", b"\xfcber"))[0], "über")
+
+    def test_only_the_real_address_is_the_sender(self):
+        for raw, wanted in ((b"Owner <Owner@x.com>", True), (b"owner@x.com", True), (b"=?utf-8?q?J=C3=B6rg?=\r\n <owner@x.com>", True), (b"=?utf-8?q?owner=40x.com=20=3C?= <evil@y.com>", False), (b'"owner@x.com" <evil@y.com>', False), (b"owner@x.com <evil@y.com>", False)):
+            self.assertEqual(connectors.sender(self.mail(b"From: " + raw, b"", b"hi")) == "owner@x.com", wanted)
+
+    def test_one_bad_mail_does_not_hide_the_others(self):
+        mails = {b"1": b"Subject: Dinner\r\nFrom: a@b.c\r\n\r\n", b"2": b"Subject: =?utf-8?b?a?=\r\nFrom: \xfc@b.c\r\n\r\n"}
+        box = SimpleNamespace(uid=lambda command, *rest: ("OK", [b"1 2"]) if command == "search" else ("OK", [(b"", mails[rest[0]])]), list=lambda: ("OK", [b'(\\Sent) "/" Sent', (b'() "/" {5}', b"Stuff"), b""]), logout=lambda: None)
+        with unittest.mock.patch.object(connectors, "mailbox", lambda *_: box):
+            self.assertEqual([row["subject"] for row in connectors.mail({}, "list", {})], ["=?utf-8?b?a?=", "Dinner"])
+            self.assertEqual(len(connectors.mail({}, "folders", {})), 2)
 
 
 class ScreenReaderTests(unittest.TestCase):
@@ -1749,6 +2150,39 @@ class VoiceTests(unittest.TestCase):
         self.assertTrue(all(len(line) <= 330 for line in reader.read("open the novel door, " * 200)))
         self.assertEqual(pronounce.Reader(words, "broad").say("door"), "dˈɔː")
         self.assertEqual(pronounce.Reader(words, "gb").read("to open"), ["tʊ ˈoʊpən."])
+
+    def test_long_recordings_are_cut_where_it_is_quiet(self):
+        loud, calm = array.array("h", [9000, -9000] * 1600).tobytes(), array.array("h", [40, -40] * 1600).tobytes()
+        audio = loud * 95 + calm * 3 + loud * 205
+        parts = list(voice.portions(audio))
+        self.assertEqual(b"".join(parts), audio)
+        self.assertTrue(all(len(part) % 2 == 0 and len(part) <= 24 * 32000 for part in parts))
+        self.assertTrue(95 * 6400 <= len(parts[0]) <= 98 * 6400)
+        self.assertEqual(list(voice.portions(loud)), [loud])
+
+    def test_sentences_that_the_speech_model_skips_are_heard_again(self):
+        try:
+            import numpy
+        except ImportError:
+            self.skipTest("numpy is only in the speech engine")
+        from atlas.voice_worker import Worker
+        worker = Worker.__new__(Worker)
+        worker.np = numpy
+        whole = ([" First", " end", " now", "."], [0.2, 8.2, 10.2, 10.7])
+        for levels, answers, said in (
+            ((1, 0, 0, 1, 1, 0, 0, 0, 1, 0, 1), [whole, ([" a", " lost", " sen", "tence"], [2.6, 3.0, 3.5, 4.1])], "First a lost sentence end now."),
+            ((1, 0, 0, 1, 1, 0, 0, 0, 1, 0, 1), [whole, ([" Yeah", "."], [2.6, 4.0])], "First end now."),
+            ((1, 1, 0, 0, 0, 0, 1, 1, 0, 0, 0), [([], []), ([" one", " two"], [0.4, 1.6]), ([" three", " four"], [2.4, 4.0])], "one two three four"),
+            ((1, 0, 0, 0, 0, 0), [([" Only", " quiet"], [0.1, 0.8])], "Only quiet"), ((0, 0, 0), [([], [])], ""),
+        ):
+            with self.subTest(said):
+                def decode(stream):
+                    tokens, times = answers.pop(0)
+                    stream.result = SimpleNamespace(text="".join(tokens), tokens=tokens, timestamps=times)
+                worker.recogniser = SimpleNamespace(create_stream=lambda: SimpleNamespace(accept_waveform=lambda rate, samples: None), decode_stream=decode)
+                audio = numpy.concatenate([numpy.full(16000, 0.3 * level, dtype=numpy.float32) for level in levels])
+                self.assertEqual(worker.listen(audio, 16000), said)
+                self.assertEqual(answers, [])
 
     def test_effects_keep_length_and_level(self):
         try:
