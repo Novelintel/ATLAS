@@ -20,7 +20,17 @@ class Offline(Exception):
     pass
 
 
-def request(url, method=None, headers=None, data=None, form=None, timeout=30, raw=False, limit=20 << 20):
+class Checked(urllib.request.HTTPRedirectHandler):
+    def __init__(self, allowed):
+        self.allowed = allowed
+
+    def redirect_request(self, call, file, code, message, headers, address):
+        if not self.allowed(address):
+            raise ValueError("This page leads to an address inside your own network, so it was not opened")
+        return super().redirect_request(call, file, code, message, headers, address)
+
+
+def request(url, method=None, headers=None, data=None, form=None, timeout=30, raw=False, limit=20 << 20, allowed=None):
     head = {"User-Agent": AGENT, "Accept": "application/json", **(headers or {})}
     body = None
     if data is not None:
@@ -30,7 +40,8 @@ def request(url, method=None, headers=None, data=None, form=None, timeout=30, ra
         body = urllib.parse.urlencode(form).encode()
         head["Content-Type"] = "application/x-www-form-urlencoded"
     call = urllib.request.Request(url, data=body, headers=head, method=method)
-    with urllib.request.urlopen(call, timeout=timeout) as response:
+    dial = urllib.request.build_opener(Checked(allowed)).open if allowed else urllib.request.urlopen
+    with dial(call, timeout=timeout) as response:
         content = response.read(limit)
         if raw:
             return content, response.headers
@@ -52,6 +63,13 @@ def multipart(url, fields, files, headers=None, timeout=120):
         body += f'--{mark}\r\nContent-Disposition: form-data; name="{key}"; filename="{name}"\r\nContent-Type: {kind}\r\n\r\n'.encode() + content + b"\r\n"
     body += f"--{mark}--\r\n".encode()
     return request(url, "POST", {**(headers or {}), "Content-Type": f"multipart/form-data; boundary={mark}"}, body, timeout=timeout)
+
+
+def missing(target, size):
+    if os.path.exists(target) and os.path.getsize(target) == size:
+        return 0
+    part = f"{target}.part"
+    return max(0, size - os.path.getsize(part)) if os.path.exists(part) else size
 
 
 def fetch(url, target, size=0, sha256="", progress=None, cancel=None):

@@ -4,7 +4,6 @@ import shutil
 import struct
 import subprocess
 import sys
-import tarfile
 import tempfile
 import threading
 import time
@@ -228,8 +227,7 @@ def unpack(archive, target):
     if shutil.which("bzip2") and shutil.which("tar"):
         subprocess.run(["tar", "xjf", str(archive), "-C", str(fresh), "--no-same-owner"], check=True, timeout=600)
     else:
-        with tarfile.open(archive) as box:
-            box.extractall(fresh, filter="data")
+        runtime.extract(archive, fresh)
     inner = [item for item in fresh.iterdir() if item.is_dir()]
     ready = inner[0] if len(inner) == 1 else fresh
     shutil.rmtree(ready / "espeak-ng-data", ignore_errors=True)
@@ -375,14 +373,10 @@ class Voice:
 
     def transcribe_file(self, path):
         self.check()
-        audio = decode(path)
-        texts = []
-        step = 16000 * 2 * 24
-        for start in range(0, len(audio), step):
-            part = audio[start:start + step]
-            if len(part) > 6400:
-                texts.append(self.listen(part))
-        return " ".join(text for text in texts if text)
+        return self.transcribe(decode(path))
+
+    def transcribe(self, audio):
+        return " ".join(text for text in (self.listen(part) for part in portions(audio) if len(part) > 6400) if text).strip()
 
     def record(self, text, speaker, speed=1.0):
         audio, rate = b"", 44100
@@ -459,6 +453,17 @@ class Microphone:
 
     def close(self):
         self.process.terminate()
+
+
+def portions(audio, most=24, rate=16000):
+    second, start = rate * 2, 0
+    while len(audio) - start > most * second:
+        size = second // 5
+        spots = range(start + (most - 8) * second, start + most * second - size, size)
+        end = min(spots, key=lambda spot: loudness(audio[spot:spot + size])) + size // 2
+        yield audio[start:end]
+        start = end
+    yield audio[start:]
 
 
 def loudness(data):
@@ -573,6 +578,8 @@ class Aloud:
                 if not self.live:
                     break
                 rate, audio = self.service.speak(piece, speaker, speed)
+                if not self.live:
+                    break
                 if not self.player:
                     self.player = Player(rate, sound.chosen("speaker"))
                 self.player.add(audio + bytes(int(rate * 0.15) * 2), piece)
@@ -631,12 +638,7 @@ class Dictation:
         self.chunks = []
         if not use or len(audio) < 9600:
             return ""
-        texts = []
-        step = 16000 * 2 * 24
-        for start in range(0, len(audio), step):
-            if len(audio[start:start + step]) > 3200:
-                texts.append(voice.listen(audio[start:start + step]))
-        return " ".join(texts).strip()
+        return voice.transcribe(audio)
 
 
 voice = Voice()

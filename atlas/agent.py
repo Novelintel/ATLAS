@@ -5,15 +5,25 @@ import threading
 import time
 from pathlib import Path
 
-from . import brain, documents, network, permissions, steps, tools
+from . import brain, code, documents, network, permissions, skills, steps, tools
 from .browser import browsers
 from .bus import bus
 from .engine import EFFORT, Cancel, ContextFull, EngineError, Stopped, engine, picture
 from .errors import explain
+from .live_view import live
 from .log import trace
 from .store import new_id, settings, store
 
-INTENT = re.compile(r"\b(i will|i'll|let me|i am going to|i'm going to|next,? i|now i|ich werde|voy a|je vais)\b[^.!?]*[.:…]?\s*$", re.I)
+INTENT = re.compile(r"\b(?:i will|i'll|let me|i am going to|i'm going to|next,? i|now i|ich werde|voy a|je vais)\b(?! (?:(?:also|just|then|always) )?(?:know|be|not|never|remember|remind|keep|wait|stop|stay|leave|notify|inform|report|get back|let you|tell you|call you|message you|need (?!to\b))\b)", re.I)
+LATER = re.compile(
+    r"\b(?:if (?:you|needed|necessary|anything|something|that|so)|when|whenever|once|unless|until|as soon as|after you|tomorrow|tonight|later|next time|from now on|in the future|(?:every|each) (?:day|week|month|morning|evening|night|hour|time|\d|\w+day)|at \d{1,2}(?::\d\d| ?[ap]\.?m)|"
+    r"wenn|falls|sobald|jede[nrs]?|täglich|morgen|immer|nicht|bescheid|erinner\w*|informier\w*|si|cuando|cada|mañana|siempre|avisar\w*|recordar\w*|quand|dès|chaque|demain|toujours|prévenir|rappeler)\b", re.I)
+LASTING = ("start_task", "manage_task", "schedule_routine", "manage_routines")
+
+
+def announces(text):
+    last = re.split(r"(?<=[.!?…])\s+|\n+", text.replace("’", "'").strip())[-1]
+    return bool(INTENT.search(last)) and last[-1] not in "?!" and not LATER.search(last)
 
 
 def model_for(bot, chat=None):
@@ -67,10 +77,14 @@ def system_prompt(run):
         ]),
         f"## This computer\nHome folder: {home}. Working folder: {run.cwd}. Desktop: {run.session}.",
     ]
+    if run.folder:
+        parts.append(project(run.folder))
     if run.watch:
         parts.append("## Your user wants to watch\nThey want to see on their screen what you do. For files use list_files, read_file, write_file, edit_file, move_file and delete_file instead of the terminal, because the file manager then opens at the right place by itself and shows every change. Start programs with open_app and use web pages in your browser window" + (", and do things inside programs visibly with desktop control" if settings.get("desktop") else "") + ". Say in one short sentence what you do before each step. Go step by step and do not hide work in scripts. If they no longer want to watch, call show_steps with on false.")
     else:
         parts.append("## Speed\nNobody asked to watch, so take the quickest way and work in the background. If your user asks to see, follow or be shown your steps, call show_steps first.")
+    if live.on(run):
+        parts.append("## Live view\nYou see the screen of your user live. Each time it is your turn, ATLAS adds the newest picture by itself. Act on that picture. You need no screenshot to check a result. Use screen_look only to enlarge a small spot or for element numbers, and screen_watch to follow something that moves, such as a video or a game.")
     if not network.online():
         parts.append("## No internet\nThis computer is offline right now. Everything on the computer itself works. Web pages, web search, online apps and messaging do not. If a job needs them, do what is possible, say clearly what is left and why.")
     if run.kind == "call":
@@ -85,10 +99,25 @@ def system_prompt(run):
         parts.append("## Your own accounts\nSign in with browser_login. You never see the passwords.\n" + "\n".join(accounts))
     if channels:
         parts.append("## Messaging apps that reach your user\nWith call_user you can call them there, for example when they asked for a call as soon as a job is done.\n" + "\n".join(channels))
+    listed = skills.overview(run.brain)
+    if listed:
+        parts.append("## Your skills\nInstructions for jobs you know. If one fits, read it with use_skill before you start.\n" + listed)
+    folders = settings.get("library")
+    if folders and permissions.rule(bot, "files_read") != "deny":
+        parts.append("## Files of your user\nThey let you search these folders with search_library. Use it first when a question could be answered by their papers, notes, contracts or other files, and name the file you used.\n" + "\n".join(folders[:12]))
     memory = core_memory(run.brain)
     if memory:
         parts.append("## Your Second Brain\n" + memory)
     return "\n\n".join(part for part in parts if part)
+
+
+def project(folder):
+    text = f"## Project folder\nYour user works with you in {folder}. Look there first, use paths relative to it and keep files inside it, unless they say otherwise. Look at existing files before you change them and keep their style. Change small parts with edit_file. After you changed code, run it or its tests and fix what fails."
+    for name in ("AGENTS.md", "CLAUDE.md"):
+        notes = code.text_of(Path(folder) / name)
+        if notes and notes.strip():
+            return f"{text}\n\n### {name}, the notes of this project\nThey explain how work is done here. Follow them for this project as long as they fit what your user wants.\n{notes.strip()[:6000]}"
+    return text
 
 
 class Run:
@@ -102,7 +131,8 @@ class Run:
         self.inbox = []
         self.granted = set()
         self.brain = brain.of_chat(chat)
-        self.cwd = str(Path.home())
+        self.folder = chat.get("folder") if chat.get("folder") and Path(chat["folder"]).is_dir() else ""
+        self.cwd = self.folder or str(Path.home())
         self.session = f"{os.environ.get('XDG_CURRENT_DESKTOP', 'Linux')} on {os.environ.get('XDG_SESSION_TYPE', 'unknown')}"
         self.effort = chat.get("effort") or bot.get("effort") or "medium"
         self.thinking = chat.get("thinking", True)
@@ -110,6 +140,8 @@ class Run:
         self.label = ""
         self.state = "thinking"
         self.files = []
+        self.sources = []
+        self.skills = {}
         self.recent = []
         self.steps = 0
         self.used_tools = 0
@@ -205,7 +237,7 @@ class Run:
     def convert(self, rows, limit):
         history = []
         last_user = max((place for place, row in enumerate(rows) if row["role"] == "user" and not row.get("hidden")), default=0)
-        pictures = [place for place, row in enumerate(rows) if row.get("images")][-3:]
+        pictures = [place for place, row in enumerate(rows) if row.get("images")][-1 if live.on(self) else -3:]
         total = sum(len(row.get("content") or "") for row in rows)
         roomy = total < limit * 2.0
         results = [place for place, row in enumerate(rows) if row["role"] == "tool"]
@@ -229,7 +261,7 @@ class Run:
                     content = content[:350] + "\n[older result shortened]"
                 history.append({"role": "tool", "tool_call_id": row.get("call_id", ""), "content": content or "Done"})
                 if row.get("images"):
-                    history.append(self.with_images("This is the picture that belongs to the tool result above.", row["images"] if place in pictures else [], sight))
+                    history.append(self.with_images("This is the picture that belongs to the tool result above.", row["images"] if place in pictures else [], sight, row.get("series")))
             else:
                 text = content
                 if row.get("extra"):
@@ -243,14 +275,14 @@ class Run:
                 cleaned.append(message)
         return cleaned
 
-    def with_images(self, text, images, sight):
+    def with_images(self, text, images, sight, series=False):
         usable = [path for path in images if Path(path).is_file()]
         if not usable:
             return {"role": "user", "content": text + "\n[picture from earlier]"}
         if not sight:
             return {"role": "user", "content": text + "\n[There is a picture, but the current model cannot see. Say so and suggest a model that understands images]"}
         content = [{"type": "text", "text": text or "Look at this."}]
-        for path in usable[:4]:
+        for path in usable[:8 if series else 4]:
             try:
                 content.append({"type": "image_url", "image_url": {"url": picture(path)}})
             except (OSError, ValueError):
@@ -264,6 +296,7 @@ class Run:
         rows = store.messages(self.chat_id)
         limit = engine.limit(self.model)
         history = [{"role": "system", "content": system_prompt(self)}] + self.convert(rows, limit)
+        history = live.add(self, history)
         offered = self.schemas()
         weight = sum(len(message["content"]) if isinstance(message["content"], str) else 3600 for message in history) + len(json.dumps(offered))
         weight += sum(len(json.dumps(message.get("tool_calls", ""))) for message in history)
@@ -309,7 +342,10 @@ class Run:
             if isinstance(result, dict):
                 row["content"] = result.get("text", "")
                 if result.get("images"):
-                    row["images"] = result["images"]
+                    row["images"], row["series"] = result["images"], bool(result.get("series"))
+                self.sources += result.get("sources") or []
+                if result.get("diff"):
+                    row["diff"] = result["diff"]
                 if result.get("files"):
                     row["files"] = result["files"]
                     for path in result["files"]:
@@ -336,7 +372,8 @@ class Run:
                 trace("tool")
             row.update(content=f"Error: {reason}" + (" The answer got lost, so the action may still have happened. Check before you repeat it." if lost else ""), ok=False)
             self.note_failure(call, reason)
-        row["content"] = row["content"][:24000]
+        if len(row["content"]) > 24000:
+            row["content"] = f"{row['content'][:23900]}\n[shortened, {len(row['content']) - 23900} more characters]"
         self.add(row)
 
     def note_failure(self, call, reason):
@@ -397,7 +434,7 @@ class Run:
         handover = handover.strip() or "\n".join(reversed(lines))[-6000:]
         title = (task or chat)["title"]
         self.brain.save("Progress", f"Handover {title}"[:110], handover, by="atlas")
-        fresh = {**{key: chat.get(key) for key in ("bot_id", "memory", "effort", "thinking", "model", "kind", "channel", "watch")}, "title": re.sub(r" \(part \d+\)$", "", chat["title"] or "Chat") + f" (part {chat.get('part', 1) + 1})", "part": chat.get("part", 1) + 1, "archived": 0, "updated": time.time(), "from": chat["id"], "goal": goal[:3000], "brain_id": chat.get("brain_id") or chat["id"]}
+        fresh = {**{key: chat.get(key) for key in ("bot_id", "memory", "effort", "thinking", "model", "kind", "channel", "watch", "folder")}, "title": re.sub(r" \(part \d+\)$", "", chat["title"] or "Chat") + f" (part {chat.get('part', 1) + 1})", "part": chat.get("part", 1) + 1, "archived": 0, "updated": time.time(), "from": chat["id"], "goal": goal[:3000], "brain_id": chat.get("brain_id") or chat["id"]}
         store.put("chats", fresh)
         store.change("chats", chat["id"], next=fresh["id"])
         store.add_message(chat["id"], {"role": "note", "content": "The context was full. The conversation continues in a new chat with everything saved in the Second Brain.", "link": fresh["id"]})
@@ -416,10 +453,12 @@ class Run:
         if task and task.get("until") and time.time() < task["until"]:
             left = int((task["until"] - time.time()) / 60)
             return f"Your user wants you to keep working on this until {time.strftime('%H:%M', time.localtime(task['until']))}, about {left} more minutes. Check your work, improve it or go on with the next useful part. Use wait if you have to wait for something."
-        if self.kind == "task" and not self.checked and (not self.used_tools or INTENT.search(result["text"].strip())):
+        if self.checked or self.recent and self.recent[-1][0] in LASTING:
+            return ""
+        if self.kind == "task" and (not self.used_tools or announces(result["text"])):
             self.checked = True
             return "Is everything from the task really done and checked? If not, continue now with your tools. If yes, give the short final report."
-        if self.kind != "call" and not self.checked and INTENT.search(result["text"].strip()) and len(result["text"]) < 600:
+        if self.kind not in ("call", "task") and len(result["text"]) < 600 and announces(result["text"]):
             self.checked = True
             return "Go ahead and do it now with your tools."
         return ""
@@ -438,9 +477,11 @@ class Run:
             self.steps += 1
             text = result["text"].strip()
             if text or result["calls"]:
-                row = {"role": "assistant", "content": text, "calls": result["calls"], "think": result["thought"].strip(), "seconds": result["seconds"], "speed": engine.speed, "model": (store.get("models", self.model) or {}).get("name", "")}
+                row = {"role": "assistant", "content": text, "calls": result["calls"], "think": result["thought"].strip(), "seconds": result["seconds"], "speed": engine.speed, "produced": result["produced"], "energy": result["energy"], "model": (store.get("models", self.model) or {}).get("name", "")}
                 if not result["calls"] and self.files:
                     row["files"], self.files = self.files[-12:], []
+                if not result["calls"] and self.sources:
+                    row["sources"], self.sources = named(self.sources, text), []
                 self.live = None
                 self.add(row)
                 self.last_text = text or self.last_text
@@ -471,7 +512,25 @@ class Run:
                 self.add({"role": "user", "hidden": True, "content": "You used many steps. Stop here and tell your user what is done and what is left."})
 
 
-def user_row(home, text, files=(), hidden=False, lately=""):
+def named(sources, text):
+    found = {}
+    for source in sources:
+        item = found.setdefault(source["path"], {**source, "places": []})
+        if source["place"] not in item["places"]:
+            item["places"].append(source["place"])
+    text = text.lower()
+    told = [item for item in found.values() if item["name"].lower() in text or len(Path(item["name"]).stem) > 3 and Path(item["name"]).stem.lower() in text]
+    for item in told:
+        item["places"] = [place for place in item["places"] if re.search(rf"{re.escape(place.lower())}(?!\d)", text)] or item["places"]
+    return [{"path": item["path"], "name": item["name"], "places": item["places"][:3]} for item in (told or list(found.values())[:2])[:6]]
+
+
+def coming(now):
+    days = [time.localtime(now + step * 86400) for step in range(1, 8)]
+    return ", ".join(time.strftime("%a %d %b" if day.tm_year == time.localtime(now).tm_year else "%a %d %b %Y", day) for day in days)
+
+
+def user_row(home, text, files=(), hidden=False, lately=None):
     images, notes, names = [], [], []
     for path in files:
         path = Path(path)
@@ -498,7 +557,7 @@ def user_row(home, text, files=(), hidden=False, lately=""):
         except (ValueError, OSError) as error:
             notes.append(f"Attached file {path}. {error}")
     found = brain.recall_relevant(home, text) if text else ""
-    extra = [f"[{time.strftime('%A, %d %B %Y, %H:%M')}]"] + notes
+    extra = [f"[{time.strftime('%A, %d %B %Y, %H:%M')}{'' if lately is None else f'. Next days: {coming(time.time())}'}]"] + notes
     if lately:
         extra.append(f"[Your log of the last days, from every chat, app and task. Only for orientation]\n{lately}")
     if found:
@@ -537,18 +596,19 @@ def reflect(run):
     lines = []
     for row in rows[start:]:
         if row["role"] == "tool":
-            lines.append(f"tool {row.get('label') or row.get('name')}: {'ok' if row.get('ok') else 'FAILED'} {(row.get('content') or '')[:240]}")
+            lines.append(f"tool {row.get('label') or row.get('name')}: {'FAILED' if skills.wrong(row) else 'ok'} {(row.get('content') or '')[:240]}")
         elif row["role"] in ("user", "assistant") and row.get("content") and not row.get("hidden"):
             lines.append(f"{'user' if row['role'] == 'user' else 'you'}: {row['content'][:1200]}")
     known = "\n".join(note["body"][:1500] for layer in run.brain.layers() for note in layer.notes() if note["section"] == "About you")
+    have = [note for _, note in skills.known(run.brain)]
     prompt = (
         "Look at this part of a chat and decide what is worth keeping for the future.\n"
         "title: name of the chat in 2 to 5 words, in the language of the user.\n"
         "user_facts: lasting facts the user said about themselves, such as name, preferences, work, people, plans. Empty if there are none. Never guess, and leave out everything that is already known.\n"
         "lessons: only if something failed and you found out why. Empty otherwise.\n"
-        "skill: only if you solved something with several tool steps that could be repeated later. Otherwise use empty strings.\n"
+        "skill: only if you solved something with several tool steps that could be repeated later, and none of your skills covers it. Otherwise use empty strings.\n"
         "tips: general tricks about programs, websites or this kind of work that would help any other assistant with a different user. Write them without names, places, files or anything about this user or chat. Empty in most cases.\n\n"
-        f"Already known:\n{known or 'nothing'}\n\nChat:\n" + "\n".join(lines)[-7000:]
+        f"Already known:\n{known or 'nothing'}\n\nYour skills: {', '.join(note['title'] for note in have[:40]) or 'none'}\n\nChat:\n" + "\n".join(lines)[-7000:]
     )
     images = [path for path in (rows[start].get("images") or []) if Path(path).is_file() and not run.brain.known(path)][:3] if rows and tools.memory.sees(run) else []
     if images:
@@ -573,14 +633,15 @@ def reflect(run):
         if len(fact) > 5 and not any(similar(fact, line) for line in kept + known.splitlines()):
             run.brain.append("About you", "What I learned about my user", f"- {fact}", by="bot")
             kept.append(fact)
-    if any(row["role"] == "tool" and not row.get("ok") for row in rows[start:]):
+    if any(row["role"] == "tool" and skills.wrong(row) for row in rows[start:]):
         for lesson in found.get("lessons", []):
             if len(lesson) > 12:
                 run.brain.append("Lessons", "Lessons from mistakes", f"- {lesson.strip()}", by="bot")
-    skill = found.get("skill") or {}
+    name, text = (str((found.get("skill") or {}).get(key) or "").strip() for key in ("title", "steps"))
     worked = sum(1 for row in rows[start:] if row["role"] == "tool" and row.get("ok"))
-    if worked >= 3 and len(skill.get("title", "")) > 4 and len(skill.get("steps", "")) > 40:
-        run.brain.save("Skills", skill["title"], skill["steps"], by="bot")
+    covered = run.skills or any(note["by"] != "bot" if note["title"].lower() == name.lower() else similar(f"{name} {text}", f"{note['title']} {note['body'][:1500]}") for note in have)
+    if worked >= 3 and len(name) > 4 and len(text) > 40 and not covered:
+        run.brain.save("Skills", name, text, by="bot")
     for tip in found.get("tips") or []:
         title, text = str(tip.get("title") or "").strip(), str(tip.get("text") or "").strip()
         if len(title) < 5 or len(text) < 20 or any(similar(f"{title} {text}", f"{note['title']} {note['body']}") for note in brain.shared().notes()):
@@ -596,3 +657,10 @@ def reflect(run):
                 run.brain.save("Pictures", title, str(item.get("text") or "").strip(), by="bot", image=images[place])
             except ValueError:
                 continue
+
+
+def improve(run):
+    rows = store.messages(run.chat_id)
+    start = max((place for place, row in enumerate(rows) if row["role"] == "user" and not row.get("hidden")), default=0)
+    ask = [{"role": "system", "content": "You improve written instructions. Be exact and brief."}]
+    skills.review(run, rows[start:], lambda prompt, schema: engine.chat(run.model, ask + [{"role": "user", "content": prompt}], schema=schema, cancel=run.cancel, max_tokens=2600, bot=run.bot["id"], temperature=0.2)["text"])

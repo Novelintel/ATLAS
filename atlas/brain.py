@@ -107,7 +107,7 @@ class Brain:
         relative = str(path.relative_to(self.folder))
         note = {
             "id": relative, "title": head.get("title") or path.stem.replace("-", " "), "section": head.get("section") or relative.split("/")[0], "body": body.rstrip("\n"),
-            "updated": float(head.get("updated") or path.stat().st_mtime), "created": float(head.get("created") or path.stat().st_mtime), "by": head.get("by", ""), "image": head.get("image", ""),
+            "updated": float(head.get("updated") or path.stat().st_mtime), "created": float(head.get("created") or path.stat().st_mtime), "by": head.get("by", ""), "image": head.get("image", ""), "files": head.get("files", ""),
         }
         note["terms"] = Counter(words(note["title"]) * 3 + words(body[:20000]))
         self.cache[str(path)] = (stamp, note)
@@ -128,12 +128,17 @@ class Brain:
         return found
 
     def view(self):
-        return [{**{key: value for key, value in note.items() if key != "terms"}, "picture": str(self.picture(note) or "")} for note in self.notes()]
+        return [{**{key: value for key, value in note.items() if key != "terms"}, "picture": str(self.picture(note) or ""), "files": str(self.files(note) or "")} for note in self.notes()]
 
     def picture(self, note):
         name = Path(note.get("image") or "").name
         path = self.folder / "pictures" / name
         return path if name and path.is_file() else None
+
+    def files(self, note):
+        name = Path(note.get("files") or "").name
+        folder = paths.WORKSPACE / "skills" / name
+        return folder if name and folder.is_dir() else None
 
     def known(self, path):
         return next((note for layer in self.layers() for note in layer.notes() if note["image"] and layer.picture(note) and alike(path, layer.picture(note))), None)
@@ -161,22 +166,22 @@ class Brain:
             return wanted
         return "Knowledge" if "Knowledge" in self.sections else self.sections[0]
 
-    def save(self, section, title, body, note_id=None, by="", quiet=False, new=False, image=None):
+    def save(self, section, title, body, note_id=None, by="", quiet=False, new=False, image=None, files=None):
         section = self.section(section, new)
         title = re.sub(r"\s+", " ", str(title)).strip()[:120] or "Note"
         body = str(body).strip()
         now = time.time()
         fresh = shrink(image) if image else None
         with self.lock:
-            created, kept = now, ""
+            created, kept, held = now, "", ""
             old = paths.inside(self.folder, note_id) if note_id else None
             if old and old.is_file():
-                created, kept = self.read_file(old)["created"], self.read_file(old)["image"]
+                created, kept, held = (self.read_file(old)[key] for key in ("created", "image", "files"))
             else:
                 same = self.find(title, section)
                 if same:
                     old = self.folder / same["id"]
-                    created, kept = same["created"], same["image"]
+                    created, kept, held = same["created"], same["image"], same["files"]
             shown = kept if image is None else ""
             if fresh:
                 shown = new_id() + fresh[1]
@@ -187,13 +192,16 @@ class Brain:
                 target = paths.unique(target)
             target.parent.mkdir(parents=True, exist_ok=True)
             temporary = target.with_suffix(".tmp")
-            extra = f"image: {shown}\n" if shown else ""
+            files = held if files is None else files
+            extra = (f"image: {shown}\n" if shown else "") + (f"files: {files}\n" if files else "")
             temporary.write_text(f"---\ntitle: {title}\nsection: {section}\ncreated: {created}\nupdated: {now}\nby: {by}\n{extra}---\n\n{body}\n", "utf-8")
             os.replace(temporary, target)
             if old and old != target and old.is_file():
                 old.unlink()
             if kept != shown:
                 self.drop_picture(kept)
+            if held != files:
+                self.drop_files(held)
         if not quiet:
             bus.emit("brain", brain=self.key)
         return str(target.relative_to(self.folder))
@@ -202,6 +210,11 @@ class Brain:
         path = self.picture({"image": name})
         if path and not any(note["image"] == name for note in self.notes()):
             path.unlink()
+
+    def drop_files(self, name):
+        folder = self.files({"files": name})
+        if folder:
+            shutil.rmtree(folder, ignore_errors=True)
 
     def append(self, section, title, line, by="", keep=400):
         with self.lock:
@@ -215,9 +228,10 @@ class Brain:
         with self.lock:
             path = paths.inside(self.folder, note_id)
             if path.is_file():
-                image = self.read_file(path)["image"]
+                note = self.read_file(path)
                 path.unlink()
-                self.drop_picture(image)
+                self.drop_picture(note["image"])
+                self.drop_files(note["files"])
         bus.emit("brain", brain=self.key)
 
     def search(self, query, limit=8, sections=None, notes=None):
@@ -249,7 +263,7 @@ class Brain:
         day = time.strftime("%Y-%m-%d")
         self.append("Logs", day, f"- {time.strftime('%H:%M')} {line}", keep=300)
 
-    def pack(self):
+    def pack(self, files=False):
         output = io.BytesIO()
         with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as box:
             box.writestr("brain.json", json.dumps({"format": "atlas-brain", "version": 1, "name": self.name, "exported": time.time()}))
@@ -257,18 +271,20 @@ class Brain:
                 box.write(path, "notes/" + str(path.relative_to(self.folder)))
             for path in sorted((self.folder / "pictures").glob("*.*")):
                 box.write(path, "pictures/" + path.name, zipfile.ZIP_STORED)
+            for note in self.notes() if files else ():
+                pack_files(box, self.files(note))
         return output.getvalue()
 
     def unpack(self, data, replace=False):
-        prepared = read_pack(data)
+        prepared = read_pack(data, True)
         with self.lock:
             if replace:
                 backup(self)
                 for path in self.folder.rglob("*.md"):
                     path.unlink()
                 shutil.rmtree(self.folder / "pictures", ignore_errors=True)
-            for section, title, body, image in prepared:
-                self.save(section, title, body, quiet=True, new=True, image=image)
+            for section, title, body, image, files in prepared:
+                self.save(section, title, body, quiet=True, new=True, image=image, files=files)
         bus.emit("brain", brain=self.key)
         return len(prepared)
 
@@ -276,7 +292,7 @@ class Brain:
         return [self] + ([self.side] if self.side else [])
 
 
-def read_pack(data):
+def read_pack(data, files=False):
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as box:
             names = [name for name in box.namelist() if name.endswith(".md")]
@@ -288,7 +304,7 @@ def read_pack(data):
                     raise ValueError("A note in this file is too large")
                 head, body = parse(box.read(name).decode("utf-8", "replace"))
                 inner = name.removeprefix("notes/")
-                prepared.append((head.get("section") or inner.split("/")[0], head.get("title") or Path(inner).stem, body, packed_picture(box, head)))
+                prepared.append((head.get("section") or inner.split("/")[0], head.get("title") or Path(inner).stem, body, packed_picture(box, head), *([packed_files(box, head)] if files else [])))
             return prepared
     except zipfile.BadZipFile as error:
         raise ValueError("This file is not a Second Brain") from error
@@ -304,6 +320,29 @@ def packed_picture(box, head, folder="pictures/"):
     except ValueError:
         return None
     return data
+
+
+def pack_files(box, folder):
+    for path in sorted(folder.rglob("*")) if folder else ():
+        if path.is_file():
+            box.write(path, f"files/{folder.name}/{path.relative_to(folder)}")
+
+
+def packed_files(box, head):
+    old = Path(head.get("files") or "").name
+    if not old:
+        return None
+    names = [name for name in box.namelist() if name.startswith(f"files/{old}/") and not name.endswith("/")]
+    if not names:
+        return old if (paths.WORKSPACE / "skills" / old).is_dir() else None
+    if sum(box.getinfo(name).file_size for name in names) > 60_000_000:
+        return None
+    fresh = new_id()
+    for name in names:
+        target = paths.inside(paths.WORKSPACE / "skills" / fresh, name.split("/", 2)[2])
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(box.read(name))
+    return fresh
 
 
 def shared():
@@ -352,7 +391,7 @@ def join(chat):
         for note in notes:
             same = home.find(note["title"], note["section"])
             lines = same["body"].splitlines() if same else []
-            home.save(note["section"], note["title"], "\n".join(lines + [line for line in note["body"].splitlines() if not line.strip() or line not in lines]), by=note["by"], quiet=True, new=True, image=own.picture(note) if not (same and same["image"]) else None)
+            home.save(note["section"], note["title"], "\n".join(lines + [line for line in note["body"].splitlines() if not line.strip() or line not in lines]), by=note["by"], quiet=True, new=True, image=own.picture(note) if not (same and same["image"]) else None, files=note["files"] if not (same and same["files"]) and note["files"] else None)
         shutil.rmtree(own.folder)
     bus.emit("brain", brain=home.key)
     bus.emit("brain", brain=own.key)
@@ -426,7 +465,7 @@ def recall_relevant(home, query, budget=4500):
     for source, note, cap in [("", note, 1300) for note in own] + [("Shared ", note, 800) for note in shared().search(query, 2)]:
         if note["score"] < 0.6:
             continue
-        text = note["body"][:cap] + (" […]" if len(note["body"]) > cap else "")
+        text = "It may fit. If so, read it with use_skill before you start" if note["section"] == "Skills" else note["body"][:cap] + (" […]" if len(note["body"]) > cap else "")
         block = f"{source}{note['section']}: {note['title']}\n{text}"
         if used + len(block) <= budget:
             used += len(block)

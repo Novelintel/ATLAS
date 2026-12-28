@@ -1,9 +1,10 @@
 from pathlib import Path
 
 from .. import documents
+from ..paths import sensitive
 from ..permissions import require
 from . import choice, number, tool
-from .files import locate
+from .files import locate, short
 
 
 def has(kind):
@@ -34,9 +35,9 @@ def generate_video(run, prompt, seconds=2, shape="wide"):
 def transcribe(run, path):
     from ..voice import voice
     target = locate(run, path)
-    require(run, "files_read", f"Listen to {target.name}")
+    require(run, "files_read", f"Listen to {target.name}", forced=sensitive(target))
     if not target.is_file():
-        raise ValueError("This file does not exist")
+        raise ValueError("This is a folder. Give one file" if target.is_dir() else "This file does not exist")
     result = {"text": voice.transcribe_file(target) or "No speech was found"}
     if documents.is_film(target):
         result["images"] = voice.frames(target)
@@ -46,7 +47,7 @@ def transcribe(run, path):
 @tool("show_file", "Show a picture, video or file to your user in the chat.", {"path": "File path"}, "files_read", lambda a: f"showing {Path(a.get('path', '')).name}")
 def show_file(run, path):
     target = locate(run, path)
-    require(run, "files_read", f"Show {target.name}")
+    require(run, "files_read", f"Show {short(target)}", forced=sensitive(target))
     if not target.is_file():
-        raise ValueError("This file does not exist")
+        raise ValueError("This is a folder. Give one file" if target.is_dir() else "This file does not exist")
     return {"text": "Your user sees the file now", "files": [str(target)]}

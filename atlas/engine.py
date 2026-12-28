@@ -13,7 +13,7 @@ import urllib.parse
 from collections import deque
 from pathlib import Path
 
-from . import hub, net, paths, planner, runtime
+from . import hub, net, paths, planner, power, runtime
 from .bus import bus
 from .log import background, log
 from .process import spawn
@@ -23,8 +23,9 @@ EFFORT = {
     "low": {"think": 256, "answer": 1500, "steps": 12, "level": "low"},
     "medium": {"think": 1024, "answer": 4096, "steps": 40, "level": "medium"},
     "high": {"think": 4096, "answer": 8192, "steps": 120, "level": "high"},
-    "max": {"think": 12288, "answer": 12288, "steps": 400, "level": "high"},
+    "max": {"think": 12288, "answer": 12288, "steps": 400, "level": "max"},
 }
+LEVELS = ("minimal", "low", "medium", "high", "xhigh", "max")
 
 
 class Stopped(Exception):
@@ -81,6 +82,7 @@ class Engine:
         self.model = None
         self.port = 0
         self.key = ""
+        self.levels = LEVELS[1:4]
         self.plan = None
         self.active = 0
         self.queue = deque()
@@ -153,12 +155,13 @@ class Engine:
         self.tell("loading")
         info = hub.header(key)
         vision = os.path.getsize(model["eyes"]) if model.get("eyes") and os.path.exists(model["eyes"]) else 0
+        sight, current, drive = bool(settings.get("desktop") or settings.get("live_view")), runtime.build(engine["tag"]) >= runtime.REPEATS, planner.hardware.drive(model["path"])
         problem = "This model needs more memory than this computer has free. Close other apps or choose a smaller model"
         for attempt in range(4):
             if cancel and cancel.is_set():
                 self.tell("off")
                 raise Stopped(cancel.reason)
-            choice = planner.plan(info, vision, limit=int(settings.get("context_limit") or 0), tight=attempt)
+            choice = planner.plan(info, vision, limit=int(settings.get("context_limit") or 0), tight=attempt, sight=sight, pooled=current, drive=drive)
             if attempt == 3 or not choice:
                 choice = None if attempt < 3 else self.fallback(info)
             if not choice:
@@ -189,7 +192,7 @@ class Engine:
         command = [
             str(engine["binary"]), "-m", model["path"], "--host", "127.0.0.1", "--port", str(self.port), "-c", str(choice["context"]), "-np", "2", "--kv-unified",
             "-t", str(choice["threads"]), "-tb", str(choice["threads_batch"]), "-fa", "auto", "-ctk", choice["cache"], "-ctv", choice["cache"],
-            "--jinja", "--no-ui", "--offline", "--cache-ram", str(self.prompt_cache()), "--ctx-checkpoints", "12",
+            "--jinja", "--no-ui", "--offline", "--alias", model["name"].replace(",", " "), "--cache-ram", str(self.prompt_cache()), "--ctx-checkpoints", "12",
         ]
         if choice.get("auto"):
             command += ["-fit", "on"]
@@ -197,14 +200,18 @@ class Engine:
             command += ["-ngl", str(choice["gpu_layers"]), "-fit", "off"]
             if choice["expert_layers"]:
                 command += ["--n-cpu-moe", str(choice["expert_layers"])]
+            if choice.get("pool"):
+                command += ["--moe-cache-fit", "--fit-target", str(choice["margin"]), "--load-mode", "mmap", *(["--moe-cache-cpu-share", "1"] if choice["pool"] == "drive" else [])]
             if choice["split"]:
                 command += ["-ts", ",".join(str(part) for part in choice["split"])]
         if model.get("eyes") and os.path.exists(model["eyes"]):
             command += ["--mmproj", model["eyes"], "--image-max-tokens", "1400"]
             if not choice["vision_on_gpu"]:
                 command += ["--no-mmproj-offload"]
+        if runtime.build(engine["tag"]) >= runtime.REPEATS:
+            command += ["--spec-type", "ngram-mod"]
         env = runtime.clean_environment(engine["libraries"])
-        env["LLAMA_API_KEY"] = self.key
+        env.update(LLAMA_API_KEY=self.key, CUDA_DEVICE_ORDER="PCI_BUS_ID")
         output = open(paths.LOGS / "engine.log", "wb")
         self.process = spawn(command, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT, env=env, start_new_session=True)
         output.close()
@@ -219,13 +226,31 @@ class Engine:
                 connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=2)
                 connection.request("GET", "/health")
                 if connection.getresponse().status == 200:
-                    return
+                    return self.learn()
             except OSError:
                 pass
             finally:
                 connection.close()
             time.sleep(0.15)
         raise EngineError("The model took too long to start")
+
+    def learn(self):
+        self.levels = LEVELS[1:4]
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        try:
+            connection.request("GET", "/props", headers={"Authorization": f"Bearer {self.key}"})
+            known = json.loads(connection.getresponse().read())["chat_template_caps"]["reasoning_effort_levels"]
+            self.levels = [level for level in LEVELS if level in known] or self.levels
+        except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
+            pass
+        finally:
+            connection.close()
+
+    def effort(self, wanted):
+        if wanted not in LEVELS:
+            return wanted
+        place = LEVELS.index(wanted)
+        return min(self.levels, key=lambda level: (abs(LEVELS.index(level) - place), -LEVELS.index(level)))
 
     def prompt_cache(self):
         free = planner.hardware.memory()["free"] / 1024 ** 2
@@ -346,11 +371,12 @@ class Engine:
             body["parallel_tool_calls"] = False
         if schema:
             body["response_format"] = {"type": "json_schema", "json_schema": {"name": "answer", "schema": schema, "strict": True}}
-        if model["kind"] == "local":
+        local = model["kind"] == "local"
+        if local:
             body["chat_template_kwargs"] = {"enable_thinking": thinking}
             body["thinking_budget_tokens"] = level["think"] if thinking else 0
             if thinking:
-                body["reasoning_effort"] = level["level"]
+                body["reasoning_effort"] = self.effort(level["level"])
             body["cache_prompt"] = True
             address, token = f"http://127.0.0.1:{self.port}", self.key
         else:
@@ -369,6 +395,8 @@ class Engine:
         usage, timing = {}, {}
         started = time.time()
         first = None
+        near = local or parts.hostname in ("127.0.0.1", "localhost", "::1")
+        work = power.meter.start() if near else None
         try:
             cancel.check()
             connection.request("POST", parts.path + "/v1/chat/completions", json.dumps(body).encode(), head)
@@ -426,6 +454,8 @@ class Engine:
         finally:
             cancel.connection = None
             connection.close()
+            energy = power.meter.stop(work) if near else 0
+            store.count("energy", model["name"], energy)
         seconds = time.time() - started
         produced = usage.get("completion_tokens", 0)
         self.speed = round(timing.get("predicted_per_second") or produced / max(time.time() - (first or started), 0.1), 1)
@@ -435,7 +465,7 @@ class Engine:
         if bot:
             store.count("bot", bot, produced + usage.get("prompt_tokens", 0))
         return {
-            "text": "".join(text), "thought": "".join(thought), "finish": finish, "prompt": usage.get("prompt_tokens", 0), "produced": produced, "seconds": round(seconds, 2),
+            "text": "".join(text), "thought": "".join(thought), "finish": finish, "prompt": usage.get("prompt_tokens", 0), "produced": produced, "seconds": round(seconds, 2), "energy": energy,
             "calls": [{"id": call["id"] or "call_" + secrets.token_hex(5), "name": call["name"], "arguments": call["arguments"]} for _, call in sorted(calls.items()) if call["name"]],
         }
 
@@ -449,8 +479,6 @@ class Engine:
         except (ValueError, AttributeError):
             detail = text
         raise EngineError(f"The model reported a problem: {str(detail)[:300] or status}")
-
-
 
 
 def picture(path, side=1280):

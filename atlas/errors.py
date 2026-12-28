@@ -1,4 +1,5 @@
 import errno
+import ipaddress
 import json
 import re
 import secrets
@@ -52,7 +53,10 @@ def place(address):
 
 def nearby(address):
     host = urllib.parse.urlsplit(address or "").hostname or ""
-    return host in ("localhost", "::1") or host.startswith(("127.", "192.168.", "10."))
+    try:
+        return host == "localhost" or ipaddress.ip_address(host).is_private
+    except ValueError:
+        return host.endswith((".local", ".lan", ".home"))
 
 
 def detail(error):

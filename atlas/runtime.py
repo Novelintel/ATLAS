@@ -16,6 +16,7 @@ from .jobs import jobs
 from .log import log
 
 LLAMA = ("ggml-org/llama.cpp", "b13713")
+REPEATS = 13713
 DIFFUSION = ("leejet/stable-diffusion.cpp", "master-1307-0a45f1e")
 SPEECH_VERSION = "2.0.4"
 SHIELD_VERSION = "0.2.1"
@@ -40,14 +41,18 @@ def unpack(archive, folder):
                 if mode & 0o111 and not entry.is_dir():
                     os.chmod(fresh / entry.filename, 0o755)
     else:
-        with tarfile.open(archive) as box:
-            if hasattr(tarfile, "data_filter"):
-                box.extractall(fresh, filter="data")
-            else:
-                careful(box, fresh)
+        extract(archive, fresh)
     shutil.rmtree(folder, ignore_errors=True)
     fresh.replace(folder)
     return folder
+
+
+def extract(archive, folder):
+    with tarfile.open(archive) as box:
+        if hasattr(tarfile, "data_filter"):
+            box.extractall(folder, filter="data")
+        else:
+            careful(box, folder)
 
 
 def careful(box, folder):

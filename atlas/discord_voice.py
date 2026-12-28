@@ -522,7 +522,7 @@ class Rooms:
 
     def where(self):
         owner = str(self.channel.owner().get("owner") or "")
-        return next(((guild, inside[owner][0]) for guild, inside in self.people.items() if owner in inside), None)
+        return next(((guild, inside[owner][0]) for guild, inside in list(self.people.items()) if owner in inside), None)
 
     def check(self):
         item, place = self.channel.owner(), self.where()
@@ -602,7 +602,7 @@ class Rooms:
         if kept and kept[1] in self.rooms.get(kept[0], {}):
             return tuple(kept)
         wanted = (self.channel.owner().get("room") or "").strip().lower()
-        for guild, rooms in self.rooms.items():
+        for guild, rooms in list(self.rooms.items()):
             found = sorted((bool(wanted) and name.strip().lower() != wanted, position, room) for room, (position, name) in rooms.items())
             if found and self.channel.member(guild):
                 return guild, found[0][2]

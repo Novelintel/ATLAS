@@ -116,12 +116,13 @@ def export(bot_id, with_brain=False):
                 box.writestr("brain/" + note["id"], (home.folder / note["id"]).read_text("utf-8"))
                 if with_brain and home.picture(note):
                     box.write(home.picture(note), "brain/pictures/" + note["image"])
+                brain.pack_files(box, home.files(note))
     return output.getvalue()
 
 
 def load(data):
     with zipfile.ZipFile(io.BytesIO(data)) as box:
-        if "bot.json" not in box.namelist():
+        if "bot.json" not in box.namelist() or box.getinfo("bot.json").file_size > 4_000_000:
             raise ValueError("This is not an ATLAS bot file")
         content = json.loads(box.read("bot.json"))
         if content.get("format") != "atlas-bot":
@@ -137,5 +138,5 @@ def load(data):
         for name in box.namelist():
             if name.startswith("brain/") and name.endswith(".md") and box.getinfo(name).file_size < 2_000_000:
                 head, body = brain.parse(box.read(name).decode("utf-8", "replace"))
-                home.save(head.get("section") or "Knowledge", head.get("title") or "Note", body, quiet=True, new=True, image=brain.packed_picture(box, head, "brain/pictures/"))
+                home.save(head.get("section") or "Knowledge", head.get("title") or "Note", body, quiet=True, new=True, image=brain.packed_picture(box, head, "brain/pictures/"), files=brain.packed_files(box, head))
     return bot

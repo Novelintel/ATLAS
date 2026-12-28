@@ -1,6 +1,5 @@
 import base64
 import email
-import email.utils
 import hashlib
 import imaplib
 import json
@@ -511,7 +510,7 @@ class Email(Channel):
                     if self.item["code"].lower() not in subject.lower():
                         continue
                     box.uid("store", identity, "+FLAGS", "(\\Seen)")
-                    if email.utils.parseaddr(connectors.decode(message["From"]))[1].lower() != self.secret["owner"].lower():
+                    if connectors.sender(message) != self.secret["owner"].lower():
                         continue
                     text, _ = connectors.body_of(message)
                     text = re.split(r"\n\s*(?:On .+wrote:|Am .+schrieb.*:|-{3,} ?Original)|\n>", text)[0].strip()

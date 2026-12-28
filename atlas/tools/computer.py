@@ -5,6 +5,7 @@ import time
 from .. import desktop as control
 from .. import windows
 from ..desktop import desktop
+from ..live_view import live, possible
 from ..permissions import allowed, is_payment, require
 from ..store import settings
 from . import choice, number, tool
@@ -20,7 +21,9 @@ def guarded(group):
         def work(run, *values, **named):
             try:
                 desktop.turn(run)
-                return function(run, *values, **named)
+                result = function(run, *values, **named)
+                live.follow(run)
+                return result
             except control.Ended:
                 desktop.release()
                 allowed(run, group, "Go on using the desktop? The access was stopped, for example with the button in the top bar", "", False, True)
@@ -34,12 +37,34 @@ def guarded(group):
 }, "screen", lambda a: "looking at the screen", switched_on)
 @guarded("screen")
 def screen_look(run, mode="elements", window="", x=None, y=None):
+    x, y = place(x, y)
     require(run, "screen", "Look at the screen")
     if mode == "screenshot":
         near = (float(x), float(y)) if x is not None and y is not None else None
         path = desktop.shot(near)
         return {"text": "Enlarged part of the screen. The numbers at the top are x and the numbers on the left are y, use them to click." if near else "Screenshot of the whole screen. Positions go from 0 to 1000 in both directions, 0,0 is the top left corner.", "images": [str(path)]}
     return desktop.reader().describe(window)
+
+
+@tool("screen_watch", "Watch the screen for some seconds, for example a video, a game, an animation or a progress bar. You get up to six pictures in order that show how it changed.", {"seconds": number("How long to watch", 1, 60)}, "screen", lambda a: "watching the screen", possible)
+@guarded("screen")
+def screen_watch(run, seconds):
+    require(run, "screen", "Look at the screen")
+    found = live.record(run, max(1, min(60, float(seconds))))
+    if not found:
+        return "The screen could not be seen"
+    return {"text": f"Watched for {seconds} seconds. " + ("Nothing changed." if len(found) < 2 else "The pictures are from second " + ", ".join(f"{moment:.1f}" for moment, _ in found) + "."), "images": [path for _, path in found], "series": True}
+
+
+def place(x, y):
+    if x is None or isinstance(x, (int, float)):
+        return x, y
+    numbers = [float(value) for value in re.findall(r"-?\d+(?:\.\d+)?", str(x))]
+    if len(numbers) == 4:
+        return (numbers[0] + numbers[2]) / 2, (numbers[1] + numbers[3]) / 2
+    if len(numbers) == 2:
+        return numbers[0], numbers[1]
+    raise ValueError("Give x and y as two numbers from 0 to 1000")
 
 
 def stops(path, x, y, to_x, to_y):
@@ -61,6 +86,7 @@ def stops(path, x, y, to_x, to_y):
 }, "desktop", lambda a: {"type": "typing", "key": f"pressing {a.get('text', '')}", "scroll": "scrolling", "copy": "copying", "wait": "waiting"}.get(a.get("action"), "using the mouse"), switched_on)
 @guarded("desktop")
 def desktop_act(run, action, element=None, x=None, y=None, text="", clear=False, to_x=None, to_y=None, path="", hold="", amount=None):
+    (x, y), (to_x, to_y) = place(x, y), place(to_x, to_y)
     if action == "wait":
         return waited(run, text, amount)
     name = desktop.reader().name(element) if element else ""

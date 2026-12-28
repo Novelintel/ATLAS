@@ -20,9 +20,9 @@ if hardware.nvidia.handles:
 
 from gi.repository import Gdk, Gio, GLib, Gtk, WebKit2
 
-from . import APP_ID, NAME, main, paths, sound, system
+from . import APP_ID, NAME, main, paths, shortcut, sound, system
 from .bus import bus
-from .log import log, trace
+from .log import background, log, trace
 from .store import settings
 from .tasks import tasks
 
@@ -36,6 +36,7 @@ class Application(Gtk.Application):
         self.window = None
         self.view = None
         self.leaving = False
+        self.next = None
         self.crashes = []
         self.held = None
         self.style = Gtk.CssProvider()
@@ -60,6 +61,7 @@ class Application(Gtk.Application):
         action = Gio.SimpleAction.new("quick", None)
         action.connect("activate", lambda *_: self.switch_bar())
         self.add_action(action)
+        background(shortcut.begin, name="shortcut")
         self.hold()
         for name in (signal.SIGINT, signal.SIGTERM):
             GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, name, self.leave)
@@ -72,27 +74,33 @@ class Application(Gtk.Application):
                 self.switch_bar()
             return
         if main.server:
+            if self.replace():
+                return
             try:
                 self.present()
             except Exception:
                 trace("crash")
                 main.show_address(main.server.address)
 
-    def switch_bar(self):
+    def quick_key(self, moment=0):
+        GLib.idle_add(self.switch_bar, moment)
+
+    def switch_bar(self, moment=0):
         try:
-            if self.small and self.small.shown() and self.small.window.is_active():
+            if self.small and self.small.used():
+                self.small.left = -9
                 self.small.hide()
             else:
-                self.open_bar()
+                self.open_bar(moment=moment)
         except Exception:
             trace("crash")
 
-    def open_bar(self, bot_id="", talking=False):
+    def open_bar(self, bot_id="", talking=False, moment=0):
         if not self.small:
             from .bar import Bar
             sound.announce()
             self.small = Bar(self)
-        self.small.show(bot_id, talking)
+        self.small.show(bot_id, talking, moment)
         return False
 
     def bar(self, talking=False, bot_id=""):
@@ -247,6 +255,21 @@ class Application(Gtk.Application):
         system.active = False
         return False
 
+    def replace(self, *options):
+        seen = any(window and window.get_visible() for window in (self.window, self.small and self.small.window))
+        if self.leaving or seen or not main.newer() or not main.idle():
+            return False
+        self.next = options
+        self.leave()
+        return True
+
+    def renew(self):
+        GLib.idle_add(lambda: self.replace("--background") and False)
+
+    def restart(self):
+        self.next = ()
+        GLib.idle_add(self.leave)
+
     def leave(self):
         if self.leaving:
             return False
@@ -258,6 +281,7 @@ class Application(Gtk.Application):
         return False
 
     def end(self):
+        shortcut.close()
         main.finish()
         self.release()
         self.quit()

@@ -33,6 +33,12 @@ def trace(area):
     log(area, traceback.format_exc())
 
 
+def fatal(kind, error, trail):
+    text = "".join(traceback.format_exception(kind, error, trail))
+    log("crash", text)
+    print(hide(text), file=sys.stderr)
+
+
 def guard():
     global _crash
     try:
@@ -40,7 +46,7 @@ def guard():
         faulthandler.enable(_crash)
     except OSError:
         pass
-    sys.excepthook = lambda kind, error, trail: log("crash", "".join(traceback.format_exception(kind, error, trail)))
+    sys.excepthook = fatal
     threading.excepthook = lambda info: log("crash", f"{info.thread.name if info.thread else ''} " + "".join(traceback.format_exception(info.exc_type, info.exc_value, info.exc_traceback)))
 
 

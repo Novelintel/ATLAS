@@ -105,6 +105,28 @@ class Worker:
     def floats(self, body):
         return self.np.frombuffer(body, dtype=self.np.int16).astype(self.np.float32) / 32768
 
+    def listen(self, samples, rate, again=3):
+        stream = self.recogniser.create_stream()
+        stream.accept_waveform(rate, samples)
+        self.recogniser.decode_stream(stream)
+        pieces, times = list(stream.result.tokens), list(stream.result.timestamps)
+        if not again or len(pieces) != len(times) or len(samples) < rate * 1.5:
+            return stream.result.text.strip()
+        size, text = rate // 20, ""
+        level = self.np.abs(samples[:len(samples) // size * size]).reshape(-1, size).mean(axis=1)
+        low, high = self.np.percentile(level, (10, 90))
+        loud = level > max(1.8 * low, 0.2 * high)
+        for place, (start, end) in enumerate(zip([0, *times], [*times, len(samples) / rate])):
+            first, last = int(start * 20) + (6 if place else 0), int(end * 20) - 1
+            if last - first > 28 and loud[first:last].sum() > 16:
+                cuts, third = [first, last], (last - first) // 3
+                if last - first > 0.8 * len(level):
+                    cuts.insert(1, first + third + int(level[first + third:last - third].argmin()))
+                found = " ".join(self.listen(samples[one * size:two * size], rate, again - 1) for one, two in zip(cuts, cuts[1:]))
+                text += f" {found}" if len(found.split()) > 1 else ""
+            text += "".join(pieces[place:place + 1])
+        return " ".join(text.split())
+
     def run(self, head, body):
         action = head["do"]
         if action == "load":
@@ -134,10 +156,7 @@ class Worker:
                 return {"ok": True, "rate": audio.sample_rate}, (samples * 32767).astype(self.np.int16).tobytes()
             return {"ok": True, "rate": effects.RATE}, effects.finish(audio.samples, audio.sample_rate or effects.RATE, head.get("effect", ""))
         if action == "listen":
-            stream = self.recogniser.create_stream()
-            stream.accept_waveform(int(head.get("rate", 16000)), self.floats(body))
-            self.recogniser.decode_stream(stream)
-            return {"ok": True, "text": stream.result.text.strip()}, b""
+            return {"ok": True, "text": self.listen(self.floats(body), int(head.get("rate", 16000)))}, b""
         if action == "watch":
             fresh = self.floats(body)
             self.past = self.np.concatenate([self.past, fresh])[-16000 * 32:]

@@ -44,6 +44,17 @@ def ask(bot_id, text, look=False, files=()):
     return chat
 
 
+def put(text):
+    from .desktop import desktop
+    text = text.strip()
+    if not text:
+        raise ValueError("There is no text yet")
+    if system.window:
+        system.window.bar_hide()
+        time.sleep(0.4)
+    desktop.insert(text)
+
+
 def see(bot):
     from .desktop import desktop
     if not settings.get("desktop"):

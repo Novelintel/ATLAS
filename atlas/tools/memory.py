@@ -1,10 +1,12 @@
+import re
 from pathlib import Path
 
-from .. import brain
+from .. import brain, skills
+from ..paths import sensitive
 from ..permissions import require
 from ..store import store
 from . import choice, tool
-from .files import locate, sensitive
+from .files import locate, short
 
 
 def own_sections(run):
@@ -15,7 +17,8 @@ def own_sections(run):
     "section": lambda run: choice("Where it belongs. About you is everything about your user, About me is only about yourself, the assistant", "About me", "About you", "Skills", "Knowledge", "Lessons", "Tasks", *own_sections(run)), "title": "Short title. An existing title is replaced", "content": "What to remember, complete and clear",
 }, None, lambda a: f"remembering {a.get('title', '')}")
 def remember(run, section, title, content):
-    kept = run.brain.find(title, run.brain.section(section))
+    section = run.brain.section(section)
+    kept = run.brain.find(title, section)
     if kept and len(kept["body"]) > len(content) * 2 and content not in kept["body"]:
         content = f"{kept['body']}\n- {content}"
     run.brain.save(section, title, content, by="bot")
@@ -63,11 +66,42 @@ def recall(run, query):
 @tool("forget", "Delete a note from your Second Brain.", {"title": "Exact title"}, None, lambda a: f"forgetting {a.get('title', '')}")
 def forget(run, title):
     for layer in run.brain.layers():
-        note = layer.find(title)
+        note = layer.find(title) or layer.find(re.sub(r"^\[[^\]]*\]\s*", "", title))
         if note:
             layer.delete(note["id"])
-            return f"Deleted {title}"
-    raise ValueError("There is no note with this title")
+            return f"Deleted {note['title']}"
+    raise ValueError("There is no note with this title. Notes you have: " + ", ".join(note["title"] for layer in run.brain.layers() for note in layer.notes()[:60]))
+
+
+@tool("use_skill", "Read the complete instructions of one of your skills. Do this before you start a job that one of them fits.", {"name": "Name of the skill from the list"}, None, lambda a: f"reading the skill {a.get('name', '')}", lambda run: bool(run and skills.known(run.brain)))
+def use_skill(run, name):
+    found = skills.find(run.brain, name)
+    if not found:
+        raise ValueError("There is no skill with this name. You have: " + ", ".join(note["title"] for _, note in skills.known(run.brain)[:60]))
+    layer, note = found
+    run.skills[note["title"]] = layer
+    return skills.read(layer, note)[:24000]
+
+
+@tool("add_skill", "Get ready-made instructions for a kind of job (a skill, which is a folder with a SKILL.md) and keep them. Your user sees them first and decides.", {
+    "source": "GitHub project, link to a folder or file there, other web address, or a file or folder on this computer", "name?": "Which one, if there are several",
+}, "profile", lambda a: f"getting the skill {a.get('name') or a.get('source', '')}")
+def add_skill(run, source, name=""):
+    from .web import public
+    if source.strip().startswith(("/", "~", ".")) or not source.strip().startswith("http") and locate(run, source).exists():
+        target = locate(run, source)
+        require(run, "files_read", f"Read {short(target)}", forced=sensitive(target))
+        found, wanted = skills.gather(skills.folder(target), short(target)), None
+    else:
+        found, wanted = skills.fetch(source, public)
+    kept = skills.keep(found, name or wanted)
+    if len(kept["skills"]) > 1:
+        return "There are several skills. Call add_skill again with the name of the right one:\n" + "\n".join(f"- {item['title']}: {item['about'][:200]}" for item in kept["skills"][:80])
+    item = kept["skills"][0]
+    parts = [item["about"], *(f"Careful: {text}." for text in item["warnings"]), "Files: " + ", ".join(file["name"] for file in item["files"][:30]) if item["files"] else "", item["text"]]
+    require(run, "profile", f"Add the skill {item['title']} from {item['source']}", "\n\n".join(part for part in parts if part), forced=True)
+    title = skills.add(kept["token"], item["number"], run.brain.key)
+    return f"The skill {title} is saved. Read it with use_skill before you use it"
 
 
 @tool("share_skill", "Add a general skill, tip or lesson to the shared Second Brain so that all bots can use it. Never include names, addresses, private folders or anything about your user or yourself.", {

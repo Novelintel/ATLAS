@@ -4,10 +4,11 @@ from .. import routines, steps
 from ..bus import bus
 from ..channels import channels
 from ..events import KINDS
+from ..paths import sensitive
 from ..permissions import require
 from ..store import settings, store
 from . import choice, number, tool
-from .files import locate
+from .files import locate, short
 
 
 def ago(moment):
@@ -37,9 +38,9 @@ def manage_task(run, action, id="", message=""):
     mine = [task for task in mine if task["id"] != run.task_id]
     if action == "list":
         return "\n".join(f"{task['id'][:6]} {task['state']}: {task['title']} {('- ' + task['activity']) if task.get('activity') else ''} ({ago(task['started'])})" for task in mine) or "No tasks yet"
-    chosen = next((task for task in mine if task["id"].startswith(id)), None) if id else next((task for task in mine if task["state"] in ("running", "waiting")), mine[0] if mine else None)
+    chosen = next((task for task in mine if task["id"].startswith(id) or task["title"].lower() == id.lower()), None) if id else next((task for task in mine if task["state"] in ("running", "waiting")), mine[0] if mine else None)
     if not chosen:
-        raise ValueError("There is no such task")
+        raise ValueError("There is no such task. Use list to see your tasks")
     if action == "stop":
         tasks.stop(task_id=chosen["id"])
         return f"Stopped {chosen['title']}"
@@ -56,15 +57,24 @@ def manage_task(run, action, id="", message=""):
 
 
 @tool("schedule_routine", "Create a routine in your profile that you carry out automatically at certain times or when something happens. For example a new PDF in a folder, a low battery or a connected USB stick are events.", {
-    "title": "Short title", "instructions": "What to do each time, complete", "kind": choice("How often. event means whenever something happens", "once", "daily", "weekly", "monthly", "interval", "event"), "time?": "Time like 07:30 for daily, weekly and monthly",
-    "days?": {"type": "array", "items": {"type": "string"}, "description": "Weekdays for weekly, in English"}, "day?": number("Day of the month", 1, 31), "minutes?": number("Minutes between runs for interval", 1), "at?": "Date and time like 2026-01-31 18:00 for once",
+    "title": "Short title", "instructions": "What to do each time, complete", "kind": choice("How often. daily is every day of the week. weekly is on the days given in days, also for Monday to Friday. event is whenever something happens", "once", "daily", "weekly", "monthly", "interval", "event"), "time?": "Time like 07:30 for daily, weekly and monthly",
+    "days?": {"type": "array", "items": {"type": "string"}, "description": "For weekly: weekdays in English, such as saturday, or monday-friday"}, "day?": number("Day of the month", 1, 31), "minutes?": number("Minutes between runs for interval", 1), "at?": "For once, in the words of your user: friday 18:00, tomorrow 9:00, in 10 minutes, or a date like 2026-01-31 18:00",
     "event?": choice("For kind event: file means a new file arrives in folder, battery means it falls to level, drive means a USB stick is connected, online means the internet is back, start means ATLAS starts", *KINDS), "folder?": "Folder to watch for the event file", "name?": "File names for the event file, such as *.pdf. Empty for every file", "level?": number("Percent for the event battery", 5, 95),
 }, "routines", lambda a: f"scheduling {a.get('title', '')}")
 def schedule_routine(run, title, instructions, kind, time="", days=None, day=1, minutes=0, at="", event="", folder="", name="", level=20):
-    plan = routines.clean({"kind": kind, "time": time, "days": days or [], "day": day, "minutes": minutes, "at": at, "event": event, "folder": folder, "name": name, "level": level})
+    days = [item for item in days or [] if str(item).strip()]
+    chosen = routines.weekdays(days) if days and kind not in ("weekly", "event") else []
+    if 0 < len(chosen) < 7 and not at:
+        if kind == "daily":
+            kind = "weekly"
+        elif kind == "once" and len(chosen) == 1:
+            at = routines.DAYS[chosen[0]]
+        else:
+            raise ValueError("Weekdays only work with the kind weekly and a time. Use it, or leave days out and tell your user that this routine does not look at weekdays")
+    plan = routines.clean({"kind": kind, "time": time, "days": days, "day": day, "minutes": minutes, "at": at, "event": event, "folder": folder, "name": name, "level": level})
     require(run, "routines", f"Add the routine '{title}'", f"{routines.describe(plan)}\n{instructions}")
     item = routines.save(run.bot["id"], title, instructions, plan, channel=run.channel)
-    return f"The routine is saved in your profile: {item['text']}"
+    return f"The routine is saved in your profile: {item['text']}{', also on Saturday and Sunday' if plan['kind'] == 'daily' else ''}"
 
 
 @tool("manage_routines", "List, delete, pause or start your routines.", {"action": choice("What to do", "list", "delete", "pause", "start"), "title?": "Title of the routine"}, "routines", lambda a: "looking at routines")
@@ -89,9 +99,13 @@ def message_user(run, channel, text, file=""):
     link = channels.find(bot, channel)
     if not link:
         raise ValueError("Unknown messaging app. Yours: " + ", ".join(item["name"] for item in bot.get("channels", [])))
+    target = locate(run, file) if file else None
+    if target and not target.is_file():
+        raise ValueError("This file does not exist")
     require(run, "messages", f"Send a message on {link.item['name']}", text)
-    files = [str(locate(run, file))] if file else []
-    link.deliver(text, files)
+    if target:
+        require(run, "files_read", f"Send {short(target)}", forced=sensitive(target))
+    link.deliver(text, [str(target)] if target else [])
     run.told = run.told or link.item["id"] == run.channel
     return f"Sent on {link.item['name']}"
 

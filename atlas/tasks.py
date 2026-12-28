@@ -106,7 +106,7 @@ class Tasks:
     def lately(self, chat, home, hidden=False):
         rows = store.messages(chat["id"])
         if hidden or rows and time.time() - rows[-1].get("created", 0) < 1800:
-            return ""
+            return None
         return brain.lately(home)
 
     def launch(self, chat, bot, row=None, kind="chat", task=None, speak=None, on_done=None, earlier=()):
@@ -165,6 +165,8 @@ class Tasks:
             try:
                 if len(answer) + run.used_tools * 100 > 40:
                     agent.reflect(run)
+                if run.skills:
+                    agent.improve(run)
             except (Stopped, EngineError):
                 pass
             finally:
@@ -213,10 +215,10 @@ class Tasks:
 
     def start(self, bot, title, instructions, until=0, origin=None, routine=None, channel=None, files=()):
         source = store.get("chats", origin) if origin else None
-        chat = self.new_chat(bot, title[:60], "task", titled=True, memory=source.get("memory", True) if source else True, watch=bool(source and source.get("watch")), brain_id=(source.get("brain_id") or source["id"]) if source else None, model=source.get("model") if source else None, channel=channel)
+        chat = self.new_chat(bot, title[:60], "task", titled=True, memory=source.get("memory", True) if source else True, watch=bool(source and source.get("watch")), folder=source.get("folder", "") if source else "", brain_id=(source.get("brain_id") or source["id"]) if source else None, model=source.get("model") if source else None, channel=channel)
         task = self.create(bot, chat["id"], title, instructions, True, until, origin, routine)
         extra = f"\n\nWork on this until {time.strftime('%A %H:%M', time.localtime(until))}." if until else ""
-        self.launch(chat, bot, agent.user_row(brain.of_chat(chat), instructions + extra, files), "task", task)
+        self.launch(chat, bot, agent.user_row(brain.of_chat(chat), instructions + extra, files, lately=""), "task", task)
         return task
 
     def stop(self, chat_id=None, task_id=None, reason="stopped"):

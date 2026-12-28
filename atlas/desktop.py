@@ -12,11 +12,12 @@ import tempfile
 import threading
 import time
 
-from . import paths, runtime
+from . import compositors, paths, runtime
 from .log import log, trace
 from .process import spawn
 from .screen_worker import matching
 from .store import new_id, settings
+from .wayland import Hands, drained, poured, suits
 
 KEYS = {
     "enter": 0xFF0D, "return": 0xFF0D, "tab": 0xFF09, "escape": 0xFF1B, "esc": 0xFF1B, "backspace": 0xFF08, "delete": 0xFFFF, "space": 0x20, "up": 0xFF52, "down": 0xFF54, "left": 0xFF51, "right": 0xFF53,
@@ -86,21 +87,6 @@ def keysym(char):
     return code if 0x20 <= code <= 0x7E or 0xA0 <= code <= 0xFF else 0x01000000 + code
 
 
-def drained(pipe, limit=200000, patience=3):
-    parts, until = [], time.time() + patience
-    try:
-        while time.time() < until and sum(map(len, parts)) < limit:
-            if not select.select([pipe], [], [], 0.2)[0]:
-                continue
-            part = os.read(pipe, 65536)
-            if not part:
-                break
-            parts.append(part)
-    finally:
-        os.close(pipe)
-    return b"".join(parts).decode("utf-8", "replace")
-
-
 class Portal:
     NAME, PATH = "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop"
 
@@ -156,7 +142,7 @@ class Portal:
             self.session = self.request(remote, "CreateSession", "(a{sv})", (), {"session_handle_token": ("s", "atlas" + new_id())})["session_handle"]
         except self.GLib.Error as error:
             log("desktop", error.message)
-            raise DesktopError("This desktop does not let apps use mouse and keyboard. It works on GNOME, KDE Plasma and other desktops that offer the RemoteDesktop portal, and in every X11 session. Files, terminal and browser work everywhere") from error
+            raise DesktopError("This desktop does not let apps use mouse and keyboard. It works on GNOME, KDE Plasma, Cinnamon, XFCE, MATE, Budgie, Sway, Hyprland and in every X11 session. Files, terminal and browser work everywhere") from error
         self.request("ScreenCast", "SelectSources", "(oa{sv})", (self.session,), {"types": ("u", 1), "multiple": ("b", False), "cursor_mode": ("u", 2)})
         self.clipboard = True
         try:
@@ -176,6 +162,7 @@ class Portal:
         node, details = results["streams"][0]
         self.stream = node
         self.width, self.height = details.get("size", (1920, 1080))
+        self.corner = details.get("position", (0, 0))
         answer = self.bus.call_with_unix_fd_list_sync(self.NAME, self.PATH, "org.freedesktop.portal.ScreenCast", "OpenPipeWireRemote", self.GLib.Variant("(oa{sv})", (self.session, {})), None, self.Gio.DBusCallFlags.NONE, 10000, None, None)
         pipe = answer[1].get(answer[0].unpack()[0])
         self.watch(pipe, node)
@@ -192,9 +179,8 @@ class Portal:
         def wanted(connection, name, place, interface_name, signal, parameters):
             session, kind, serial = parameters.unpack()
             answer = self.bus.call_with_unix_fd_list_sync(self.NAME, self.PATH, "org.freedesktop.portal.Clipboard", "SelectionWrite", self.GLib.Variant("(ou)", (self.session, serial)), None, self.Gio.DBusCallFlags.NONE, 5000, None, None)
-            with os.fdopen(answer[1].get(answer[0].unpack()[0]), "wb") as pipe:
-                pipe.write(text.encode())
-            self.call("Clipboard", "SelectionWriteDone", "(oub)", (self.session, serial, True))
+            done = poured(answer[1].get(answer[0].unpack()[0]), text.encode())
+            self.call("Clipboard", "SelectionWriteDone", "(oub)", (self.session, serial, done))
             served.append(time.time())
         self.context.push_thread_default()
         try:
@@ -271,8 +257,12 @@ class Portal:
         self.notify("NotifyKeyboardKeysym", "(oa{sv}iu)", symbol, 1 if down else 0)
 
     def wheel(self, amount, sideways=False):
+        smooth, way = compositors.kwin.here(), 1 if amount > 0 else -1
         for _ in range(abs(amount)):
-            self.notify("NotifyPointerAxisDiscrete", "(oa{sv}ui)", int(sideways), 1 if amount > 0 else -1)
+            if smooth:
+                self.notify("NotifyPointerAxis", "(oa{sv}dd)", 15.0 * way * sideways, 15.0 * way * (not sideways))
+            else:
+                self.notify("NotifyPointerAxisDiscrete", "(oa{sv}ui)", int(sideways), way)
             time.sleep(0.03)
 
     def copied(self, ask):
@@ -314,6 +304,8 @@ class Portal:
 
 
 class XServer:
+    direct = True
+
     def __init__(self):
         self.x = ctypes.CDLL("libX11.so.6")
         self.t = ctypes.CDLL("libXtst.so.6")
@@ -368,13 +360,96 @@ class XServer:
             self.x.XFlush(self.display)
             time.sleep(0.03)
 
+    def atom(self, name):
+        return self.x.XInternAtom(self.display, name.encode(), 0)
+
+    def clip(self):
+        long, pointer = ctypes.c_ulong, ctypes.c_void_p
+        self.x.XDefaultRootWindow.argtypes, self.x.XDefaultRootWindow.restype = [pointer], long
+        self.x.XCreateSimpleWindow.argtypes, self.x.XCreateSimpleWindow.restype = [pointer, long, ctypes.c_int, ctypes.c_int, ctypes.c_uint, ctypes.c_uint, ctypes.c_uint, long, long], long
+        self.x.XInternAtom.argtypes, self.x.XInternAtom.restype = [pointer, ctypes.c_char_p, ctypes.c_int], long
+        self.x.XConvertSelection.argtypes = [pointer, long, long, long, long, long]
+        self.x.XCheckTypedWindowEvent.argtypes = [pointer, long, ctypes.c_int, pointer]
+        self.x.XSelectInput.argtypes = [pointer, long, ctypes.c_long]
+        self.x.XGetWindowProperty.argtypes = [pointer, long, long, ctypes.c_long, ctypes.c_long, ctypes.c_int, long] + [pointer] * 5
+        self.x.XFree.argtypes = [pointer]
+        self.x.XSetSelectionOwner.argtypes = [pointer, long, long, long]
+        self.x.XChangeProperty.argtypes = [pointer, long, long, long, ctypes.c_int, ctypes.c_int, pointer, ctypes.c_int]
+        self.x.XSendEvent.argtypes = [pointer, long, ctypes.c_int, ctypes.c_long, pointer]
+        window = self.x.XCreateSimpleWindow(self.display, self.x.XDefaultRootWindow(self.display), 0, 0, 1, 1, 0, 0, 0)
+        self.x.XSelectInput(self.display, window, 1 << 22)
+        self.clip = lambda: window
+        return window
+
+    def heard(self, window, kind, patience):
+        event, until = (ctypes.c_long * 24)(), time.time() + patience
+        while not self.x.XCheckTypedWindowEvent(self.display, window, kind, event):
+            if time.time() > until:
+                return False
+            time.sleep(0.005)
+        return True
+
+    def taken(self, window, name):
+        kind, form, count, left, data = ctypes.c_ulong(), ctypes.c_int(), ctypes.c_ulong(), ctypes.c_ulong(), ctypes.c_void_p()
+        self.x.XGetWindowProperty(self.display, window, name, 0, 1 << 20, 1, 0, *(ctypes.byref(item) for item in (kind, form, count, left, data)))
+        if not data.value:
+            return kind.value, b""
+        try:
+            return kind.value, ctypes.string_at(data, count.value) if form.value == 8 else b""
+        finally:
+            self.x.XFree(data)
+
+    def ready(self, symbols):
+        pass
+
+    def paste(self, text):
+        window, data, given = self.clip(), text.encode(), []
+        if len(data) > 200000:
+            return False
+        board, targets, plain = self.atom("CLIPBOARD"), self.atom("TARGETS"), self.atom("UTF8_STRING")
+        self.x.XSetSelectionOwner(self.display, board, window, 0)
+        for symbol, down in ((KEYS["ctrl"], True), (ord("v"), True), (ord("v"), False), (KEYS["ctrl"], False)):
+            self.key(symbol, down)
+            time.sleep(0.015)
+        event, until = (ctypes.c_ulong * 24)(), time.time() + 1.5
+        while time.time() < until and not (given and time.time() - given[-1] > 0.2):
+            if not self.x.XCheckTypedWindowEvent(self.display, window, 30, event):
+                time.sleep(0.005)
+                continue
+            asker, kind, place = event[5], event[7], event[8] or event[7]
+            if kind == targets:
+                self.x.XChangeProperty(self.display, asker, place, 4, 32, 0, (ctypes.c_ulong * 2)(targets, plain), 2)
+            elif kind == plain:
+                self.x.XChangeProperty(self.display, asker, place, plain, 8, 0, data, len(data))
+                given.append(time.time())
+            else:
+                place = 0
+            answer = (ctypes.c_ulong * 24)(31, 0, 0, 0, asker, event[6], kind, place, event[9])
+            self.x.XSendEvent(self.display, asker, 0, 0, answer)
+            self.x.XFlush(self.display)
+        self.x.XSetSelectionOwner(self.display, board, 0, 0)
+        self.x.XSync(self.display, 0)
+        return bool(given)
+
     def copied(self, ask):
-        command = next((words for words in (["xclip", "-o", "-selection", "clipboard"], ["xsel", "-ob"]) if shutil.which(words[0])), None)
-        if not command:
-            raise DesktopError("Copied text cannot be read here because xclip is not installed. Read the text with elements or a screenshot instead")
         ask()
         time.sleep(0.3)
-        return subprocess.run(command, capture_output=True, timeout=5, check=False).stdout.decode("utf-8", "replace")
+        window, name = self.clip(), self.atom("ATLAS_CLIP")
+        while self.heard(window, 28, 0) or self.heard(window, 31, 0):
+            pass
+        self.x.XConvertSelection(self.display, self.atom("CLIPBOARD"), self.atom("UTF8_STRING"), name, window, 0)
+        if not self.heard(window, 31, 2):
+            return ""
+        kind, data = self.taken(window, name)
+        if kind == self.atom("INCR"):
+            parts, until = [], time.time() + 5
+            while time.time() < until and sum(map(len, parts)) < 200000 and self.heard(window, 28, 2):
+                part = self.taken(window, name)
+                if part[0] and not part[1]:
+                    break
+                parts.append(part[1])
+            data = b"".join(parts)
+        return data.decode("utf-8", "replace")
 
     def close(self):
         self.x.XCloseDisplay(self.display)
@@ -502,6 +577,10 @@ def magnified(image, near, width):
     return sheet
 
 
+def on_x11():
+    return os.environ.get("XDG_SESSION_TYPE") == "x11" or not os.environ.get("WAYLAND_DISPLAY")
+
+
 class Desktop:
     def __init__(self):
         self.lock = threading.RLock()
@@ -533,9 +612,8 @@ class Desktop:
         with self.lock:
             if self.screen:
                 return self.screen
-            kind = XServer if os.environ.get("XDG_SESSION_TYPE") == "x11" or not os.environ.get("WAYLAND_DISPLAY") else Portal
             try:
-                self.screen = kind()
+                self.screen = XServer() if on_x11() else Hands(compositors.output()) if suits() else Portal()
             except DesktopError:
                 raise
             except Exception as error:
@@ -574,8 +652,7 @@ class Desktop:
             image = magnified(image, near, width)
         target = paths.MEDIA / f"screen-{time.strftime('%Y%m%d-%H%M%S')}-{new_id()[:4]}.jpg"
         image.save(target, "JPEG", quality=88)
-        for old in sorted(paths.MEDIA.glob("screen-*.jpg"), key=lambda path: path.stat().st_mtime)[:-150]:
-            old.unlink(missing_ok=True)
+        paths.thin("screen-*", 150)
         return target
 
     def spot(self, x, y):
@@ -679,16 +756,28 @@ class Desktop:
             pasting = hasattr(screen, "paste")
             if pasting and len(text) > 600 and screen.paste(text):
                 return
-            for piece in re.findall(r"[^\x00-\x7f]+|[\x00-\x7f]", text) if pasting else text:
+            direct = hasattr(screen, "direct")
+            if direct:
+                screen.ready([keysym(char) for char in text])
+            for piece in re.findall(r"[^\x00-\x7f]+|[\x00-\x7f]", text) if pasting and not direct else text:
                 if cancel:
                     cancel.check()
-                if pasting and ord(piece[0]) > 126 and screen.paste(piece):
+                if pasting and not direct and ord(piece[0]) > 126 and screen.paste(piece):
                     continue
                 for char in piece:
                     screen.key(keysym(char), True)
                     screen.key(keysym(char), False)
                     time.sleep(random.uniform(0.02, 0.07) if human else 0.004)
         self.retry(work)
+
+    def insert(self, text):
+        if self.retry(lambda screen: hasattr(screen, "paste") and screen.paste(text)):
+            return
+        for place, line in enumerate(text.split("\n")):
+            if place:
+                self.press("shift+enter")
+            if line:
+                self.type(line)
 
     def press(self, combo, times=1, seconds=0):
         symbols = symbols_of(combo)

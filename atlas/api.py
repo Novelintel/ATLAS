@@ -5,14 +5,17 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
-from . import VERSION, agent, bots, brain, catalog, connectors, found, hub, jobs, log as journal, mcp, network, paths, permissions, plugins, quick, routines, runtime, shortcut, sound, starters, steps, studio, system, teach, undo, updates, voice as speech
+from . import VERSION, agent, bots, brain, catalog, connectors, found, hub, jobs, log as journal, mcp, network, paths, permissions, plugins, power, quick, routines, runtime, shortcut, skills, sound, starters, steps, studio, system, teach, undo, updates, voice as speech
 from .bus import bus
 from .call import calls, lines
 from .channels import KINDS, channels
 from .engine import EFFORT, engine
 from .hardware import hardware
 from .lab import lab
+from .library import library
+from .office import preview
 from .permissions import approvals
+from .share import key as share_secret, share
 from .store import settings, store
 from .tasks import tasks
 from .voice import dictation, voice
@@ -21,7 +24,7 @@ from .wake import install as install_wake, ready as wake_ready, wake
 ACTIONS = {}
 OPEN_SETTINGS = {
     "theme", "accent", "density", "text_size", "motion", "user_name", "user_bio", "notify", "notify_sound", "keep_running", "payments", "auto_resume", "idle_unload", "context_limit", "brain_view", "call_wait",
-    "speech_model", "voice", "voice_speed", "echo_cancel", "smooth_mouse", "human_typing", "show_browsing", "sidebar", "setup_done", "default_model", "image_model", "video_model", "microphone", "speaker", "hf_token", "last_bot", "last_chat", "browser", "lab", "call_bridge", "wake", "wake_level", "quick_bot",
+    "speech_model", "voice", "voice_speed", "echo_cancel", "smooth_mouse", "human_typing", "live_view", "improve", "power_price", "share", "show_browsing", "sidebar", "setup_done", "default_model", "image_model", "video_model", "microphone", "speaker", "hf_token", "last_bot", "last_chat", "browser", "lab", "call_bridge", "wake", "wake_level", "quick_bot",
 }
 
 
@@ -57,7 +60,7 @@ def public_settings():
 @action("state")
 def state():
     return {
-        "version": VERSION, "home": str(Path.home()), "data": str(paths.DATA), "settings": public_settings(), "bots": bots.listing(), "chats": chat_list(), "models": store.all("models"), "studio": studio.view(), "jobs": jobs.jobs.view(),
+        "version": VERSION, "newer": system.newer, "home": str(Path.home()), "data": str(paths.DATA), "settings": public_settings(), "bots": bots.listing(), "chats": chat_list(), "models": store.all("models"), "studio": studio.view(), "jobs": jobs.jobs.view(),
         "engine": engine.view(), "runs": [run.view() for run in list(tasks.runs.values())], "approvals": approvals.view(), "tasks": task_list(), "routines": store.all("routines"), "channels": channels.view(),
         "voice": speech.status(), "voices": speech.voices(), "call": calls.view(), "rings": [item["view"] for item in list(calls.ringing.values())], "apps": [connectors.public(app) for app in catalog.APPS], "app_groups": catalog.GROUPS,
         "kinds": KINDS, "permissions": [{key: group[key] for key in ("id", "name", "about")} for group in permissions.GROUPS], "presets": {name: permissions.preset(name) for name in permissions.PRESETS},
@@ -73,9 +76,15 @@ def task_list():
     return store.all("tasks", order="updated desc", limit=300)
 
 
+def work_folder(folder):
+    if folder and (not Path(folder).is_dir() or paths.closed(folder)):
+        raise ValueError("Bots cannot work in this folder")
+    return str(folder or "")
+
+
 @action("chat.new")
-def chat_new(bot_id, memory=True, model="", effort="", thinking=True, watch=False):
-    extra = {"memory": bool(memory), "thinking": bool(thinking), "watch": bool(watch)}
+def chat_new(bot_id, memory=True, model="", effort="", thinking=True, watch=False, folder=""):
+    extra = {"memory": bool(memory), "thinking": bool(thinking), "watch": bool(watch), "folder": work_folder(folder)}
     if model:
         extra["model"] = model
     if effort in EFFORT:
@@ -109,7 +118,9 @@ def chat_stop(chat_id):
 
 @action("chat.update")
 def chat_update(chat_id, **changes):
-    allowed = {key: value for key, value in changes.items() if key in ("title", "archived", "memory", "effort", "thinking", "model", "watch")}
+    allowed = {key: value for key, value in changes.items() if key in ("title", "archived", "memory", "effort", "thinking", "model", "watch", "folder")}
+    if "folder" in allowed:
+        allowed["folder"] = work_folder(allowed["folder"])
     if "title" in allowed:
         allowed["title"] = str(allowed["title"]).strip()[:80] or "Chat"
         allowed["titled"] = True
@@ -117,6 +128,9 @@ def chat_update(chat_id, **changes):
         allowed["archived"] = 1 if allowed["archived"] else 0
     chat = store.change("chats", chat_id, **allowed)
     run = tasks.running(chat_id)
+    if run and "folder" in allowed:
+        run.folder = chat["folder"]
+        run.cwd = run.folder or str(Path.home())
     if run:
         run.effort = chat.get("effort") or run.effort
         run.thinking = chat.get("thinking", True)
@@ -128,6 +142,35 @@ def chat_update(chat_id, **changes):
         engine.warm(allowed["model"])
     bus.emit("chats")
     return chat
+
+
+@action("chat.rewind")
+def chat_rewind(chat_id, message_id):
+    if tasks.running(chat_id):
+        raise ValueError("Stop the bot first")
+    row = store.get("messages", message_id)
+    if not row or row["chat_id"] != chat_id or row["role"] != "user":
+        raise ValueError("This message does not exist anymore")
+    store.delete("messages", "chat_id=? and seq>=?", (chat_id, row["seq"]))
+    for task in store.all("tasks", "chat_id=? and state='failed'", (chat_id,)):
+        tasks.update(task["id"], state="stopped", by_user=True, reason="You went back in the chat")
+    bus.emit("rewound", chat_id=chat_id)
+    return {"text": row["content"], "files": row.get("files") or []}
+
+
+@action("chat.fork")
+def chat_fork(chat_id, message_id):
+    chat, row = store.get("chats", chat_id), store.get("messages", message_id)
+    if not chat or not row or row["chat_id"] != chat_id:
+        raise ValueError("This message does not exist anymore")
+    kept = {key: chat[key] for key in ("memory", "effort", "thinking", "model", "watch", "folder") if key in chat}
+    fresh = tasks.new_chat(bots.get(chat["bot_id"]), f"{chat['title'][:70]} (copy)", titled=True, **kept)
+    for item in store.messages(chat_id):
+        if item["seq"] <= row["seq"] and item["role"] != "changes":
+            store.add_message(fresh["id"], {key: value for key, value in item.items() if key not in ("id", "chat_id", "seq")})
+    tasks.repair(fresh["id"])
+    bus.emit("chats")
+    return fresh
 
 
 @action("chat.delete")
@@ -324,7 +367,10 @@ def routine_remove(id):
 
 @action("routine.run")
 def routine_run(id):
-    return routines.run(store.get("routines", id))
+    item = store.get("routines", id)
+    if not item:
+        raise ValueError("This routine does not exist anymore")
+    return routines.run(item)
 
 
 @action("routines")
@@ -385,6 +431,21 @@ def undo_back(turn="", id="", force=False):
     return undo.back_all(undo.of_turn(turn) if turn else [change] if change else [], bool(force))
 
 
+@action("undo.compare")
+def undo_compare(turn):
+    return undo.compare(turn)
+
+
+@action("undo.part")
+def undo_part(turn, path, number, mark):
+    return undo.part(turn, path, number, mark)
+
+
+@action("undo.again")
+def undo_again(token):
+    undo.again(token)
+
+
 @action("brain.notes")
 def brain_notes(key):
     place = brain.open_brain(key)
@@ -411,7 +472,10 @@ def brain_separate(bot_id):
 
 @action("brain.join")
 def brain_join(chat_id):
-    return brain.join(store.get("chats", chat_id))
+    chat = store.get("chats", chat_id)
+    if not chat:
+        raise ValueError("This chat does not exist anymore")
+    return brain.join(chat)
 
 
 @action("brain.delete")
@@ -422,7 +486,7 @@ def brain_delete(key, id):
 @action("brain.export")
 def brain_export(key):
     place = brain.open_brain(key)
-    return save_export(f"{place.name}-second-brain.atlasbrain", place.pack())
+    return save_export(f"{place.name}-second-brain.atlasbrain", place.pack(True))
 
 
 @action("brain.import")
@@ -443,6 +507,32 @@ def brain_backups(key):
 @action("brain.restore")
 def brain_restore(key, name):
     return brain.restore(brain.open_brain(key), name)
+
+
+@action("skill.look")
+def skill_look(address="", upload=""):
+    if upload:
+        source = paths.inside(paths.UPLOADS, Path(upload).name)
+        try:
+            return skills.keep(skills.gather(skills.folder(source), "a file on this computer"))
+        finally:
+            source.unlink(missing_ok=True)
+    return skills.keep(*skills.fetch(address))
+
+
+@action("skill.add")
+def skill_add(token, number, key):
+    return skills.add(token, number, key)
+
+
+@action("skill.history")
+def skill_history(key, title):
+    return skills.history(key, title)
+
+
+@action("skill.back")
+def skill_back(key, title, number):
+    skills.back(key, title, number)
 
 
 @action("model.recommend")
@@ -577,14 +667,14 @@ def job_remove(key):
 
 @action("hardware")
 def hardware_view():
-    own = 0
+    parts = {}
     if engine.alive():
         try:
-            fields = Path(f"/proc/{engine.process.pid}/statm").read_text().split()
-            own = int(fields[1]) * os.sysconf("SC_PAGE_SIZE")
-        except OSError:
-            own = 0
-    return {**hardware.snapshot(paths.DATA), "engine": engine.view(), "engine_memory": own}
+            parts = {name: int(size) * 1024 for name, size in re.findall(r"(?m)^(Rss\w+):\s+(\d+) kB", Path(f"/proc/{engine.process.pid}/status").read_text())}
+        except (OSError, AttributeError):
+            pass
+    own = parts.get("RssAnon", 0) + parts.get("RssShmem", 0)
+    return {**hardware.snapshot(paths.DATA), "power": power.shown.read(), "engine": engine.view(), "engine_memory": own, "engine_ready": parts.get("RssFile", 0)}
 
 
 @action("approval.answer")
@@ -609,6 +699,11 @@ def settings_set(**values):
         sound.announce()
     if "speech_model" in kept:
         voice.restart()
+    if "share" in kept:
+        share.follow()
+        if share.problem:
+            settings.set("share", False)
+            raise ValueError(share.problem)
     if kept.get("lab") is False:
         lab.leave()
     if kept.get("wake") and not wake_ready():
@@ -623,6 +718,35 @@ def settings_set(**values):
             raise
     bus.emit("settings", settings=public_settings())
     return public_settings()
+
+
+@action("search.page")
+def search_page(address=""):
+    from .errors import explain, nearby
+    from .tools import web
+    address = "".join(address.split()).rstrip("/")
+    if address and not re.match(r"https?://", address):
+        address = ("http://" if nearby("http://" + address) else "https://") + address
+    if address:
+        try:
+            web.own("weather", address)
+        except OSError as error:
+            raise ValueError(explain(error, address)) from error
+    settings.set("search_page", address)
+    bus.emit("settings", settings=public_settings())
+    return {"address": address}
+
+
+@action("share")
+def share_view():
+    share.follow()
+    return share.view()
+
+
+@action("share.key")
+def share_key():
+    share_secret(True)
+    return share.view()
 
 
 @action("teach.start")
@@ -680,6 +804,11 @@ def quick_ask(bot_id, text="", look=False):
 @action("quick.bot")
 def quick_chosen():
     return quick.chosen()["id"]
+
+
+@action("quick.put")
+def quick_put(text):
+    quick.put(text)
 
 
 @action("quick.hide")
@@ -811,6 +940,56 @@ def open_file(path, folder=False):
     system.launch(target)
 
 
+@action("document.preview")
+def document_preview(path, first=1, count=1, wide=900):
+    target = Path(path)
+    if not target.is_file():
+        raise ValueError("This file does not exist anymore")
+    return preview.show(target, first, min(6, int(count)), max(200, min(1600, int(wide))))
+
+
+@action("folders")
+def folders_view(path=""):
+    folder = Path(os.path.normpath(Path(path or "~").expanduser()))
+    while not folder.is_dir():
+        folder = folder.parent
+    try:
+        inside = sorted((item.name for item in folder.iterdir() if item.is_dir() and not item.name.startswith(".")), key=str.lower)
+    except OSError:
+        inside = []
+    return {"path": str(folder), "parent": str(folder.parent) if folder != folder.parent else "", "folders": inside[:500]}
+
+
+@action("library")
+def library_view():
+    return library.view()
+
+
+@action("library.add")
+def library_add(path):
+    library.add(path)
+
+
+@action("library.remove")
+def library_remove(path):
+    library.remove(path)
+
+
+@action("library.check")
+def library_check():
+    library.start()
+
+
+@action("library.problems")
+def library_problems():
+    return library.problems()
+
+
+@action("library.search")
+def library_search(text):
+    return library.search(text, most=12, size=20000)
+
+
 @action("link")
 def open_link(url):
     if not re.match(r"(https?|mailto):", url):
@@ -862,6 +1041,11 @@ def network_view():
 @action("window.close")
 def window_close(keep=False):
     system.close(bool(keep))
+
+
+@action("window.restart")
+def window_restart():
+    system.restart()
 
 
 @optional("lab")

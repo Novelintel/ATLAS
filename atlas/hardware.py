@@ -7,13 +7,25 @@ import subprocess
 import threading
 import time
 
+SYS = "/sys"
 
-def _read(path, fallback=""):
+
+def read(path, fallback=""):
     try:
         with open(path, encoding="utf-8", errors="replace") as handle:
             return handle.read().strip()
     except OSError:
         return fallback
+
+
+def number(path):
+    value = read(path)
+    return int(value) if value.isdigit() else None
+
+
+def times():
+    fields = [int(value) for value in read("/proc/stat").splitlines()[0].split()[1:9]]
+    return sum(fields) - fields[3] - fields[4], sum(fields)
 
 
 class _Memory(ctypes.Structure):
@@ -49,6 +61,22 @@ class Nvidia:
         if self.lib.nvmlSystemGetCudaDriverVersion_v2(ctypes.byref(version)) != 0:
             return 0
         return version.value // 1000 + version.value % 1000 // 10 / 10
+
+    def watts(self):
+        found = []
+        for handle in self.handles:
+            power = ctypes.c_uint()
+            if self.lib.nvmlDeviceGetPowerUsage(handle, ctypes.byref(power)) == 0:
+                found.append(power.value / 1000)
+        return found
+
+    def limits(self):
+        found = []
+        for handle in self.handles:
+            power = ctypes.c_uint()
+            if self.lib.nvmlDeviceGetEnforcedPowerLimit(handle, ctypes.byref(power)) == 0:
+                found.append(power.value / 1000)
+        return found
 
     def read(self):
         found = []
@@ -96,16 +124,16 @@ class Hardware:
         self.static = self._static()
 
     def _static(self):
-        info = _read("/proc/cpuinfo")
+        info = read("/proc/cpuinfo")
         name = re.search(r"model name\s*:\s*(.+)", info) or re.search(r"Model\s*:\s*(.+)", info)
         flags = re.search(r"flags\s*:\s*(.+)", info)
         cores = set()
         fast = {}
-        for folder in glob.glob("/sys/devices/system/cpu/cpu[0-9]*"):
-            siblings = _read(folder + "/topology/thread_siblings_list")
+        for folder in glob.glob(f"{SYS}/devices/system/cpu/cpu[0-9]*"):
+            siblings = read(folder + "/topology/thread_siblings_list")
             if siblings:
                 cores.add(siblings)
-                fast[siblings] = int(_read(folder + "/cpufreq/cpuinfo_max_freq", "0") or 0)
+                fast[siblings] = int(read(folder + "/cpufreq/cpuinfo_max_freq", "0") or 0)
         top = max(fast.values(), default=0)
         strong = sum(1 for value in fast.values() if value >= top * 0.8) if top else len(cores)
         label = name.group(1) if name else os.uname().machine
@@ -121,7 +149,7 @@ class Hardware:
 
     def memory(self):
         values = {}
-        for line in _read("/proc/meminfo").splitlines():
+        for line in read("/proc/meminfo").splitlines():
             key, _, rest = line.partition(":")
             values[key] = int(rest.split()[0]) * 1024
         total = values.get("MemTotal", 0)
@@ -133,51 +161,72 @@ class Hardware:
         }
 
     def cpu_busy(self):
-        fields = [int(value) for value in _read("/proc/stat").splitlines()[0].split()[1:9]]
-        idle, total = fields[3] + fields[4], sum(fields)
+        now = times()
         with self.lock:
-            previous, self.previous = self.previous, (idle, total)
-        if not previous or total == previous[1]:
+            before, self.previous = self.previous, now
+        if not before or now[1] == before[1]:
             return 0.0
-        return round(100 * (1 - (idle - previous[0]) / (total - previous[1])), 1)
+        return round(100 * (now[0] - before[0]) / (now[1] - before[1]), 1)
 
     def cpu_heat(self):
-        for folder in glob.glob("/sys/class/hwmon/hwmon*"):
-            if _read(folder + "/name") in ("coretemp", "k10temp", "zenpower", "cpu_thermal"):
-                value = _read(folder + "/temp1_input")
+        for folder in glob.glob(f"{SYS}/class/hwmon/hwmon*"):
+            if read(folder + "/name") in ("coretemp", "k10temp", "zenpower", "cpu_thermal"):
+                value = read(folder + "/temp1_input")
                 if value.isdigit():
                     return round(int(value) / 1000)
         return None
 
+    def cards(self):
+        for card in sorted(glob.glob(f"{SYS}/class/drm/card[0-9]*")):
+            if "-" not in os.path.basename(card) and read(card + "/device/vendor") in ("0x1002", "0x8086"):
+                yield card, (number(card + "/device/mem_info_vram_total") or 0) < 2 * 1024 ** 3
+
+    def sensors(self, card):
+        place = next(iter(glob.glob(card + "/device/hwmon/hwmon*")), "/nonexistent")
+        heat = number(place + "/temp1_input")
+        watts = number(place + "/power1_average") or number(place + "/power1_input")
+        most = number(place + "/power1_cap") or number(place + "/power1_max") or 0
+        return {"heat": round(heat / 1000) if heat else None, "watts": round(watts / 1e6, 1) if watts else None, "energy": number(place + "/energy1_input"), "most": most / 1e6}
+
     def gpus(self):
         found = self.nvidia.read()
-        for card in sorted(glob.glob("/sys/class/drm/card[0-9]*")):
-            if "-" in os.path.basename(card):
-                continue
+        for card, shared in self.cards():
             device = card + "/device"
-            vendor = _read(device + "/vendor")
-            if vendor not in ("0x1002", "0x8086"):
-                continue
             if card not in self.names:
                 self.names[card] = _pci_name(device)
-            total = int(_read(device + "/mem_info_vram_total", "0") or 0)
-            used = int(_read(device + "/mem_info_vram_used", "0") or 0)
-            shared = total < 2 * 1024 ** 3
-            if shared:
-                memory = self.memory()
-                total = int(_read(device + "/mem_info_gtt_total", "0") or 0) or memory["total"] // 2
-                used = int(_read(device + "/mem_info_gtt_used", "0") or 0)
-            busy = _read(device + "/gpu_busy_percent")
+            kind = "gtt" if shared else "vram"
+            total, used = number(f"{device}/mem_info_{kind}_total") or 0, number(f"{device}/mem_info_{kind}_used") or 0
+            total = total or self.memory()["total"] // 2
+            busy, sensors = number(device + "/gpu_busy_percent"), self.sensors(card)
             found.append({
-                "name": self.names[card], "vendor": "amd" if vendor == "0x1002" else "intel",
+                "name": self.names[card], "vendor": "amd" if read(device + "/vendor") == "0x1002" else "intel",
                 "total": total, "used": used, "free": max(0, total - used),
-                "busy": int(busy) if busy.isdigit() else None, "heat": None, "watts": None, "shared": shared,
+                "busy": busy, "heat": sensors["heat"], "watts": sensors["watts"], "shared": shared,
             })
         return found
 
     def disk(self, folder):
         usage = shutil.disk_usage(folder)
         return {"total": usage.total, "free": usage.free, "used": usage.used}
+
+    def drive(self, path):
+        path, place, source = os.path.realpath(path) + "/", "", ""
+        for line in read("/proc/self/mountinfo").splitlines():
+            left, _, right = line.partition(" - ")
+            point = re.sub(r"\\(\d{3})", lambda found: chr(int(found[1], 8)), left.split()[4])
+            if path.startswith(point.rstrip("/") + "/") and len(point) >= len(place):
+                place, source = point, right.split()[1]
+        return self.pace(os.path.basename(os.path.realpath(source)))
+
+    def pace(self, name, depth=0):
+        folder = os.path.realpath(f"{SYS}/class/block/{name}")
+        if not name or not os.path.isdir(folder):
+            return 0
+        below = os.listdir(folder + "/slaves") if depth < 6 and os.path.isdir(folder + "/slaves") else []
+        if below:
+            return min(self.pace(item, depth + 1) for item in below)
+        turning = read(folder + "/queue/rotational") or read(os.path.dirname(folder) + "/queue/rotational")
+        return 1e8 if turning != "0" or "/usb" in folder or name.startswith("mmcblk") else 2.5e9 if name.startswith("nvme") else 4.5e8
 
     def snapshot(self, folder="/"):
         return {

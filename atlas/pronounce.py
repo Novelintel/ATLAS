@@ -23,7 +23,6 @@ LETTERS = {
 }
 SPELLED = {"US", "IT", "UK", "EU", "AI", "PC", "TV", "ID", "IP", "UI", "OS", "AM", "PM", "VR", "GB", "USA", "SMS"}
 KNOWN = {"whatsapp": "wˈʌts ˈæp", "github": "ɡˈɪthˌʌb", "youtube": "jˈuːtuːb", "wifi": "wˈaɪfaɪ", "ubuntu": "uːbˈuːntuː", "wayland": "wˈeɪlənd", "gnome": "ɡnˈoʊm", "signal": "sˈɪɡnəl", "ok": "ˌoʊkˈeɪ", "json": "dʒˈeɪsən", "txt": "tˈɛkst"}
-VOWEL = "aeiouy"
 RULES = [(re.compile(pattern), sound) for pattern, sound in (
     (r"augh(?=t)", "ɔː"), (r"ough(?=t)", "ɔː"), (r"ough", "oʊ"), (r"eigh", "eɪ"), (r"igh", "aɪ"), (r"tion\b", "ʃən"), (r"(?<=[aeiou])sion\b", "ʒən"), (r"sion\b", "ʃən"), (r"[ct]ious\b", "ʃəs"), (r"ous\b", "əs"), (r"ture\b", "tʃɚ"),
     (r"^sch|sch(?=[mnlw])", "ʃ"), (r"tch", "tʃ"), (r"ch(?=[rl])", "k"), (r"ch", "tʃ"), (r"sh", "ʃ"), (r"th", "θ"), (r"ph", "f"), (r"^wh", "w"), (r"^wr", "ɹ"), (r"^kn", "n"), (r"^gn", "n"), (r"^ps", "s"), (r"^x", "z"), (r"mb\b", "m"),

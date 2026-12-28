@@ -88,7 +88,13 @@ def files(repo):
         match = QUANT.findall(base.split("/")[-1])
         group["quant"] = match[-1] if match else base.split("/")[-1].removesuffix(".gguf")
         result.append(group)
+    largest = max((group["size"] for group in result), default=0)
+    result = [group for group in result if "lora" not in group["id"].lower() or group["size"] > largest / 5]
     result.sort(key=lambda group: group["size"])
+    words = {group["id"]: list(dict.fromkeys(re.split(r"[/_-]+", group["id"].removesuffix(".gguf")))) for group in result}
+    for group in result:
+        same = set.intersection(*(set(words[other["id"]]) for other in result if other["quant"] == group["quant"]))
+        group["note"] = " ".join(word for word in words[group["id"]] if word not in same)[:40]
     ranked = sorted(eyes, key=lambda record: next((place for place, mark in enumerate(("Q8", "F16", "BF16", "Q4", "F32")) if mark in record["file"].upper()), 9) if "BF16" not in record["file"].upper() else 2)
     return {"repo": repo, "quants": result, "vision": ranked[0] if ranked else None, "card": (info.get("cardData") or {}).get("license") or ""}
 
@@ -105,7 +111,7 @@ def rough(model, group, eyes, measure):
     info = {
         "layers": layers, "context": model["context"] or 32768, "cells": int(22000 + 900 * min(model["billions"], 40)), "sliding": 0, "window": 0,
         "width": 3072, "per_layer": [int(size * 0.94 / layers)] * layers, "experts": experts, "outside": int(size * 0.06), "lookup": lookup,
-        "entry": 0, "moe": moe, "size": size + lookup,
+        "entry": 0, "moe": moe, "active": 0.06, "size": size + lookup,
     }
     return planner.plan(info, eyes["size"] if eyes else 0, measure)
 
@@ -144,10 +150,15 @@ def judge(model, listing, measure):
     return best
 
 
-def recommend(count=4):
+def space():
     measure = hardware.snapshot(paths.DATA)
     for gpu in measure["gpus"]:
         gpu["free"] = max(gpu["free"], int(gpu["total"] * 0.9)) if not gpu["shared"] else gpu["free"]
+    return {**measure, "drive": hardware.drive(paths.MODELS)}
+
+
+def recommend(count=4):
+    measure = space()
     queries = [
         f"{API}?filter=gguf&pipeline_tag={tag}&sort={sort}&limit=60{EXPAND}"
         for tag in ("image-text-to-text", "text-generation") for sort in ("trendingScore", "downloads")
@@ -180,7 +191,7 @@ def recommend(count=4):
             continue
         families.add(family)
         plan = verdict["plan"]
-        reasons = ["Fits fully on your graphics card" if plan["full_gpu"] else "Shared between graphics card and memory" if plan["gpu_layers"] else "Runs on your processor"]
+        reasons = ["Fits fully on your graphics card" if plan["full_gpu"] else "Shared between graphics card, memory and drive" if plan["pool"] == "drive" else "Shared between graphics card and memory" if plan["gpu_layers"] else "Runs on your processor"]
         if plan["lookup"]:
             reasons.append(f"{plan['lookup'] / 1e9:.0f} GB stay on the disk")
         reasons.append("understands images" if listing["vision"] else "text only")
@@ -198,13 +209,11 @@ def detail(repo):
     found = [shape(item) for item in _get(f"{API}?search={urllib.parse.quote(repo)}&limit=5{EXPAND}") if item["id"].lower() == repo.lower()]
     listing = files(repo)
     model = found[0] if found else shape({"id": repo})
-    measure = hardware.snapshot(paths.DATA)
-    for gpu in measure["gpus"]:
-        gpu["free"] = max(gpu["free"], int(gpu["total"] * 0.9)) if not gpu["shared"] else gpu["free"]
+    measure = space()
     best = judge(model, listing, measure)
     for group in listing["quants"]:
         plan = rough(model, group, listing["vision"], measure)
-        group["fits"] = "no" if not plan else "gpu" if plan["full_gpu"] else "mixed" if plan["gpu_layers"] else "cpu"
+        group["fits"] = "no" if not plan else "gpu" if plan["full_gpu"] else "drive" if plan["pool"] == "drive" else "mixed" if plan["gpu_layers"] else "cpu"
         group["speed"] = plan["speed"] if plan else 0
         group["best"] = bool(best and best["group"]["id"] == group["id"])
     return {**model, **listing, "vision_file": listing["vision"], "vision": bool(listing["vision"])}
@@ -216,9 +225,10 @@ def model_id(repo, group):
 
 def pull(job, folder, wanted, keep=None):
     total = sum(item["size"] for item in wanted)
+    need = sum(net.missing(folder / item["file"].split("/")[-1], item["size"]) for item in wanted if not (keep and keep(item)))
     free = shutil.disk_usage(paths.MODELS).free
-    if total * 1.02 > free:
-        raise ValueError(f"Not enough disk space. {total / 1e9:.1f} GB needed, {free / 1e9:.1f} GB free")
+    if need * 1.02 > free:
+        raise ValueError(f"Not enough disk space. {need / 1e9:.1f} GB needed, {free / 1e9:.1f} GB free")
     job.stage = "Model"
     done = 0
     for item in wanted:

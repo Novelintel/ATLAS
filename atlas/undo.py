@@ -6,7 +6,7 @@ import time
 import urllib.parse
 from pathlib import Path
 
-from . import paths, runtime
+from . import code, paths, runtime
 from .bus import bus
 from .events import events
 from .log import trace
@@ -16,6 +16,8 @@ LIMIT = 200_000_000
 TOTAL = 2_000_000_000
 DAYS = 14
 WORDS = {"create": "Created", "change": "Changed", "move": "Moved", "rename": "Renamed", "delete": "Deleted"}
+
+taken = {}
 
 
 class Changed(ValueError):
@@ -33,6 +35,8 @@ def print_of(path):
     try:
         if path.is_dir():
             return "folder"
+        if not path.is_file():
+            return "special" if path.exists() else ""
         if path.stat().st_size > LIMIT:
             return f"size:{path.stat().st_size}"
         total = hashlib.sha256()
@@ -214,6 +218,67 @@ def back(change, force=False):
             os.replace(fresh, path)
             copy.unlink()
     store.change("changes", change["id"], state="undone")
+
+
+def versions(turn):
+    found = {}
+    for change in of_turn(turn):
+        if change["state"] != "done" or change.get("lost"):
+            continue
+        path, kind = change["path"], change["kind"]
+        if kind in ("create", "change"):
+            found.setdefault(path, change)
+        elif kind in ("move", "rename") and change["origin"] in found:
+            found[path] = found.pop(change["origin"])
+        elif kind == "delete":
+            found.pop(path, None)
+    return found
+
+
+def both(path, first):
+    old = "" if first["kind"] == "create" else code.text_of(folder() / first["copy"])
+    return old, code.text_of(path)
+
+
+def compare(turn):
+    files = []
+    for path, first in versions(turn).items():
+        old, new = both(path, first)
+        if old is None or new is None or old == new:
+            continue
+        parts = code.hunks(old, new)
+        rows = [row for part in parts for row in part["rows"]]
+        files.append({"path": path, "name": Path(path).name, "fresh": first["kind"] == "create", "mark": print_of(path), "added": sum(row[0] == "+" for row in rows), "removed": sum(row[0] == "-" for row in rows), "parts": parts})
+    return files
+
+
+def part(turn, path, number, mark):
+    first = versions(turn).get(path)
+    old, new = both(path, first) if first else (None, None)
+    if old is None or new is None or print_of(path) != mark:
+        raise ValueError("The file has changed in the meantime. Open the changes again")
+    how = code.format_of(path, folder() / (first["copy"] or "-"))
+    put(turn, path, code.without(old, new, int(number)), how)
+    token = new_id()
+    while len(taken) > 20:
+        taken.pop(next(iter(taken)))
+    taken[token] = (turn, path, new, how, print_of(path))
+    return token
+
+
+def again(token):
+    turn, path, text, how, mark = taken.pop(token, (None,) * 5)
+    if not path or print_of(path) != mark:
+        raise ValueError("The file has changed in the meantime")
+    put(turn, path, text, how)
+
+
+def put(turn, path, text, how):
+    events.own(path)
+    code.store(path, text, how)
+    last = [change for change in of_turn(turn) if change["path"] == path and change["state"] == "done"][-1]
+    store.change("changes", last["id"], now=print_of(path))
+    bus.emit("changes")
 
 
 def tidy(change):

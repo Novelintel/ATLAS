@@ -35,7 +35,7 @@ def kill(process):
 
 @tool("run_command", "Run a bash command on this Linux computer and get its output. For programs that keep running set background to true.", {"command": "Command", "folder?": "Folder to run it in", "timeout?": number("Seconds, default 120", 1, 7200), "background?": {"type": "boolean", "description": "Keep running, returns an id"}}, "terminal", lambda a: f"running {a.get('command', '')[:70]}")
 def run_command(run, command, folder="", timeout=120, background=False):
-    where = Path(folder).expanduser() if folder else Path(run.cwd)
+    where = Path(run.cwd) / Path(folder).expanduser() if folder else Path(run.cwd)
     if not where.is_dir():
         raise ValueError(f"{folder} is not a folder")
     if paths.closed(where) or paths.mentions_closed(command):
@@ -94,9 +94,3 @@ def background_command(run, id, stop=False):
         kill(process)
     state = "running" if process.poll() is None else f"ended with code {process.returncode}"
     return f"{command}\n{state}\n{shorten(output.read_text('utf-8', 'replace'), 5000)}"
-
-
-def close():
-    for process, _, _ in BACKGROUND.values():
-        if process.poll() is None:
-            kill(process)

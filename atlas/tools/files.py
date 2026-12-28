@@ -2,19 +2,21 @@ import fnmatch
 import os
 import re
 import shutil
+import stat
 import time
 from pathlib import Path
 
-from .. import documents, paths, system, undo
+from .. import code, documents, paths, system, undo
+from ..paths import SKIP, sensitive
 from ..permissions import Denied, require
 from . import choice, number, tool
 
 SEEN = {".txt", ".md", ".csv", ".json", ".log", ".ini", ".conf", ".toml", ".yaml", ".yml", ".xml", ".css", ".js", ".py", ".tex", ".pdf", ".docx", ".odt", ".xlsx", ".ods", ".pptx", ".odp", ".png", ".jpg", ".jpeg", ".webp", ".gif"}
-SKIP = {".git", "node_modules", "__pycache__", ".cache", ".venv", "venv", ".local", "snap"}
+VIRTUAL = {"/proc", "/sys", "/dev", "/run"}
 
 
 def locate(run, path):
-    path = os.path.expandvars(str(path).strip().strip("\"'"))
+    path = os.path.expandvars(str(path).replace("\0", "").strip().strip("\"'"))
     target = Path(path).expanduser()
     if not target.is_absolute():
         target = Path(run.cwd) / target
@@ -28,12 +30,6 @@ def guard(target):
     if paths.closed(real):
         raise Denied("This belongs to ATLAS and is private. Use remember, recall and forget for your own notes")
     return real
-
-
-def sensitive(target):
-    home = str(Path.home())
-    real = os.path.realpath(target)
-    return any(real.startswith(home + mark) for mark in ("/.ssh", "/.gnupg", "/.aws", "/.config/gh", "/.netrc", "/.pki", "/.mozilla", "/.password-store")) or bool(re.search(r"(^|/)(\.env|id_rsa|id_ed25519|credentials|shadow)(\.|$)", real))
 
 
 def short(path):
@@ -93,8 +89,20 @@ def list_files(run, path):
     return f"{folder}\n" + ("\n".join(lines) or "The folder is empty")
 
 
-@tool("read_file", "Read a text file, PDF, Word, Excel, PowerPoint or look at an image.", {"path": "File path", "start?": number("First line, default 1", 1), "lines?": number("How many lines, default 400", 1, 2000)}, "files_read", lambda a: f"reading {short(a.get('path', ''))}")
-def read_file(run, path, start=1, lines=400):
+EDITED = (".docx", ".xlsx", ".xlsm", ".pptx")
+
+
+def pages(target, first):
+    from ..office import preview
+    found = preview.show(target, first, 3, 1100)
+    last = found["first"] + len(found["pictures"]) - 1
+    return {"text": f"Pages {found['first']} to {last} of {found['pages']} from {target.name}" + ("" if found["exact"] else ". This is a simple preview, the real design can look different") + (f". Continue with start={last + 1}" if last < found["pages"] else ""), "images": found["pictures"], "series": True}
+
+
+@tool("read_file", "Read a text file, PDF, Word, Excel, PowerPoint or look at an image.", {
+    "path": "File path", "start?": number("First line, default 1. With look: first page", 1), "lines?": number("How many lines, default 400", 1, 2000), "look?": {"type": "boolean", "description": "See up to 3 pages of a document as pictures, to check its layout, scans, charts or handwriting"},
+}, "files_read", lambda a: f"{'looking at' if a.get('look') else 'reading'} {short(a.get('path', ''))}")
+def read_file(run, path, start=1, lines=400, look=False):
     target = locate(run, path)
     require(run, "files_read", f"Read {short(target)}", forced=sensitive(target))
     if target.is_dir():
@@ -105,52 +113,97 @@ def read_file(run, path, start=1, lines=400):
     reveal(run, target, 0.6)
     if documents.is_image(target):
         return {"text": f"Image {target.name}", "images": [str(target)]}
-    rows = documents.extract(target).splitlines()
+    if look:
+        seen = pages(target, start)
+        if int(start) <= 1 and target.suffix.lower() in EDITED:
+            text = documents.extract(target)
+            seen["text"] += f"\nIts text:\n{text[:4000]}" + ("\n[shortened, read it without look for the rest]" if len(text) > 4000 else "")
+        return seen
+    try:
+        rows = documents.extract(target).splitlines()
+    except documents.Scanned:
+        from .memory import sees
+        if not sees(run):
+            raise
+        return pages(target, start)
     start = max(1, int(start))
-    part = rows[start - 1:start - 1 + int(lines)]
+    part, size = [], 0
+    for row in rows[start - 1:start - 1 + int(lines)]:
+        size += len(row) + 1
+        if part and size > 20000:
+            break
+        part.append(row if len(row) <= 20000 else row[:20000] + f" [this line has {len(row) - 20000} more characters]")
     note = f"\n[{len(rows)} lines in total, continue with start={start + len(part)}]" if start - 1 + len(part) < len(rows) else ""
     return "\n".join(part) + note if part else "The file is empty"
 
 
 @tool("write_file", "Create a file or replace all of its content.", {"path": "File path", "content": "Complete new content", "append?": {"type": "boolean", "description": "Add to the end instead of replacing"}}, "files_write", lambda a: f"writing {short(a.get('path', ''))}")
 def write_file(run, path, content="", append=False):
-    target = locate(run, path)
-    require(run, "files_write", f"{'Add to' if append else 'Write'} {short(target)}", content, forced=sensitive(target))
+    target, text = locate(run, path), str(content)
     if target.is_dir():
         raise ValueError(f"{short(target)} is a folder")
+    if target.suffix.lower() in documents.PAPERS:
+        raise ValueError(f"{target.suffix} files are not plain text. Make them with create_document and change them with edit_document")
+    old = code.text_of(target)
+    shown = code.brief(old, old + text if append else text) if old else None
+    require(run, "files_write", f"{'Add to' if append else 'Write'} {short(target)}", shown or text, forced=sensitive(target))
     change = undo.before(target)
     target.parent.mkdir(parents=True, exist_ok=True)
-    text = str(content)
     if append:
-        with open(target, "a", encoding="utf-8") as handle:
-            handle.write(text)
+        data = code.encoded(text, code.format_of(target)).removeprefix(b"\xff\xfe")
+        with open(target, "ab") as handle:
+            handle.write(data)
     else:
-        temporary = target.with_name(target.name + ".atlas-part")
-        temporary.write_text(text, "utf-8")
-        if target.exists():
-            os.chmod(temporary, target.stat().st_mode & 0o777)
-        os.replace(temporary, os.path.realpath(target))
+        code.store(target, text)
     undo.after(run, change)
     run.produced(target)
     present(run, target)
-    return f"Saved {target} ({len(text)} characters)"
+    return written(f"Saved {target} ({len(text)} characters)", target, shown)
 
 
-@tool("edit_file", "Replace one exact passage inside a file.", {"path": "File path", "old": "Exact existing text, must appear once", "new": "New text"}, "files_write", lambda a: f"editing {short(a.get('path', ''))}")
-def edit_file(run, path, old, new=""):
+def written(text, target, shown):
+    wrong = code.check(target)
+    return {"text": text + (f"\nCareful, the file has a mistake: {wrong}" if wrong else ""), "diff": shown or ""}
+
+
+@tool("edit_file", "Replace one exact passage inside a text or code file. Use it instead of writing the whole file again.", {
+    "path": "File path", "old": "Exact existing text, must appear once", "new": "New text", "all?": {"type": "boolean", "description": "Replace every place where the old text appears"},
+}, "files_write", lambda a: f"editing {short(a.get('path', ''))}")
+def edit_file(run, path, old, new="", all=False):
     target = locate(run, path)
-    text = target.read_text("utf-8")
+    if not target.is_file():
+        raise ValueError(f"{short(target)} does not exist")
+    if not old:
+        raise ValueError("The old text is empty. Give the passage that should change, or use write_file for the whole file")
+    if target.suffix.lower() in EDITED:
+        from .papers import edit_document
+        return edit_document(run, path, "replace", old, new)
+    data = target.read_bytes()
+    if target.suffix.lower() in documents.PAPERS or not code.plain(data):
+        raise ValueError(f"{short(target)} is not a text file" + (". Change it with edit_document" if target.suffix.lower() in documents.PAPERS else ""))
+    text, how = code.decoded(data)
+    if not how:
+        raise ValueError(f"{short(target)} contains damaged signs and cannot be changed safely")
+    if "\r\n" in text and "\r\n" not in old:
+        old, new = old.replace("\n", "\r\n"), new.replace("\r\n", "\n").replace("\n", "\r\n")
     count = text.count(old)
-    if count != 1:
-        raise ValueError("The old text was not found. Read the file and copy it exactly" if not count else f"The old text appears {count} times. Give a longer passage")
-    require(run, "files_write", f"Change {short(target)}", f"- {old}\n+ {new}", forced=sensitive(target))
+    if count > 1 and not all:
+        raise ValueError(f"The old text appears {count} times. Give a longer passage, or set all to true to change every place")
+    fresh = text.replace(old, new) if count else code.fitting(text, old, new)
+    if fresh is None:
+        near = code.nearest(text, old)
+        raise ValueError("The old text was not found. Copy it exactly from the file." + (f"\n{near}" if near and not sensitive(target) else ""))
+    if fresh == text:
+        raise ValueError("The new text is the same as the old one")
+    shown = code.brief(text, fresh)
+    require(run, "files_write", f"Change {short(target)}", shown, forced=sensitive(target))
     reveal(run, target)
     change = undo.before(target)
-    target.write_text(text.replace(old, new), "utf-8")
+    code.store(target, fresh, how)
     undo.after(run, change)
     run.produced(target)
     present(run, target)
-    return f"Changed {target}"
+    return written(f"Changed {target}" + (f" in {count} places" if count > 1 else ""), target, shown)
 
 
 @tool("move_file", "Rename or move a file or folder.", {"path": "File or folder", "to": "New name, or the folder or complete path it should go to"}, "files_write", lambda a: f"moving {short(a.get('path', ''))} to {short(a.get('to', ''))}")
@@ -181,29 +234,44 @@ def move_file(run, path, to):
     return f"{'Renamed' if verb == 'Rename' else 'Moved'} to {target}"
 
 
-@tool("find_files", "Find files by name or by text inside them.", {"folder": "Where to search", "name?": "Name pattern like *.pdf", "text?": "Text inside the files"}, "files_read", lambda a: f"searching {short(a.get('folder', ''))}")
-def find_files(run, folder, name="", text=""):
+@tool("find_files", "Find files by name or by text inside them. With text you get the lines and their numbers.", {
+    "folder": "Where to search", "name?": "Name pattern like *.pdf", "text?": "Text inside the files", "regex?": {"type": "boolean", "description": "The text is a regular expression"},
+}, "files_read", lambda a: f"searching {short(a.get('folder', ''))}")
+def find_files(run, folder, name="", text="", regex=False):
     base = locate(run, folder)
     require(run, "files_read", f"Search in {short(base)}")
     found = []
     limit = time.time() + 25
     pattern = name if any(mark in name for mark in "*?[") else f"*{name}*" if name else "*"
+    try:
+        wanted = re.compile(text if regex else re.escape(text), re.I) if text else None
+    except re.error as error:
+        raise ValueError(f"This regular expression is wrong: {error}") from error
     for root, folders, names in os.walk(base):
         run.cancel.check()
-        folders[:] = [item for item in folders if item not in SKIP and not item.startswith(".") and not paths.closed(os.path.join(root, item))]
+        folders[:] = [item for item in folders if item not in SKIP and not item.startswith(".") and os.path.join(root, item) not in VIRTUAL and not paths.closed(os.path.join(root, item))]
         for item in names:
+            if time.time() > limit:
+                break
             if not fnmatch.fnmatch(item.lower(), pattern.lower()):
                 continue
             path = os.path.join(root, item)
             if text:
                 try:
-                    if os.path.getsize(path) > 3_000_000 or sensitive(path):
+                    state = os.stat(path)
+                    if not stat.S_ISREG(state.st_mode) or not 0 < state.st_size <= 3_000_000 or sensitive(path):
                         continue
+                    with open(path, "rb") as handle:
+                        if b"\0" in handle.read(2000):
+                            continue
+                    hits = 0
                     with open(path, encoding="utf-8", errors="ignore") as handle:
                         for row, line in enumerate(handle, 1):
-                            if text.lower() in line.lower():
+                            if wanted.search(line[:5000]):
                                 found.append(f"{path}:{row}: {line.strip()[:160]}")
-                                break
+                                hits += 1
+                                if hits == 5:
+                                    break
                 except OSError:
                     continue
             else:

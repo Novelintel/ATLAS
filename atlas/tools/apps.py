@@ -3,7 +3,7 @@ import json
 from .. import connectors, mcp
 from ..permissions import is_payment, require
 from ..store import store, vault
-from . import tool
+from . import shaped, tool
 
 
 def linked(run):
@@ -18,6 +18,7 @@ def app_info(run, app, action=""):
 def use_server(run, link, action, params):
     values = vault.get(f"apps:{link['id']}") or {}
     item = mcp.tool_of(mcp.servers.get(link["id"], values), link, action)
+    params = shaped(params, item.get("inputSchema") or {})
     detail = json.dumps(params, ensure_ascii=False, indent=1)
     money = is_payment(action.replace("_", " "), detail)
     if money or not mcp.reads(item):

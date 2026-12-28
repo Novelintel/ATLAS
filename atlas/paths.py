@@ -19,6 +19,7 @@ PLUGINS = DATA / "plugins"
 BACKUPS = DATA / "backups"
 LABS = DATA / "labs"
 WORKSPACE = DATA / "workspace"
+SKIP = {".git", "node_modules", "__pycache__", ".cache", ".venv", "venv", ".local", "snap"}
 
 
 def prepare():
@@ -51,7 +52,24 @@ def closed(path):
 def mentions_closed(text):
     data = str(DATA)
     short = data.removeprefix(str(Path.home()) + "/")
-    return bool(re.search(rf"{re.escape(short)}(?!/(media|uploads|workspace)\b)(?=[/\s\"'*;|&)]|$)", text)) or any(mark in text for mark in ("chat-brains", "shared-brain", "secrets.json", "atlas.db"))
+    return bool(re.search(rf"{re.escape(short)}(?!/(media|uploads|workspace)\b)(?=[/\s\"'*;|&)]|$)", text)) or any(mark in text for mark in ("chat-brains", "shared-brain", "secrets.json", "atlas.db", "library.db"))
+
+
+def sensitive(target):
+    home = str(Path.home())
+    real = os.path.realpath(target)
+    return any(real.startswith(home + mark) for mark in ("/.ssh", "/.gnupg", "/.aws", "/.config/gh", "/.netrc", "/.pki", "/.mozilla", "/.password-store")) or bool(re.search(r"(^|/)(\.env|id_rsa|id_ed25519|credentials|shadow)(\.|$)", real))
+
+
+def thin(pattern, most):
+    found = []
+    for path in MEDIA.glob(pattern):
+        try:
+            found.append((path.stat().st_mtime, path))
+        except OSError:
+            continue
+    for _, old in sorted(found)[:-most]:
+        old.unlink(missing_ok=True)
 
 
 def unique(path):

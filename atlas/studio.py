@@ -8,12 +8,12 @@ import subprocess
 import time
 import urllib.parse
 
-from . import net, paths, runtime
+from . import net, paths, power, runtime
 from .bus import bus
 from .engine import engine
 from .jobs import jobs
 from .process import spawn
-from .store import settings
+from .store import settings, store
 
 HUB = "https://huggingface.co"
 PACKS = {
@@ -74,7 +74,7 @@ def fetcher(key):
         place.mkdir(parents=True, exist_ok=True)
         wanted = current(key)
         total = sum(item[2] for item in wanted)
-        if total * 1.02 > shutil.disk_usage(paths.MODELS).free:
+        if sum(net.missing(place / item[1].split("/")[-1], item[2]) for item in wanted) * 1.02 > shutil.disk_usage(paths.MODELS).free:
             raise ValueError("Not enough disk space")
         done = 0
         job.stage = pack["name"]
@@ -118,6 +118,7 @@ def create(kind, prompt, cancel, shape="square", source="", seconds=2, tell=None
         command += ["-i", source, "--strength", "0.6"]
     engine.borrow(cancel)
     output = ""
+    started, work = time.time(), power.meter.start()
     try:
         process = spawn(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=runtime.clean_environment(engine_info["libraries"]), start_new_session=True)
         while process.poll() is None:
@@ -135,6 +136,8 @@ def create(kind, prompt, cancel, shape="square", source="", seconds=2, tell=None
         output += process.stdout.read().decode("utf-8", "replace")
     finally:
         engine.give_back()
+        store.count("energy", pack["name"], power.meter.stop(work))
+        store.count("seconds", pack["name"], time.time() - started)
     (paths.LOGS / "studio.log").write_text(output)
     if not target.exists() and kind == "video":
         target = next(iter(sorted(paths.MEDIA.glob(f"{name}*"))), target)

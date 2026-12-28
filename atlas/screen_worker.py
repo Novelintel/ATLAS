@@ -6,6 +6,8 @@ import sys
 import time
 import traceback
 
+QUIET = ("gnome-shell", "ibus-extension-gtk3", "xdg-desktop-portal-gtk", "xdg-desktop-portal-gnome", "xdg-desktop-portal-kde", "mutter-x11-frames", "kwin_x11", "kwin_wayland", "kwin_wayland_wrapper", "ksmserver", "xfwm4", "marco", "metacity", "muffin", "cinnamon")
+
 
 def words(text):
     return " ".join(re.sub(r"[\W_]+", " ", re.sub(r"\((?:active|in front)\)", "", text.lower())).split())
@@ -54,7 +56,7 @@ class Reader:
         for index in range(root.get_child_count()):
             try:
                 app = root.get_child_at_index(index)
-                if not app or app.get_name() in ("gnome-shell", "ibus-extension-gtk3", "xdg-desktop-portal-gtk", "mutter-x11-frames"):
+                if not app or app.get_name() in QUIET:
                     continue
                 for place in range(app.get_child_count()):
                     window = app.get_child_at_index(place)

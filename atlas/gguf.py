@@ -194,7 +194,7 @@ def summarise(meta, tensors):
         "arch": arch, "name": meta.get("general.name", ""), "layers": layers, "context": int(own("context_length", 0) or 0),
         "cells": cells, "sliding": sliding, "window": window, "width": width, "per_layer": per_layer, "experts": experts,
         "outside": outside, "lookup": lookup, "entry": entry,
-        "moe": bool(own("expert_count", 0)), "tools": "tools" in template,
+        "moe": bool(own("expert_count", 0)), "active": int(own("expert_used_count", 0) or 0) / max(1, int(own("expert_count", 0) or 0)), "tools": "tools" in template,
         "thinking": any(mark in template for mark in ("enable_thinking", "<think>", "reasoning_effort", "thinking")),
         "size": sum(per_layer) + outside + lookup + entry, "kind": meta.get("general.type", "model"),
     }

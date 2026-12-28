@@ -1,3 +1,5 @@
+import time
+
 import gi
 
 gi.require_version("Gtk", "3.0")
@@ -13,6 +15,7 @@ class Bar:
     def __init__(self, application):
         self.window = Gtk.ApplicationWindow(application=application, title=f"{NAME} quick bar")
         self.window.set_icon_name(APP_ID)
+        self.window.set_titlebar(Gtk.Fixed())
         self.window.set_decorated(False)
         self.window.set_resizable(False)
         self.window.set_type_hint(Gdk.WindowTypeHint.DIALOG)
@@ -23,6 +26,7 @@ class Bar:
         if visual:
             self.window.set_visual(visual)
         self.window.set_app_paintable(True)
+        self.window.connect("notify::is-active", self.turned)
         self.window.connect("delete-event", lambda *_: self.hide() or True)
         self.view = WebKit2.WebView.new_with_context(WebKit2.WebContext.new_ephemeral())
         self.view.set_background_color(Gdk.RGBA(0, 0, 0, 0))
@@ -32,6 +36,7 @@ class Bar:
         self.view.connect("web-process-terminated", lambda *_: GLib.timeout_add(500, self.load))
         self.window.add(self.view)
         self.aside = False
+        self.left = -9
         self.load()
 
     def load(self):
@@ -47,15 +52,22 @@ class Bar:
             main.show_address(address)
         return True
 
+    def turned(self, *_):
+        if self.shown() and not self.window.is_active():
+            self.left = time.monotonic()
+
     def shown(self):
         return self.window.get_visible()
 
-    def show(self, bot_id="", talking=False):
+    def show(self, bot_id="", talking=False, moment=0):
         bus.emit("quick", bot_id=bot_id, talking=talking)
         self.window.show_all()
-        self.window.present()
+        self.window.present_with_time(moment or Gtk.get_current_event_time())
         self.view.grab_focus()
         return False
+
+    def used(self):
+        return self.shown() and self.window.is_active() or time.monotonic() - self.left < 1
 
     def hide(self):
         if not self.aside:

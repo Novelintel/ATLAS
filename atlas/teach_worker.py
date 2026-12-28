@@ -5,11 +5,11 @@ import gi
 
 gi.require_version("Atspi", "2.0")
 from gi.repository import Atspi, Gio, GLib
+from screen_worker import QUIET
 
 SECRET = ("password text",)
 FIELDS = ("entry", "text", "password text", "spin button", "combo box", "search box", "terminal", "document web", "document text", "paragraph")
 PRESSED = ("push button", "button", "toggle button", "check box", "radio button", "menu item", "check menu item", "radio menu item", "link", "page tab", "switch", "list item", "table cell", "tree item", "icon", "combo box")
-QUIET = ("gnome-shell", "ibus-extension-gtk3", "xdg-desktop-portal-gtk", "xdg-desktop-portal-gnome", "mutter-x11-frames")
 
 
 def tell(**values):

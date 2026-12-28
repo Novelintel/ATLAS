@@ -110,7 +110,9 @@ class Events:
             if state["waiting"]:
                 self.run(item, state)
         old = time.time() - 3600
-        self.made = {path: entry for path, entry in self.made.items() if entry[1] > old}
+        for path, entry in list(self.made.items()):
+            if entry[1] < old:
+                self.made.pop(path, None)
 
     def run(self, item, state):
         last = store.get("tasks", item.get("last_task") or "")

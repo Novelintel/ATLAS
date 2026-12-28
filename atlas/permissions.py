@@ -3,6 +3,7 @@ import threading
 import time
 
 from . import steps
+from .code import Diff
 from .bus import bus
 from .store import new_id, settings, store
 
@@ -79,7 +80,7 @@ class Approvals:
     def ask(self, run, group, summary, detail="", money=False, forced=False):
         view = {
             "id": new_id(), "bot_id": run.bot["id"], "bot": run.bot["name"], "chat_id": run.chat_id, "task_id": run.task_id, "group": group, "group_name": "Payment" if money else NAMES.get(group, group),
-            "summary": summary, "detail": str(detail)[:3000], "money": money, "forced": forced, "created": time.time(),
+            "summary": summary, "detail": str(detail)[:12000 if isinstance(detail, Diff) else 3000], "diff": isinstance(detail, Diff), "money": money, "forced": forced, "created": time.time(),
         }
         item = {"view": view, "event": threading.Event(), "answer": None}
         with self.lock:

@@ -1,29 +1,72 @@
 import argparse
 import fcntl
 import os
+import re
 import signal
+import subprocess
 import sys
 import threading
 import time
 
 from . import APP_ID, NAME, VERSION, brain, hub, mcp, network, paths, plugins, routines, system, tools
 from .browser import browsers
+from .bus import bus
 from .call import calls, lines
 from .channels import channels
 from .engine import engine
 from .events import events
+from .jobs import jobs
 from .lab import lab
+from .library import library
 from .log import background, guard, log, trace
+from .office import preview
+from .skills import clean as clean_skills, record as skill_record
 from .server import Server
+from .share import share
 from .store import loads, marks, settings, store, vault
 from .tasks import tasks
 from .teach import teacher
+from .tools.terminal import BACKGROUND
 from .undo import clean
 from .voice import voice
 from .wake import wake
 
 server = None
 ended = threading.Event()
+
+
+def newer():
+    try:
+        file = paths.ROOT / "atlas" / "__init__.py"
+        if time.time() - file.stat().st_ctime < 10:
+            return ""
+        found = re.search(r'^VERSION = "([\w.-]+)"', file.read_text(), re.M)
+    except (OSError, ValueError):
+        return ""
+    return found[1] if found and found[1] not in (VERSION, os.environ.get("ATLAS_TRIED")) else ""
+
+
+def idle():
+    if tasks.runs or engine.active or calls.view() or teacher.lesson:
+        return False
+    return not (any(job.state == "running" for job in list(jobs.items.values())) or any(page.alive() for page in list(browsers.items.values())) or any(process.poll() is None for process, *_ in list(BACKGROUND.values())))
+
+
+def renew():
+    version = newer()
+    if version and version != system.newer:
+        system.newer = version
+        bus.emit("newer", version=version)
+    if version and system.window:
+        system.window.renew()
+
+
+def again(*options):
+    about = {**os.environ, "ATLAS_FOLDER": str(paths.ROOT), "ATLAS_TRIED": newer()}
+    about.pop("PULSE_SINK", None)
+    start = f"while kill -0 {os.getpid()} 2>/dev/null; do sleep 0.1; done; exec {' '.join((system.command(), *options))}"
+    subprocess.Popen(["sh", "-c", start], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=about, start_new_session=True)
+    os._exit(0)
 
 
 def begin():
@@ -33,7 +76,7 @@ def begin():
     crashed = (paths.DATA / "unfinished").exists()
     (paths.DATA / "unfinished").touch()
     store.open(check=crashed)
-    for file in (settings, vault, marks, loads):
+    for file in (settings, vault, marks, loads, skill_record):
         file.load()
     if settings.get("brain_view") == "solar":
         settings.set("brain_view", "nebula")
@@ -49,6 +92,7 @@ def begin():
     server = Server()
     server.run()
     channels.start()
+    background(share.follow, name="share")
     background(clean, name="undo")
     background(beat, name="beat")
     log("main", f"{NAME} {VERSION} started")
@@ -56,10 +100,10 @@ def begin():
 
 def beat():
     from . import agent, bots
-    last_minute = time.time()
+    last_minute, last_hour = time.time(), 0
     warmed = False
     while not ended.is_set():
-        for work in (network.tick, engine.tick, voice.tick, tasks.tick, wake.tick, routines.tick, events.tick, mcp.servers.tick, teacher.tick, lines.tick):
+        for work in (network.tick, engine.tick, voice.tick, tasks.tick, wake.tick, routines.tick, events.tick, mcp.servers.tick, teacher.tick, lines.tick, library.tick):
             try:
                 work()
             except Exception:
@@ -74,6 +118,11 @@ def beat():
             if system.active or tasks.runs:
                 store.count("app", NAME, 1)
             brain.daily_backup()
+            renew()
+        if time.time() - last_hour >= 3600:
+            last_hour = time.time()
+            preview.clean()
+            clean_skills()
         ended.wait(3)
 
 
@@ -83,7 +132,7 @@ def finish():
     ended.set()
     log("main", "closing")
     server.live = False
-    for work in (wake.close, teacher.cancel, calls.end, lines.close, lab.leave, tasks.close, channels.close_all, mcp.servers.close, voice.stop_reading, browsers.close, close_desktop, voice.restart, engine.shut, store.close):
+    for work in (wake.close, share.close, teacher.cancel, calls.end, lines.close, library.close, lab.leave, tasks.close, channels.close_all, mcp.servers.close, voice.stop_reading, browsers.close, close_desktop, voice.restart, engine.shut, store.close):
         try:
             work()
         except Exception:
@@ -97,8 +146,12 @@ def close_desktop():
         module.desktop.close()
 
 
-def stop():
-    threading.Thread(target=lambda: (time.sleep(0.2), finish(), os._exit(0)), daemon=True).start()
+def stop(restart=False):
+    def work():
+        time.sleep(0.2)
+        finish()
+        again("--browser") if restart else os._exit(0)
+    threading.Thread(target=work, daemon=True).start()
 
 
 def lock():
@@ -166,7 +219,11 @@ def run():
             print(f"The window toolkit is missing ({error}). Opening the browser instead.")
             chosen.browser = True
         else:
-            return Application(chosen.background or chosen.quick, chosen.quick).run([])
+            application = Application(chosen.background or chosen.quick, chosen.quick)
+            code = application.run([])
+            if application.next is not None:
+                again(*application.next)
+            return code
     held = lock()
     if not held:
         try:

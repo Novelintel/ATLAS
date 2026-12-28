@@ -7,7 +7,7 @@ from ..channels import page_lock
 from ..permissions import Denied, is_payment, require
 from ..store import new_id, store, vault
 from . import choice, number, tool
-from .files import locate
+from .files import locate, short
 
 
 def page_text(page, start=0, visible=False):
@@ -67,12 +67,13 @@ def browser_act(run, action, element=None, text="", submit=False, start=0):
         elif action == "upload":
             target = locate(run, text)
             require(run, "browser", f"Upload {target.name} to {site(page.driver.run('location.href'))}")
-            require(run, "files_read", f"Upload {target.name}")
+            require(run, "files_read", f"Upload {short(target)}", forced=paths.sensitive(target))
             page.upload(element, str(target))
             return f"{target.name} was handed to the page. If nothing happened, press the search or send button there.\n" + page_text(page, start)
         elif action == "screenshot":
             shot = paths.MEDIA / f"screen-page-{new_id()}.png"
             shot.write_bytes(page.shot())
+            paths.thin("screen-*", 150)
             return {"text": "Screenshot of the page", "images": [str(shot)]}
         return page_text(page, start)
 

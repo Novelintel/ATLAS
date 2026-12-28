@@ -299,6 +299,9 @@ class Lab:
     def create(self, name, address=""):
         if self.live:
             raise LabError("Leave the current lab first")
+        public = short(address, 80)
+        if public and not re.fullmatch(r"[\w.:-]+", public):
+            raise LabError("This address is not valid")
         self.reset()
         self.private = X25519PrivateKey.generate()
         self.secret = os.urandom(16)
@@ -311,9 +314,6 @@ class Lab:
         self.people = {self.id: {"id": self.id, "name": self.own_name(), "host": True}}
         self.fresh()
         self.remember()
-        public = short(address, 80)
-        if public and not re.fullmatch(r"[\w.:-]+", public):
-            raise LabError("This address is not valid")
         self.code = pack(self.port, raw(self.private.public_key()), self.secret, ([public] if public else []) + addresses())
         background(self.listen, name="lab")
         self.show()
@@ -664,7 +664,7 @@ class Lab:
                     if old:
                         for message in fresh:
                             self.react(message)
-        except (OSError, ValueError, InvalidTag, KeyError, TypeError) as error:
+        except (OSError, ValueError, InvalidTag, KeyError, TypeError, AttributeError) as error:
             log("lab", f"connection ended: {type(error).__name__}")
         if self.wire is wire:
             self.reset()

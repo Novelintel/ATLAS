@@ -1,5 +1,6 @@
 import inspect
 import json
+import re
 
 REGISTRY = {}
 
@@ -65,13 +66,66 @@ def read_arguments(text):
     return value
 
 
+def simple(text):
+    return re.sub(r"[\W_]+", "", str(text)).lower()
+
+
+def fitted(value, field):
+    kind = field.get("type", "string")
+    if kind == "string":
+        value = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+        return next((option for option in field.get("enum", ()) if value != option and simple(value) == simple(option)), value)
+    if not isinstance(value, str):
+        return int(value) if kind == "integer" and isinstance(value, float) and value.is_integer() else value
+    text = value.strip()
+    if kind == "boolean":
+        return text.lower() in ("true", "yes", "on", "1")
+    if kind in ("integer", "number"):
+        if not re.fullmatch(r"[+-]?\d+(\.\d+)?", text):
+            return value
+        return int(float(text)) if float(text).is_integer() else float(text)
+    if kind not in ("array", "object"):
+        return value
+    try:
+        ready = json.loads(text)
+    except ValueError:
+        ready = None
+    if kind == "object":
+        return ready if isinstance(ready, dict) else value
+    return ready if isinstance(ready, list) else [part.strip() for part in text.split(",") if part.strip()]
+
+
+def shaped(values, schema):
+    fields, needed = schema.get("properties") or {}, schema.get("required") or []
+    known = lambda key: isinstance(fields.get(key), dict) and isinstance(fields[key].get("type"), str)
+    return {key: fitted(value, fields[key]) if known(key) and value is not None else value for key, value in values.items() if value is not None or key in needed}
+
+
 def call(item, run, args):
     accepted = inspect.signature(item.run).parameters
-    known = {key.rstrip("?"): not key.endswith("?") for key in item.fields}
-    missing = [key for key, needed in known.items() if needed and args.get(key) in (None, "")]
+    known = {key.rstrip("?"): (field, not key.endswith("?")) for key, field in item.fields.items()}
+    missing = [key for key, (_, needed) in known.items() if needed and (args.get(key) is None or args[key] == "" and accepted[key].default is inspect.Parameter.empty)]
     if missing:
         raise ValueError("Missing: " + ", ".join(missing))
-    return item.run(run, **{key: value for key, value in args.items() if key in accepted and key in known})
+    given = {}
+    for key, value in args.items():
+        if key not in accepted or key not in known or value is None:
+            continue
+        field, needed = known[key]
+        options = field.get("enum") if isinstance(field, dict) else None
+        field = field(run) if callable(field) else field
+        field = field if isinstance(field, dict) else {}
+        kind = field.get("type", "string")
+        if value == "" and kind != "string":
+            continue
+        given[key] = fitted(value, field)
+        if kind in ("integer", "number") and not isinstance(given[key], (int, float)):
+            raise ValueError(f"{key} has to be a number")
+        if options and given[key] not in options:
+            if needed:
+                raise ValueError(f"{key} has to be one of these: {', '.join(options)}")
+            del given[key]
+    return item.run(run, **given)
 
 
 def offered(run):
@@ -89,5 +143,5 @@ def offered(run):
 
 
 def load():
-    from . import apps, browsing, computer, files, media, memory, terminal, web, work
-    return apps, browsing, computer, files, media, memory, terminal, web, work
+    from . import apps, browsing, computer, files, library, media, memory, papers, terminal, web, work
+    return apps, browsing, computer, files, library, media, memory, papers, terminal, web, work

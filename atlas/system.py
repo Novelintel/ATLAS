@@ -2,6 +2,8 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
+from functools import wraps
 from pathlib import Path
 
 from . import APP_ID, NAME, paths, runtime
@@ -11,7 +13,31 @@ from .store import settings
 
 window = None
 notice = {}
+newer = ""
 active = True
+
+
+def calm(work):
+    @wraps(work)
+    def careful(*values):
+        if not window or threading.current_thread() is threading.main_thread():
+            return work(*values)
+        from gi.repository import GLib
+        box, done = {}, threading.Event()
+
+        def act():
+            try:
+                box["value"] = work(*values)
+            except Exception as error:
+                box["error"] = error
+            done.set()
+        GLib.idle_add(act)
+        if not done.wait(15):
+            raise ValueError("The window of ATLAS is busy. Try again in a moment")
+        if "error" in box:
+            raise box["error"]
+        return box["value"]
+    return careful
 
 
 def downloads():
@@ -114,3 +140,11 @@ def close(keep):
     elif not keep:
         from .main import stop
         stop()
+
+
+def restart():
+    if window:
+        window.restart()
+    else:
+        from .main import stop
+        stop(True)

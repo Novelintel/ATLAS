@@ -1,5 +1,6 @@
 import base64
 import email
+import email.errors
 import email.header
 import email.message
 import email.utils
@@ -18,7 +19,8 @@ import urllib.error
 import urllib.parse
 from pathlib import Path
 
-from . import bots, catalog, mcp, net, system
+from . import bots, catalog, code, mcp, net, system
+from .documents import Reader
 from .errors import explain
 from .store import vault
 
@@ -222,7 +224,6 @@ def gmail_text(answer):
 
 
 def strip(text):
-    from .tools.web import Reader
     reader = Reader("")
     reader.feed(text)
     return reader.text()
@@ -306,9 +307,16 @@ def mailbox(values, folder=None):
 
 def decode(value):
     try:
-        return str(email.header.make_header(email.header.decode_header(value or "")))
-    except (ValueError, LookupError):
-        return value or ""
+        parts = email.header.decode_header(value or "")
+        text = str(email.header.make_header([(part if isinstance(part, str) else code.written(part, charset), charset and "utf-8") for part, charset in parts]))
+    except (email.errors.MessageError, ValueError, LookupError):
+        text = str(value)
+    return re.sub(r"\s*[\r\n]+\s*", " ", text).strip()
+
+
+def sender(message):
+    line = str(message["From"] or "").strip()
+    return (re.findall(r"<([^<>\s]*)>$", line) or [line])[0].lower()
 
 
 def body_of(message):
@@ -317,7 +325,7 @@ def body_of(message):
         if part.get_filename():
             names.append(decode(part.get_filename()))
         elif part.get_content_type() in ("text/plain", "text/html"):
-            data = (part.get_payload(decode=True) or b"").decode(part.get_content_charset() or "utf-8", "replace")
+            data = code.written(part.get_payload(decode=True) or b"", part.get_content_charset())
             if part.get_content_type() == "text/plain":
                 plain += data
             else:
@@ -358,14 +366,14 @@ def mail(values, name, params):
     box = mailbox(values, "INBOX")
     try:
         if name == "folders":
-            return [line.decode("utf-8", "replace") for line in box.list()[1]]
+            return [b"".join(line if isinstance(line, tuple) else (line,)).decode("utf-8", "replace") for line in box.list()[1] if line]
         if name == "read":
             data = box.uid("fetch", str(int(params["id"])), "(BODY.PEEK[])")[1]
             if not data or not data[0]:
                 raise AppError("This mail does not exist")
             message = email.message_from_bytes(data[0][1])
             text, names = body_of(message)
-            return {"from": decode(message["From"]), "to": decode(message["To"]), "subject": decode(message["Subject"]), "date": message["Date"], "text": text[:12000], "attachments": names, "message_id": message["Message-ID"]}
+            return {"from": decode(message["From"]), "to": decode(message["To"]), "subject": decode(message["Subject"]), "date": decode(message["Date"]), "text": text[:12000], "attachments": names, "message_id": message["Message-ID"]}
         rules = []
         quote = lambda value: '"' + re.sub(r'["\\\r\n]', "", str(value)) + '"'
         if params.get("unread") in (True, "true", "yes"):
@@ -384,7 +392,7 @@ def mail(values, name, params):
             data = box.uid("fetch", identity, "(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])")[1]
             if data and data[0]:
                 message = email.message_from_bytes(data[0][1])
-                result.append({"id": identity.decode(), "from": decode(message["From"]), "subject": decode(message["Subject"]), "date": message["Date"]})
+                result.append({"id": identity.decode(), "from": decode(message["From"]), "subject": decode(message["Subject"]), "date": decode(message["Date"])})
         return result
     finally:
         try:
