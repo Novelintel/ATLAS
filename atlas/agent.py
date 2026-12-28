@@ -5,7 +5,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import brain, code, documents, network, permissions, skills, steps, tools
+from . import brain, code, documents, network, permissions, sight, skills, steps, tools
 from .browser import browsers
 from .bus import bus
 from .engine import EFFORT, Cancel, ContextFull, EngineError, Stopped, engine, picture
@@ -157,6 +157,7 @@ class Run:
         self.open_steps = []
         self.told = False
         self.still = ""
+        self.place = None
         self.opened = set()
         self.earlier = []
         self.turn = new_id()
@@ -172,10 +173,10 @@ class Run:
     def show(self, state=None, text=None):
         self.state = state or self.state
         self.label = text if text is not None else self.label
-        bus.emit("run", chat_id=self.chat_id, bot_id=self.bot["id"], state=self.state, label=self.label, task_id=self.task_id)
+        bus.emit("run", chat_id=self.chat_id, bot_id=self.bot["id"], state=self.state, label=self.label, task_id=self.task_id, place=self.place)
 
     def view(self):
-        return {"chat_id": self.chat_id, "bot_id": self.bot["id"], "state": self.state, "label": self.label, "task_id": self.task_id, "live": self.live}
+        return {"chat_id": self.chat_id, "bot_id": self.bot["id"], "state": self.state, "label": self.label, "task_id": self.task_id, "live": self.live, "place": self.place}
 
     def steer(self, message):
         with self.lock:
@@ -331,6 +332,7 @@ class Run:
                 self.told = False
                 self.used_tools += 1
                 self.become_task()
+                sight.away(self, item.group)
             self.show("tool", self.current_label)
             self.update_task(activity=self.current_label, state="running")
             mark = (call["name"], json.dumps(args, sort_keys=True))

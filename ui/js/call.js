@@ -1,4 +1,5 @@
 import { S, on, api, run, h, fill, icon, button, iconButton, face, toast, dialog, menu, bot, go, rgb, bytes } from "./core.js";
+import { placeLine } from "./place.js";
 
 const VERTEX = "attribute vec2 p;varying vec2 v;void main(){v=p;gl_Position=vec4(p,0.,1.);}";
 const FRAGMENT = `precision highp float;varying vec2 v;uniform float t,level,mood;uniform vec3 accent,ink;uniform vec2 shape;
@@ -126,6 +127,8 @@ function showCall(call) {
   root.className = "open";
   fill(root, h("div", { class: "call-top row" }, face(who, 32), h("b", {}, who?.name), call.place !== "ATLAS" && h("span", { class: "tag" }, call.place), time, h("span", { class: "grow" }), size), canvas, h("div", { class: "call-words" }, state, heard, said),
     h("div", { class: "call-acts row" }, mute, h("button", { type: "button", class: "hang", onclick: () => run("call.end"), title: "Hang up", "aria-label": "Hang up" }, icon("phone")), iconButton("chat", "Show the chat", () => { root.classList.add("tiny"); go(`/chat/${call.chat_id}`); }, "round")));
+  const sight = placeLine(call.chat_id);
+  state.after(sight.node);
   const ball = orb(canvas);
   let text = "";
   const tick = setInterval(() => { const past = Math.floor(Date.now() / 1000 - call.started); time.textContent = `${Math.floor(past / 60)}:${String(past % 60).padStart(2, "0")}`; }, 500);
@@ -135,6 +138,7 @@ function showCall(call) {
     on("delta", event => { if (event.chat_id !== call.chat_id || !event.text) return; text += event.text; said.textContent = text.slice(-240); }),
     on("message", event => { if (event.chat_id === call.chat_id && event.message.role === "assistant" && event.message.content && !text) said.textContent = event.message.content.slice(0, 240); }),
     on("run", event => { if (event.chat_id !== call.chat_id) return; if (event.state === "tool") state.textContent = event.label; if (event.state === "thinking") text = ""; }),
+    ...sight.stops,
   ];
   screen = {
     update(next) {

@@ -78,6 +78,7 @@ function receive(event) {
   if (type === "settings") { const lab = S.settings.lab; S.settings = event.settings; theme(); if (lab && !S.settings.lab && place.startsWith("/lab")) go("/settings/more"); navigation(); return fire("settings"); }
   if (type === "task") { const at = S.tasks.findIndex(item => item.id === event.task.id); at >= 0 ? S.tasks[at] = event.task : S.tasks.unshift(event.task); navigation(); return fire("tasks"); }
   if (type === "run") { event.fresh = !S.runs.has(event.chat_id); event.state === "idle" ? S.runs.delete(event.chat_id) : S.runs.set(event.chat_id, event); }
+  if (type === "place") { const now = S.runs.get(event.chat_id); if (now) now.place = event.place; }
   if (type === "continued") {
     const old = chatOf(event.chat_id), at = S.chats.findIndex(item => item.id === event.chat.id);
     if (old) old.next = event.chat.id;

@@ -1,7 +1,7 @@
 import json
 import urllib.parse
 
-from .. import paths
+from .. import paths, sight
 from ..browser import BrowserError, browsers
 from ..channels import page_lock
 from ..permissions import Denied, is_payment, require
@@ -10,9 +10,10 @@ from . import choice, number, tool
 from .files import locate, short
 
 
-def page_text(page, start=0, visible=False):
+def page_text(run, page, start=0, visible=False):
     look = page.look(int(start or 0), visible=visible)
     start = look["from"]
+    sight.mark(run, "page", name=look["title"], address=look["url"], picture="")
     items = "\n".join(look["items"]) or "nothing to click"
     more = f"\n[the text continues, use browser_act with action read and start={int(start or 0) + 5000}]" if look["length"] > int(start or 0) + 5000 else ""
     place = f"scrolled {round(100 * look['top'] / max(1, look['height'] - look['view']))}%" if look["height"] > look["view"] + 40 else "whole page visible"
@@ -28,8 +29,9 @@ def browser_open(run, url):
     require(run, "browser", f"Open {url} in the browser", money=is_payment(url))
     page = browsers.get(run.bot["id"], browsers.audio.get(run.bot["id"]))
     with page_lock(run.bot["id"]):
+        sight.mark(run, "page", name="", address=url, picture="")
         page.open(url)
-        return page_text(page)
+        return page_text(run, page)
 
 
 @tool("browser_act", "Do something on the open web page. Use the element numbers from the last look. To send a picture or file, for example for a reverse image search, use upload on the file field or directly on the upload button. Never click such a button, it opens a window you cannot use.", {
@@ -61,7 +63,7 @@ def browser_act(run, action, element=None, text="", submit=False, start=0):
             page.press(text or "enter")
         elif action == "scroll":
             page.scroll(text or "down")
-            return page_text(page, start, not start)
+            return page_text(run, page, start, not start)
         elif action == "back":
             page.back()
         elif action == "upload":
@@ -69,13 +71,14 @@ def browser_act(run, action, element=None, text="", submit=False, start=0):
             require(run, "browser", f"Upload {target.name} to {site(page.driver.run('location.href'))}")
             require(run, "files_read", f"Upload {short(target)}", forced=paths.sensitive(target))
             page.upload(element, str(target))
-            return f"{target.name} was handed to the page. If nothing happened, press the search or send button there.\n" + page_text(page, start)
+            return f"{target.name} was handed to the page. If nothing happened, press the search or send button there.\n" + page_text(run, page, start)
         elif action == "screenshot":
             shot = paths.MEDIA / f"screen-page-{new_id()}.png"
             shot.write_bytes(page.shot())
             paths.thin("screen-*", 150)
+            sight.mark(run, "page", picture=str(shot))
             return {"text": "Screenshot of the page", "images": [str(shot)]}
-        return page_text(page, start)
+        return page_text(run, page, start)
 
 
 @tool("browser_login", "Sign in on a website with one of your own accounts. The password is filled in for you and never shown.", {"account": "Id or name of the account", "user_element?": number("Element number of the user name field", 1), "password_element?": number("Element number of the password field", 1)}, "accounts", lambda a: "signing in", lambda run: bool((store.get("bots", run.bot["id"]) or {}).get("accounts")))
@@ -99,14 +102,14 @@ def browser_login(run, account, user_element=None, password_element=None):
         fields = json.loads(page.driver.run("""(() => { const seen = e => { const b = e.getBoundingClientRect(); return b.width > 5 && b.height > 5; }; const all = [...document.querySelectorAll('input')].filter(seen); const p = all.find(e => e.type === 'password'); const u = all.find(e => ['email','text','tel'].includes(e.type) && /user|mail|login|name|identifier|phone|konto/i.test(e.name + e.id + e.autocomplete + e.placeholder + (e.ariaLabel || ''))) || all.find(e => ['email','text'].includes(e.type)); if (u && !u.dataset.atlas) u.dataset.atlas = 9001; if (p && !p.dataset.atlas) p.dataset.atlas = 9002; return JSON.stringify({user: u ? +u.dataset.atlas : 0, password: p ? +p.dataset.atlas : 0}); })()"""))
         user_field, password_field = user_element or fields["user"], password_element or fields["password"]
         if not user_field and not password_field:
-            return "No sign-in form was found here. You may already be signed in.\n" + page_text(page)
+            return "No sign-in form was found here. You may already be signed in.\n" + page_text(run, page)
         if user_field:
             page.type(user_field, item.get("user", ""), submit=not password_field)
         if password_field:
             if not secret:
                 raise ValueError("No password is saved for this account. Ask your user to sign in once in the browser window")
             page.type(password_field, secret, submit=True)
-        return "The sign-in was sent. If the page asks for a code, ask your user.\n" + page_text(page)
+        return "The sign-in was sent. If the page asks for a code, ask your user.\n" + page_text(run, page)
 
 
 def home(address):

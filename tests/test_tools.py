@@ -11,12 +11,13 @@ import urllib.error
 import zipfile
 from datetime import datetime
 from email.message import Message
+from types import SimpleNamespace
 
 from base import PLACE, Base, begin, quiet
-from atlas import agent, net, paths, permissions, routines, tools
+from atlas import agent, net, paths, permissions, routines, sight, tools
 from atlas.store import settings, store
 from atlas.tasks import tasks
-from atlas.tools import computer, web, work
+from atlas.tools import browsing, computer, web, work
 
 DUCK = '<div class="result results_links"><a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg={address}&amp;rut=1">{title}</a><a class="result__snippet" href="x">{about}</a></div>'
 START = '<a class="result-title result-link" href="{address}" target="_blank"><style>.a{{b:c}}</style><h2>{title}</h2></a><p class="description x">{about}</p>'
@@ -294,6 +295,53 @@ class ValueTests(Base):
             store.change("bots", self.bot["id"], permissions={**self.bot["permissions"], "files_read": "allow"})
             work.message_user(run, "Telegram", "Here", str(note))
         self.assertEqual(sent, [[str(note)]])
+
+
+class SightTests(Base):
+    def setUp(self):
+        super().setUp()
+        settings.set("desktop", True)
+        self.addCleanup(settings.set, "desktop", False)
+        self.run_ = agent.Run(tasks.new_chat(self.bot), self.bot)
+        self.addCleanup(computer.desktop.leave, self.run_)
+        self.reader = SimpleNamespace(describe=lambda *_, **__: "Open windows: Files - Music (active); Mail - Inbox\nElements of Files - Music:\n[1] button Back")
+
+    def look(self, **values):
+        with unittest.mock.patch.object(computer.desktop, "reader", lambda: self.reader), unittest.mock.patch.object(computer.desktop, "shot", lambda near=None: "/tmp/screen-x.jpg"):
+            return tools.call(tools.REGISTRY["screen_look"], self.run_, values)
+
+    def test_a_window_and_the_whole_screen(self):
+        self.assertIsNone(self.run_.view()["place"])
+        self.look(mode="elements")
+        self.assertEqual((self.run_.place["kind"], self.run_.place["name"], self.run_.place["whole"]), ("screen", "Files - Music", False))
+        self.look(mode="screenshot")
+        self.assertEqual((self.run_.place["name"], self.run_.place["picture"], self.run_.place["whole"]), ("", "/tmp/screen-x.jpg", True))
+        self.assertEqual(self.run_.view()["place"], self.run_.place)
+
+    def test_nothing_is_shown_before_it_is_allowed(self):
+        with unittest.mock.patch.object(computer, "require", side_effect=permissions.Denied("no")):
+            self.assertRaises(permissions.Denied, self.look, mode="screenshot")
+        self.assertIsNone(self.run_.place)
+
+    def test_the_own_browser_and_other_work(self):
+        page = SimpleNamespace(look=lambda *_, **__: {"from": 0, "items": [], "length": 3, "height": 1, "view": 1, "top": 0, "title": "Shop", "url": "https://example.org/a", "text": "abc"})
+        self.look(mode="screenshot")
+        browsing.page_text(self.run_, page)
+        self.assertEqual((self.run_.place["kind"], self.run_.place["name"], self.run_.place["whole"], self.run_.place["picture"]), ("page", "Shop", False, ""))
+        sight.away(self.run_, "browser")
+        self.assertTrue(self.run_.place)
+        sight.away(self.run_, "terminal")
+        self.assertIsNone(self.run_.place)
+
+    def test_live_view_ends(self):
+        sight.mark(self.run_, "screen", live=True, whole=True)
+        sight.unlive(self.run_)
+        self.assertFalse(self.run_.place["live"])
+
+    def test_the_name_of_a_window(self):
+        self.assertEqual(sight.window("Clicked\nOpen windows: A - b\nElements of A - b: c:\n[1] x"), "A - b: c")
+        self.assertEqual(sight.window("Files - Music is in front"), "Files - Music")
+        self.assertEqual(sight.window("Clicked. Take a screenshot to see the result."), "")
 
 
 if __name__ == "__main__":

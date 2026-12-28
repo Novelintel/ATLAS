@@ -101,6 +101,8 @@ A bot can send a picture or another file to a website, for example for a reverse
 
 **See and control the desktop** under Settings, Safety is for apps without another way in. There the bot reads the names of buttons and fields first, and uses screenshots where an app does not offer them, which needs a model that sees images. Websites still go through the browser.
 
+**See where a bot is looking:** while a bot works, a line above the message field says **On your screen** with the name of the window, **In its own browser** with the website, or **Not looking at your screen**. Click it to see the last picture the bot got, or to stop the bot. In the chat list an eye marks every bot that is using your screen. With a screenshot or live view a bot sees everything that is visible, not only one window. With the names of buttons and fields it reads one window and the titles of the others.
+
 With it a bot can do what you do with mouse and keyboard:
 
 - Click, double click, right click, hold keys while clicking, drag, draw along several points, scroll in every direction, press shortcuts one after the other, type, select and copy text

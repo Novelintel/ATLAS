@@ -3,7 +3,7 @@ import re
 import time
 
 from .. import desktop as control
-from .. import windows
+from .. import sight, windows
 from ..desktop import desktop
 from ..live_view import live, possible
 from ..permissions import allowed, is_payment, require
@@ -15,6 +15,11 @@ def switched_on(run=None):
     return bool(settings.get("desktop"))
 
 
+def touch(run, *values, **named):
+    require(run, *values, **named)
+    sight.mark(run, "screen")
+
+
 def guarded(group):
     def wrap(function):
         @functools.wraps(function)
@@ -23,6 +28,7 @@ def guarded(group):
                 desktop.turn(run)
                 result = function(run, *values, **named)
                 live.follow(run)
+                sight.screen(run, result, live.on(run))
                 return result
             except control.Ended:
                 desktop.release()
@@ -38,7 +44,7 @@ def guarded(group):
 @guarded("screen")
 def screen_look(run, mode="elements", window="", x=None, y=None):
     x, y = place(x, y)
-    require(run, "screen", "Look at the screen")
+    touch(run, "screen", "Look at the screen")
     if mode == "screenshot":
         near = (float(x), float(y)) if x is not None and y is not None else None
         path = desktop.shot(near)
@@ -49,7 +55,7 @@ def screen_look(run, mode="elements", window="", x=None, y=None):
 @tool("screen_watch", "Watch the screen for some seconds, for example a video, a game, an animation or a progress bar. You get up to six pictures in order that show how it changed.", {"seconds": number("How long to watch", 1, 60)}, "screen", lambda a: "watching the screen", possible)
 @guarded("screen")
 def screen_watch(run, seconds):
-    require(run, "screen", "Look at the screen")
+    touch(run, "screen", "Look at the screen")
     found = live.record(run, max(1, min(60, float(seconds))))
     if not found:
         return "The screen could not be seen"
@@ -91,7 +97,7 @@ def desktop_act(run, action, element=None, x=None, y=None, text="", clear=False,
         return waited(run, text, amount)
     name = desktop.reader().name(element) if element else ""
     target = f"'{name}'" if name else f"at {x}, {y}" if x is not None else ""
-    require(run, "desktop", f"{action.replace('_', ' ').capitalize()} {target}".strip(), text, money=is_payment(name, text if action == "type" and any(char.isdigit() for char in text) and len(text) > 12 else ""))
+    touch(run, "desktop", f"{action.replace('_', ' ').capitalize()} {target}".strip(), text, money=is_payment(name, text if action == "type" and any(char.isdigit() for char in text) and len(text) > 12 else ""))
     desktop.seen = None
     if action == "type":
         return typed(run, element, x, y, text, clear)
@@ -164,7 +170,7 @@ def typed(run, element, x, y, text, clear):
 
 
 def waited(run, text, amount):
-    require(run, "screen", "Look at the screen")
+    touch(run, "screen", "Look at the screen")
     limit = max(1, min(120, float(amount or 20)))
     until = time.time() + limit
     before = None if text else desktop.picture()
@@ -206,11 +212,11 @@ def after(run, done, spot=""):
 @guarded("desktop")
 def window_act(run, action, window="", left=None, top=None, right=None, bottom=None, x=None, y=None):
     if action == "list":
-        require(run, "screen", "Look at the screen")
+        touch(run, "screen", "Look at the screen")
     else:
         if not window.strip() and action not in windows.WHOLE:
             raise ValueError("Say which window: its name, or active for the one in front")
-        require(run, "desktop", f"{action.replace('_', ' ').capitalize()} {window}".strip())
+        touch(run, "desktop", f"{action.replace('_', ' ').capitalize()} {window}".strip())
     return windows.arrange(action, window, left, top, right, bottom, x, y)
 
 

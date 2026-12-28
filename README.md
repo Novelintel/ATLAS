@@ -26,6 +26,7 @@ No account. No subscription. No ATLAS server. Once a model is downloaded, ATLAS 
 - **Skills:** instructions for one kind of job, made by you or a bot, or added from GitHub in the common SKILL.md format. Optional: a skill improves itself when something went wrong
 - Uses files, terminal, its own web browser and, if you allow it, mouse, keyboard and every app on your desktop, including moving, stretching and arranging windows. Works on GNOME, KDE Plasma, Cinnamon, XFCE, MATE, Budgie, Sway and Hyprland
 - **Live view, if you want it:** a bot follows your screen while it works or during a call. Needs a big model
+- See at any time where a bot is looking: at a window on your screen, only in its own browser, or not at your screen at all
 - Tasks continue in the background, for a whole night if needed. When the context of the model is full, the bot writes a handover and continues in a new chat. The older parts stay readable
 - Works quickly in the background, or visibly when you want to watch: the file manager opens at the right place, and a mark shows what the bot reads on a website
 - Every task shows whether it is running, completed, stopped or failed, and why. Failed tasks are tried again automatically. Tasks that you stopped stay stopped until you press Resume

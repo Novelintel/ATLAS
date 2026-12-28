@@ -3,7 +3,7 @@ import io
 import threading
 import time
 
-from . import paths, permissions
+from . import paths, permissions, sight
 from .desktop import DesktopError, desktop, differs
 from .log import background, log
 from .store import new_id, settings, store
@@ -135,7 +135,10 @@ class Live:
 
     def add(self, run, history):
         seen = self.show(run) if self.on(run) else []
-        if not seen:
+        if seen:
+            sight.mark(run, "screen", name="", picture="", whole=True, live=True)
+        else:
+            sight.unlive(run)
             return history
         last = history[-1]
         if last["role"] != "user":

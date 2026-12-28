@@ -7,6 +7,7 @@ import { isPaper, paperCard } from "./papers.js";
 import { pickFolder, sourceChips, tidy } from "./library.js";
 import { diffText } from "./code.js";
 import { teachDialog } from "./teach.js";
+import { placeLine } from "./place.js";
 
 const drafts = new Map();
 const playing = new Set();
@@ -77,7 +78,7 @@ function botList(root, current, chat) {
     const working = S.runs.has(item.id);
     const mark = item.kind === "channel" ? "send" : item.kind === "task" ? "tasks" : null;
     const node = h("div", { class: `chat-line ${item.id === chat?.id ? "on" : ""}` },
-      h("button", { type: "button", class: "grow row", onclick: () => go(`/chat/${item.id}`), title: item.title }, mark && icon(mark), h("span", { class: "cut grow" }, item.title || "New chat"), !item.memory && h("span", { class: "tag" }, "own memory"), working && h("span", { class: "dot live" })),
+      h("button", { type: "button", class: "grow row", onclick: () => go(`/chat/${item.id}`), title: item.title }, mark && icon(mark), h("span", { class: "cut grow" }, item.title || "New chat"), !item.memory && h("span", { class: "tag" }, "own memory"), working && (S.runs.get(item.id).place?.kind === "screen" ? h("span", { class: "at-screen", title: "Is using your screen" }, icon("eye")) : h("span", { class: "dot live" }))),
       iconButton("more", "Options", event => chatMenu(event.currentTarget, item, chat), "tiny"));
     return node;
   }
@@ -107,7 +108,7 @@ function botList(root, current, chat) {
   }
   root.append(h("div", { class: "bots-head" }, h("h2", { class: "grow" }, "Bots"), iconButton("plus", "Create a bot", createBot)), search, body, old);
   draw();
-  const stops = [on("chats", draw), on("bots", draw), on("run", event => { if (event.state === "idle" || event.fresh) draw(); })];
+  const stops = [on("chats", draw), on("bots", draw), on("place", event => { if (event.moved) draw(); }), on("run", event => { if (event.state === "idle" || event.fresh) draw(); })];
   return () => stops.forEach(stop => stop());
 }
 
@@ -515,7 +516,9 @@ function conversation(root, who, chat) {
       h("div", { class: "ideas" }, (S.starters.find(item => item.id === who.starter)?.ideas || ["What can you do for me?", "Tidy up my Downloads folder and tell me your plan first", "Research a topic on the web and write a summary file"]).map(text => h("button", { type: "button", onclick: () => { input.value = text; grow(); input.focus(); } }, text)))));
   }
 
-  fill(root, header, scroll, h("div", { class: "foot" }, jump, approvals, closed, composer));
+  const sight = chat && placeLine(chat.id);
+  if (sight) stops.push(...sight.stops);
+  fill(root, header, scroll, h("div", { class: "foot" }, jump, sight?.node, approvals, closed, composer));
   scroll.append(thread, status);
   passed();
   tools();
@@ -562,7 +565,7 @@ function conversation(root, who, chat) {
       chat = result.chat || chat;
       if (!result.messages.length && !result.run) welcome();
       result.messages.forEach(show);
-      if (result.run) { S.runs.set(chat.id, result.run); state(); if (result.run.live) live = { text: result.run.live.text, think: result.run.live.think }; indicate(result.run); flow(); }
+      if (result.run) { S.runs.set(chat.id, result.run); state(); sight.show(); if (result.run.live) live = { text: result.run.live.text, think: result.run.live.think }; indicate(result.run); flow(); }
       ready = true;
       early.forEach(work => work());
       asks();

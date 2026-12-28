@@ -493,8 +493,11 @@ class Elements:
         if process:
             process.kill()
             process.wait()
-            process.stdin.close()
-            process.stdout.close()
+            for pipe in (process.stdin, process.stdout):
+                try:
+                    pipe.close()
+                except OSError:
+                    pass
 
     def ask(self, name, *values):
         with self.lock:
