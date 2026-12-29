@@ -9,7 +9,7 @@ from pathlib import Path
 from .. import code, documents, paths, system, undo
 from ..paths import SKIP, sensitive
 from ..permissions import Denied, require
-from . import choice, number, tool
+from . import choice, number, space, tool
 
 SEEN = {".txt", ".md", ".csv", ".json", ".log", ".ini", ".conf", ".toml", ".yaml", ".yml", ".xml", ".css", ".js", ".py", ".tex", ".pdf", ".docx", ".odt", ".xlsx", ".ods", ".pptx", ".odp", ".png", ".jpg", ".jpeg", ".webp", ".gif"}
 VIRTUAL = {"/proc", "/sys", "/dev", "/run"}
@@ -127,12 +127,12 @@ def read_file(run, path, start=1, lines=400, look=False):
             raise
         return pages(target, start)
     start = max(1, int(start))
-    part, size = [], 0
+    part, size, most = [], 0, space(run, 20000, 80000, 0.6)
     for row in rows[start - 1:start - 1 + int(lines)]:
         size += len(row) + 1
-        if part and size > 20000:
+        if part and size > most:
             break
-        part.append(row if len(row) <= 20000 else row[:20000] + f" [this line has {len(row) - 20000} more characters]")
+        part.append(row if len(row) <= most else row[:most] + f" [this line has {len(row) - most} more characters]")
     note = f"\n[{len(rows)} lines in total, continue with start={start + len(part)}]" if start - 1 + len(part) < len(rows) else ""
     return "\n".join(part) + note if part else "The file is empty"
 

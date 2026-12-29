@@ -24,6 +24,7 @@ EFFORT = {
     "medium": {"think": 1024, "answer": 4096, "steps": 40, "level": "medium"},
     "high": {"think": 4096, "answer": 8192, "steps": 120, "level": "high"},
     "max": {"think": 12288, "answer": 12288, "steps": 400, "level": "max"},
+    "unlimited": {"think": 0, "answer": 0, "steps": 0, "level": "max"},
 }
 LEVELS = ("minimal", "low", "medium", "high", "xhigh", "max")
 
@@ -38,6 +39,14 @@ class EngineError(Exception):
 
 class ContextFull(EngineError):
     pass
+
+
+def circling(text, size=4000, longest=400):
+    if len(text) < size:
+        return 0
+    tail = text[-size:]
+    step = size - 60 - tail.rfind(tail[-60:], 0, size - 1)
+    return step if 0 < step <= longest and tail[step:] == tail[:-step] else 0
 
 
 class Cancel:
@@ -209,7 +218,7 @@ class Engine:
             if not choice["vision_on_gpu"]:
                 command += ["--no-mmproj-offload"]
         if runtime.build(engine["tag"]) >= runtime.REPEATS:
-            command += ["--spec-type", "ngram-mod"]
+            command += ["--spec-type", "ngram-mod", "--reasoning-budget-message", "\n\nThat is enough thinking. I decide now and go on with the best way.\n"]
         env = runtime.clean_environment(engine["libraries"])
         env.update(LLAMA_API_KEY=self.key, CUDA_DEVICE_ORDER="PCI_BUS_ID")
         output = open(paths.LOGS / "engine.log", "wb")
@@ -334,7 +343,7 @@ class Engine:
             return int(model.get("context") or 32768)
         return 16384
 
-    def chat(self, key, messages, tools=None, effort="medium", thinking=True, cancel=None, on_text=None, on_think=None, on_tool=None, schema=None, max_tokens=None, bot="", temperature=None):
+    def chat(self, key, messages, tools=None, effort="medium", thinking=True, cancel=None, on_text=None, on_think=None, on_tool=None, schema=None, max_tokens=None, bot="", temperature=None, think=None):
         cancel = cancel or Cancel()
         model = store.get("models", key)
         if not model:
@@ -344,7 +353,7 @@ class Engine:
             if local:
                 self.acquire(key, cancel)
             try:
-                return self._chat(model, messages, tools, effort, thinking, cancel, on_text, on_think, on_tool, schema, max_tokens, bot, temperature)
+                return self._chat(model, messages, tools, effort, thinking, cancel, on_text, on_think, on_tool, schema, max_tokens, bot, temperature, think)
             except (ConnectionError, http.client.HTTPException, OSError) as error:
                 cancel.check()
                 log("engine", f"connection lost: {error!r}")
@@ -357,24 +366,31 @@ class Engine:
                     self.release()
             cancel.wait(1 + attempt)
 
-    def _chat(self, model, messages, tools, effort, thinking, cancel, on_text, on_think, on_tool, schema, max_tokens, bot, temperature):
+    def _chat(self, model, messages, tools, effort, thinking, cancel, on_text, on_think, on_tool, schema, max_tokens, bot, temperature, think=None):
         level = EFFORT.get(effort, EFFORT["medium"])
         thinking = thinking and model.get("thinking", True) and not schema
         body = {
             "messages": messages, "stream": True, "stream_options": {"include_usage": True},
-            "max_tokens": max_tokens or level["answer"] + (level["think"] if thinking else 0),
         }
+        budget = level["think"] if think is None else think
+        local = model["kind"] == "local"
+        if max_tokens:
+            body["max_tokens"] = max_tokens
+        elif level["answer"] and (max_tokens is None or not local):
+            body["max_tokens"] = level["answer"] + (budget if thinking else 0)
+        if temperature is None and not schema:
+            temperature = settings.get("temperature")
         if temperature is not None:
             body["temperature"] = temperature
         if tools:
             body["tools"] = tools
-            body["parallel_tool_calls"] = False
+            body["parallel_tool_calls"] = True
         if schema:
             body["response_format"] = {"type": "json_schema", "json_schema": {"name": "answer", "schema": schema, "strict": True}}
-        local = model["kind"] == "local"
         if local:
             body["chat_template_kwargs"] = {"enable_thinking": thinking}
-            body["thinking_budget_tokens"] = level["think"] if thinking else 0
+            if budget or not thinking:
+                body["thinking_budget_tokens"] = budget if thinking else 0
             if thinking:
                 body["reasoning_effort"] = self.effort(level["level"])
             body["cache_prompt"] = True
@@ -392,6 +408,7 @@ class Engine:
             head["Authorization"] = f"Bearer {token}"
         cancel.connection = connection
         text, thought, calls, finish = [], [], {}, ""
+        tail, checked = "", 0
         usage, timing = {}, {}
         started = time.time()
         first = None
@@ -430,6 +447,15 @@ class Engine:
                     think = delta.get("reasoning_content") or delta.get("reasoning")
                     if first is None and (think or delta.get("content") or delta.get("tool_calls")):
                         first = time.time()
+                    said = think or delta.get("content") or ""
+                    tail, checked = (tail + said)[-4000:], checked + len(said)
+                    if checked > 400:
+                        checked = 0
+                        if step := circling(tail):
+                            finish = "circling"
+                            whole = "".join(thought if think else text)
+                            (thought if think else text)[:] = [whole[:step - len(tail)]]
+                            break
                     if think:
                         thought.append(think)
                         if on_think:
@@ -446,6 +472,8 @@ class Engine:
                         slot["arguments"] += function.get("arguments") or ""
                         if on_tool:
                             on_tool(slot)
+                if finish == "circling":
+                    break
         except (OSError, http.client.HTTPException, ValueError, AttributeError) as error:
             cancel.check()
             if isinstance(error, ValueError):

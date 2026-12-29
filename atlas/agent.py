@@ -19,6 +19,7 @@ LATER = re.compile(
     r"\b(?:if (?:you|needed|necessary|anything|something|that|so)|when|whenever|once|unless|until|as soon as|after you|tomorrow|tonight|later|next time|from now on|in the future|(?:every|each) (?:day|week|month|morning|evening|night|hour|time|\d|\w+day)|at \d{1,2}(?::\d\d| ?[ap]\.?m)|"
     r"wenn|falls|sobald|jede[nrs]?|täglich|morgen|immer|nicht|bescheid|erinner\w*|informier\w*|si|cuando|cada|mañana|siempre|avisar\w*|recordar\w*|quand|dès|chaque|demain|toujours|prévenir|rappeler)\b", re.I)
 LASTING = ("start_task", "manage_task", "schedule_routine", "manage_routines")
+READING = ("files_read", "web")
 
 
 def announces(text):
@@ -143,6 +144,8 @@ class Run:
         self.sources = []
         self.skills = {}
         self.recent = []
+        self.cut = 0
+        self.density = 3.3
         self.steps = 0
         self.used_tools = 0
         self.saved = time.time()
@@ -239,10 +242,17 @@ class Run:
         history = []
         last_user = max((place for place, row in enumerate(rows) if row["role"] == "user" and not row.get("hidden")), default=0)
         pictures = [place for place, row in enumerate(rows) if row.get("images")][-1 if live.on(self) else -3:]
-        total = sum(len(row.get("content") or "") for row in rows)
-        roomy = total < limit * 2.0
-        results = [place for place, row in enumerate(rows) if row["role"] == "tool"]
-        fresh = set(results[-5:])
+        total = sum(len(row.get("content") or "") + sum(len(call["arguments"]) for call in row.get("calls") or []) for row in rows)
+        room = limit * 0.6 * self.density
+        roomy = total < room
+        old, block = set(), int(limit * 0.4) or 1
+        excess = 0 if roomy else (int(total - room) // block + 1) * block
+        for place in [place for place, row in enumerate(rows) if row["role"] == "tool"][:-5]:
+            if excess <= 0:
+                break
+            if len(rows[place].get("content") or "") > 500:
+                excess -= len(rows[place]["content"]) - 350
+                old.add(place)
         sight = (store.get("models", self.model) or {}).get("vision")
         for place, row in enumerate(rows):
             role, content = row["role"], row.get("content") or ""
@@ -251,14 +261,14 @@ class Run:
             if role == "assistant":
                 message = {"role": "assistant", "content": content}
                 if row.get("calls"):
-                    message["tool_calls"] = [{"id": call["id"], "type": "function", "function": {"name": call["name"], "arguments": call["arguments"] or "{}"}} for call in row["calls"]]
+                    message["tool_calls"] = [{"id": call["id"], "type": "function", "function": {"name": call["name"], "arguments": sound(call["arguments"])}} for call in row["calls"]]
                 if row.get("think") and place > last_user:
-                    message["reasoning_content"] = row["think"][-6000:]
+                    message["reasoning_content"] = row["think"] if roomy else row["think"][-6000:]
                 if not content and not row.get("calls"):
                     continue
                 history.append(message)
             elif role == "tool":
-                if not roomy and place not in fresh and len(content) > 500:
+                if place in old:
                     content = content[:350] + "\n[older result shortened]"
                 history.append({"role": "tool", "tool_call_id": row.get("call_id", ""), "content": content or "Done"})
                 if row.get("images"):
@@ -300,18 +310,24 @@ class Run:
         history = live.add(self, history)
         offered = self.schemas()
         weight = sum(len(message["content"]) if isinstance(message["content"], str) else 3600 for message in history) + len(json.dumps(offered))
-        weight += sum(len(json.dumps(message.get("tool_calls", ""))) for message in history)
+        weight += sum(len(json.dumps(message.get("tool_calls", ""))) + len(message.get("reasoning_content") or "") for message in history)
         level = EFFORT[self.effort]
-        reserve = level["answer"] + (level["think"] if self.thinking else 0)
-        room = max(limit - min(reserve, limit // 3), limit // 2)
-        if weight / 3.3 > room and len(rows) > 6:
+        reserve = level["answer"] + (level["think"] if self.thinking else 0) or 8192
+        used = int(weight / self.density)
+        if used > limit - min(reserve, 8192, max(2048, limit // 8)) and (len(rows) > 6 or self.cut):
             raise ContextFull("full")
         self.live = {"text": "", "think": "", "started": time.time()}
         self.show("thinking", "")
         thinking = self.thinking and self.kind != "call"
-        budget = min(reserve, max(1024, int(limit * 0.4)))
-        result = engine.chat(self.model, history, offered, self.effort, thinking, self.cancel, self.on_text, self.on_think, self.on_tool, max_tokens=budget, bot=self.bot["id"])
+        half = max(1024, (limit - used) // 2)
+        think = min(level["think"] or half, half)
+        budget = min(reserve, max(1024, int(limit * 0.4))) if self.kind == "call" else 0
+        result = engine.chat(self.model, history, offered, self.effort, thinking, self.cancel, self.on_text, self.on_think, self.on_tool, max_tokens=budget, bot=self.bot["id"], think=think)
         self.flush(True)
+        if result["prompt"] > 1000:
+            real = min(5.0, max(1.0, weight / result["prompt"]))
+            if abs(real - self.density) > 0.1 * self.density:
+                self.density = real
         return result
 
     def on_tool(self, slot):
@@ -355,6 +371,8 @@ class Run:
             else:
                 row["content"] = str(result)
             steps.settle(self, "done", row["content"])
+            if item.group == "files_write":
+                self.recent = [seen for seen in self.recent if seen[0] == call["name"]]
         except Stopped:
             steps.settle(self, "unsure")
             row.update(content="Stopped before it was finished", ok=False)
@@ -370,13 +388,17 @@ class Run:
             lost = isinstance(error, (ConnectionError, TimeoutError)) or isinstance(getattr(error, "reason", None), (ConnectionError, TimeoutError))
             steps.settle(self, "unsure" if lost else "failed", error)
             reason = explain(error) if isinstance(error, OSError) else str(error) or type(error).__name__
+            if self.cut and isinstance(error, json.JSONDecodeError):
+                reason = "This call was cut off, because it was too long. Write a long file in parts: the first part with write_file, then the next ones with append"
             if not isinstance(error, (ValueError, OSError)) and error.__class__.__module__.startswith("builtins"):
                 trace("tool")
             row.update(content=f"Error: {reason}" + (" The answer got lost, so the action may still have happened. Check before you repeat it." if lost else ""), ok=False)
             self.note_failure(call, reason)
-        if len(row["content"]) > 24000:
-            row["content"] = f"{row['content'][:23900]}\n[shortened, {len(row['content']) - 23900} more characters]"
+        most = tools.space(self, 24000, 90000, 0.7)
+        if len(row["content"]) > most:
+            row["content"] = f"{row['content'][:most - 100]}\n[shortened, {len(row['content']) - most + 100} more characters]"
         self.add(row)
+        return row["ok"]
 
     def note_failure(self, call, reason):
         try:
@@ -410,6 +432,7 @@ class Run:
             store.change("tasks", self.task_id, note=kept)
 
     def roll_over(self):
+        self.cut = 0
         chat = store.get("chats", self.chat_id)
         rows = [row for row in store.messages(self.chat_id) if row["role"] != "changes"]
         self.show("thinking", "saving everything to the Second Brain")
@@ -428,7 +451,7 @@ class Run:
         prompt = "The conversation below gets too long. Write a complete handover for yourself so that you can continue in a new chat without losing anything. Cover: the goal, what is already done with exact file paths, names and numbers, what you learned, open steps in order, and wishes of your user.\n\n" + "\n".join(reversed(lines))
         self.live = {"text": "", "think": "", "started": time.time()}
         try:
-            handover = engine.chat(self.model, [{"role": "system", "content": f"You are {self.bot['name']}. Write precise notes."}, {"role": "user", "content": prompt}], None, "low", False, self.cancel, self.on_think, self.on_think, max_tokens=1800, bot=self.bot["id"])["text"]
+            handover = engine.chat(self.model, [{"role": "system", "content": f"You are {self.bot['name']}. Write precise notes."}, {"role": "user", "content": prompt}], None, "low", False, self.cancel, self.on_think, self.on_think, max_tokens=max(1800, min(4000, engine.limit(self.model) // 8)), bot=self.bot["id"])["text"]
         except ContextFull:
             handover = "\n".join(reversed(lines))[-6000:]
         self.flush(True)
@@ -450,7 +473,23 @@ class Run:
         bus.emit("chats")
         self.show("thinking", "")
 
+    def work_off(self, calls):
+        looked, failed = False, False
+        for call in calls:
+            self.cancel.check()
+            item = tools.REGISTRY.get(call["name"])
+            group = item.group if item else None
+            seeing = group in ("browser", "desktop", "screen")
+            if failed and group not in READING or looked and seeing:
+                reason = "the step before it failed. Look at that first" if failed else "you have to see the result of the step before it first"
+                self.add({"role": "tool", "call_id": call["id"], "name": call["name"], "ok": False, "content": f"Not done, because {reason}", "label": tools.label(call["name"], {})})
+                continue
+            failed = not self.use(call) or failed
+            looked = looked or seeing
+
     def go_on(self, result):
+        if 0 < self.cut < 4:
+            return "You repeated the same text over and over. Stop that and go on in a different way." if result["finish"] == "circling" else "Your answer was cut off, because it was too long. Go on exactly where it stopped."
         task = store.get("tasks", self.task_id) if self.task_id else None
         if task and task.get("until") and time.time() < task["until"]:
             left = int((task["until"] - time.time()) / 60)
@@ -478,6 +517,7 @@ class Run:
                 continue
             self.steps += 1
             text = result["text"].strip()
+            self.cut = self.cut + 1 if result["finish"] in ("length", "circling") else 0
             if text or result["calls"]:
                 row = {"role": "assistant", "content": text, "calls": result["calls"], "think": result["thought"].strip(), "seconds": result["seconds"], "speed": engine.speed, "produced": result["produced"], "energy": result["energy"], "model": (store.get("models", self.model) or {}).get("name", "")}
                 if not result["calls"] and self.files:
@@ -494,9 +534,7 @@ class Run:
                     raise EngineError("The model gave an empty answer several times")
                 self.add({"role": "user", "hidden": True, "content": "Please answer now." if result["thought"] else "Continue."})
                 continue
-            for call in result["calls"]:
-                self.cancel.check()
-                self.use(call)
+            self.work_off(result["calls"])
             self.progress()
             if any(call["name"] == "hang_up" for call in result["calls"]):
                 return self.last_text
@@ -507,7 +545,7 @@ class Run:
                 if not more:
                     return self.last_text
                 self.add({"role": "user", "hidden": True, "content": more})
-            elif self.kind not in ("task",) and self.steps >= level["steps"]:
+            elif self.kind not in ("task",) and level["steps"] and self.steps >= level["steps"]:
                 self.steps = 0
                 if self.kind == "chat" and self.effort in ("high", "max"):
                     continue
@@ -525,6 +563,13 @@ def named(sources, text):
     for item in told:
         item["places"] = [place for place in item["places"] if re.search(rf"{re.escape(place.lower())}(?!\d)", text)] or item["places"]
     return [{"path": item["path"], "name": item["name"], "places": item["places"][:3]} for item in (told or list(found.values())[:2])[:6]]
+
+
+def sound(text):
+    try:
+        return text if isinstance(json.loads(text or "{}", strict=False), dict) and text else "{}"
+    except ValueError:
+        return "{}"
 
 
 def coming(now):

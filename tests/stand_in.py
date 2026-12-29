@@ -38,8 +38,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.event({"content": word})
                 time.sleep(step.get("slow", 0))
             for place, (name, values) in enumerate(step.get("calls", [])):
-                self.event({"tool_calls": [{"index": place, "id": f"call{time.time_ns()}", "function": {"name": name, "arguments": json.dumps(values)}}]})
-            self.event({}, "tool_calls" if step.get("calls") else "stop")
+                self.event({"tool_calls": [{"index": place, "id": f"call{time.time_ns()}", "function": {"name": name, "arguments": values if isinstance(values, str) else json.dumps(values)}}]})
+            self.event({}, step.get("finish") or ("tool_calls" if step.get("calls") else "stop"))
+            if step.get("prompt"):
+                self.wfile.write(("data: " + json.dumps({"choices": [], "usage": {"prompt_tokens": step["prompt"], "completion_tokens": 10}}) + "\n\n").encode())
             self.wfile.write(b"data: [DONE]\n\n")
         except OSError:
             pass

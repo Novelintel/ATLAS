@@ -19,7 +19,7 @@ The answer is written by your own model. A page of the guide has the button **Ta
 ## Where to find things
 
 - **Create a bot:** the + next to Bots
-- **Profile of a bot:** click its picture or name in the chat. It has the tabs Profile (name, model, voice and speed), Persona, Second Brain, Apps, Accounts, Messaging (with calls on Discord and other messengers), Routines and Permissions
+- **Profile of a bot:** click its picture or name in the chat. It has the tabs Profile (name, model, effort, voice and speed), Persona, Second Brain, Apps, Accounts, Messaging (with calls on Discord and other messengers), Routines and Permissions
 - **Export or delete a bot:** the menu with the three dots at the top of its profile. Delete removes the bot with its chats, routines, accounts and Second Brain for good
 - **Rename, archive or delete a chat:** the menu of the chat in the list of chats
 - **Below the message field:** model, effort, Thinking, Show steps, Folder and Teach
@@ -27,7 +27,7 @@ The answer is written by your own model. A page of the guide has the button **Ta
 - **Sidebar:** Chat, Tasks, Second Brain, Inbox, Models, Hardware, Support, Settings
 - **Settings, You:** your name and picture
 - **Settings, Appearance:** light or dark, colours, text size, animations
-- **Settings, Models:** when the model is unloaded, largest context, models for other programs
+- **Settings, Models:** when the model is unloaded, largest context, temperature, models for other programs
 - **Settings, Your files:** folders that bots may search
 - **Settings, Voice:** microphone, speakers, speech recognition, voice packs
 - **Settings, Quick access:** quick bar and wake word
@@ -536,7 +536,7 @@ For calls, connect Discord and press **Calls** next to it. Enter a voice channel
 
 - **Say the goal and the result you want,** for example "Compare these three offers and make a table as a PDF". One clear job at a time works best with small models
 - **Use the largest model that still runs fast.** Models shows the expected speed before you download. Large models of the MoE kind run well even if they are larger than your graphics memory
-- **Choose the effort below the message field.** Low answers quickly, High and Max are for difficult tasks. For simple questions switch Thinking off
+- **Choose the effort below the message field.** Low answers quickly, High and Max are for difficult tasks. **No limit** leaves out every limit for steps, thinking and time, so only the model and its context count. It can take long, and Stop always works. The profile of a bot sets the effort for its new chats. For simple questions switch Thinking off
 - **Make several bots** for different things, such as school, work and home. Each one has its own memory, voice and permissions
 - **Teach a task once** with **Teach** below the message field, and the bot remembers the steps
 - **Let work happen by itself** with a routine, for example "every Friday at 4, sort my downloads"

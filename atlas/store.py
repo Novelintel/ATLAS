@@ -282,6 +282,7 @@ settings = JsonFile("settings.json", {
     "auto_resume": True,
     "idle_unload": 15,
     "context_limit": 0,
+    "temperature": None,
     "brain_view": "nebula",
     "call_wait": 0.55,
     "speech_model": "",

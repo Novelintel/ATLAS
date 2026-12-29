@@ -10,7 +10,7 @@ from .. import paths, runtime
 from ..permissions import RISKY, Denied, is_payment, require
 from ..steps import attach
 from ..store import new_id
-from . import number, tool
+from . import number, space, tool
 from .files import short
 
 BACKGROUND = {}
@@ -81,7 +81,7 @@ def run_command(run, command, folder="", timeout=120, background=False):
         time.sleep(0.05)
     reader.join(2)
     text = b"".join(chunks).decode("utf-8", "replace")
-    return f"{shorten(text) or '(no output)'}{ended}\n[exit code {process.returncode}]"
+    return f"{shorten(text, space(run, 9000, 40000, 0.3)) or '(no output)'}{ended}\n[exit code {process.returncode}]"
 
 
 @tool("background_command", "Look at or stop a background command.", {"id": "Id of the command", "stop?": {"type": "boolean", "description": "Stop it"}}, "terminal", lambda a: "checking a background command")

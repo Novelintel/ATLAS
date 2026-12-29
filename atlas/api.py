@@ -25,7 +25,7 @@ from .wake import install as install_wake, ready as wake_ready, wake
 
 ACTIONS = {}
 OPEN_SETTINGS = {
-    "theme", "accent", "density", "text_size", "motion", "user_name", "user_bio", "notify", "notify_sound", "keep_running", "payments", "auto_resume", "idle_unload", "context_limit", "brain_view", "call_wait",
+    "theme", "accent", "density", "text_size", "motion", "user_name", "user_bio", "notify", "notify_sound", "keep_running", "payments", "auto_resume", "idle_unload", "context_limit", "temperature", "brain_view", "call_wait",
     "speech_model", "voice", "voice_speed", "echo_cancel", "smooth_mouse", "human_typing", "live_view", "improve", "power_price", "share", "show_browsing", "sidebar", "setup_done", "default_model", "image_model", "video_model", "microphone", "speaker", "hf_token", "last_bot", "last_chat", "browser", "lab", "call_bridge", "wake", "wake_level", "quick_bot",
 }
 
@@ -66,7 +66,7 @@ def state():
         "engine": engine.view(), "runs": [run.view() for run in list(tasks.runs.values())], "approvals": approvals.view(), "tasks": task_list(), "routines": store.all("routines"), "channels": channels.view(),
         "voice": speech.status(), "voices": speech.voices(), "call": calls.view(), "rings": [item["view"] for item in list(calls.ringing.values())], "apps": [connectors.public(app) for app in catalog.APPS], "app_groups": catalog.GROUPS,
         "kinds": KINDS, "permissions": [{key: group[key] for key in ("id", "name", "about")} for group in permissions.GROUPS], "presets": {name: permissions.preset(name) for name in permissions.PRESETS},
-        "effort": [{"id": key, "name": key.capitalize()} for key in EFFORT], "colours": bots.COLOURS, "starters": starters.view(), "plugins": plugins.view(), "window": system.window is not None, "online": network.online(), "engine_info": runtime.engine_view(), "bridge": lines.view(), "teach": teach.teacher.view(), "updates": updates.waiting(),
+        "effort": [{"id": key, "name": {"unlimited": "No limit"}.get(key, key.capitalize())} for key in EFFORT], "colours": bots.COLOURS, "starters": starters.view(), "plugins": plugins.view(), "window": system.window is not None, "online": network.online(), "engine_info": runtime.engine_view(), "bridge": lines.view(), "teach": teach.teacher.view(), "updates": updates.waiting(),
     }
 
 

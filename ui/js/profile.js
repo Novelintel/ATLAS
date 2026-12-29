@@ -110,7 +110,8 @@ export function profileView(root, id, tab = "about", extra) {
     show();
     stops.push(on("bots", show));
     const model = h("select", { onchange: () => change({ model: model.value }) }, h("option", { value: "" }, "Default model"), S.models.map(item => h("option", { value: item.id, selected: item.id === who.model }, item.name)));
-    fill(body, h("div", { class: "stack", style: "gap:22px" }, picture, field("Name", name), field("Bio", bio), field("Model", model, "You can still switch the model in each chat."), voicePicker(who.voice || S.settings.voice, who.voice_speed || 1, values => change(values))));
+    const effort = h("select", { onchange: () => change({ effort: effort.value }) }, S.effort.map(item => h("option", { value: item.id, selected: item.id === (who.effort || "medium") }, item.name)));
+    fill(body, h("div", { class: "stack", style: "gap:22px" }, picture, field("Name", name), field("Bio", bio), field("Model", model, "You can still switch the model in each chat."), field("Effort", effort, "How long it may think and work in new chats. No limit leaves out every limit for steps, thinking and time. You can still change it in each chat."), voicePicker(who.voice || S.settings.voice, who.voice_speed || 1, values => change(values))));
   }
 
   function persona() {

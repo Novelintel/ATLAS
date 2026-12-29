@@ -66,6 +66,11 @@ def read_arguments(text):
     return value
 
 
+def space(run, least, most, share):
+    from ..engine import engine
+    return int(max(least, min(most, engine.limit(getattr(run, "model", "")) * share)))
+
+
 def simple(text):
     return re.sub(r"[\W_]+", "", str(text)).lower()
 
