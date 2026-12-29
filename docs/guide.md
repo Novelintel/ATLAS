@@ -1,5 +1,42 @@
 # Guide
 
+## Support
+
+**Support** in the sidebar answers questions about ATLAS, for example "How do I connect my bot to a website for work?" It knows this guide, the installation guide and which options are switched on in your ATLAS. It answers directly. The pages below the answer are there if you want to read more.
+
+Support can also help with your own things, for example "Which hotel did Fred find for Vienna?" or "Why did my task fail?" Press **What Support may read** at the top of the page, or open Settings, Safety, and switch on what you want:
+
+- **Chats:** find something you talked about, or sum it up
+- **Second Brain:** what your bots remember about you and their work
+- **Bots and routines:** settings, permissions, connected apps and routines
+- **Tasks:** what is running, what is done and why something failed
+- **Your files:** the folders you chose under Settings, Your files
+
+Everything is off at first. Support only reads and never changes anything. It never sees passwords and keys. With a model on your computer nothing leaves it. With a model at another address, the parts for an answer go there. Below the answer you see where it was found, and a click opens it.
+
+The answer is written by your own model. A page of the guide has the button **Take me there**, which opens the right place in ATLAS. Models can be wrong, the pages are exact. Without a model you get the page that fits best. Questions are kept only until you press **New conversation** or close ATLAS.
+
+## Where to find things
+
+- **Create a bot:** the + next to Bots
+- **Profile of a bot:** click its picture or name in the chat. It has the tabs Profile (name, model, voice and speed), Persona, Second Brain, Apps, Accounts, Messaging (with calls on Discord and other messengers), Routines and Permissions
+- **Export or delete a bot:** the menu with the three dots at the top of its profile. Delete removes the bot with its chats, routines, accounts and Second Brain for good
+- **Rename, archive or delete a chat:** the menu of the chat in the list of chats
+- **Below the message field:** model, effort, Thinking, Show steps, Folder and Teach
+- **Call the bot:** the phone at the top of a chat
+- **Sidebar:** Chat, Tasks, Second Brain, Inbox, Models, Hardware, Support, Settings
+- **Settings, You:** your name and picture
+- **Settings, Appearance:** light or dark, colours, text size, animations
+- **Settings, Models:** when the model is unloaded, largest context, models for other programs
+- **Settings, Your files:** folders that bots may search
+- **Settings, Voice:** microphone, speakers, speech recognition, voice packs
+- **Settings, Quick access:** quick bar and wake word
+- **Settings, Safety:** Payments, See and control the desktop, live view, what Support may read, the browser for bots, how long changes can be undone
+- **Settings, Notifications and start:** notifications, start after login, keep running without the window
+- **Settings, Internet:** what works offline, search page
+- **Settings, Optional features:** Lab, call microphone for other apps, pick up calls in an app, answer messages in an app
+- **Settings, Skills and plugins; Usage; Updates; Problems; About** (import a bot, folder with your data)
+
 ## Bots
 
 Press **+** next to Bots to create one. Click its picture or name in the chat to open the profile with persona, Second Brain, apps, accounts, messaging, routines and permissions.
@@ -33,11 +70,13 @@ Both only work while ATLAS runs. **Always reachable** on the same page keeps it 
 |---|---|
 | Careful | Reads and searches alone, asks for everything else |
 | Balanced | Also writes files and uses websites alone. Asks before commands, deleting and changes in connected apps |
-| Full | Works alone. Still asks before dangerous commands and payments |
+| Independent | Works alone. Still asks before dangerous commands and payments |
 
 You can set every permission on its own. When a bot asks, you choose *Allow once*, *Allow in this chat*, *Always allow* or *No*.
 
-Payments need a switch under Settings, Safety. Each one asks you, even when the switch is on.
+### Payments
+
+Payments are switched off at first. Switch on **Payments** under Settings, Safety, and a bot can buy or order something on a website in its browser. Every single payment still asks you, also in a routine and also with the level Independent. A bot can never pay without your OK. Until then a routine can prepare an order, for example fill the basket, and you finish it.
 
 ## Memory
 
@@ -158,23 +197,107 @@ Press play next to a voice to hear it, also before you download its pack. Every 
 
 Settings, Voice has the sound output and the microphone. The choice counts for calls, reading aloud and sounds.
 
+## Settings for calls and messages
+
+There are several ways to write to a bot or call it from your phone. The next two pages show what has to be on for each way. These things count for all of them:
+
+- ATLAS has to run and the computer has to be on. Switch on **Always reachable** under Messaging in the profile of the bot
+- You need a model. For calls you also need the voice pack, which ATLAS offers you the first time
+- Use an account for the bot, not your own
+
+Where to find the settings:
+
+- **See and control the desktop:** Settings, Safety
+- **Call microphone for other apps, Pick up calls in an app, Answer messages in an app:** Settings, Optional features
+- **See the screen, Control the desktop:** Permissions in the profile of the bot
+- **Connections, Calls:** Messaging in the profile of the bot
+
+### Settings for messages
+
+Use a direct connection or a website if there is one. There the bot needs no desktop control and no unlocked screen.
+
+- **Direct connection, for Telegram, Discord, Slack, Matrix and Email:** add the app under Messaging in the profile of the bot. Nothing else has to be on
+- **Website, for WhatsApp, Telegram with own account, Messenger, Instagram, Microsoft Teams, Google Messages and any other chat:** add the app under Messaging in the profile of the bot, and sign in once in the browser of the bot
+- **App on the computer, for Signal and other programs:** switch on **See and control the desktop** under Settings, Safety. Then add the app under Settings, Optional features, **Answer messages in an app**. Its notifications have to be on, with names and text, and the screen has to be unlocked
+
+For an app on the computer you can also ask for a single look: "In 30 minutes, open Signal, read my message and answer it". The bot looks only once at that time and does not see what you write later. It needs **See and control the desktop** under Settings, Safety, **See the screen** and **Control the desktop** set to allowed under Permissions in its profile, a model that sees pictures, and an unlocked screen.
+
+### Settings for calls
+
+Use Discord or a website if you can. There the bot picks up by itself and can also call you, without desktop control.
+
+- **Direct connection, for Discord voice channels:** press **Calls** next to Discord under Messaging in the profile of the bot
+- **Website, for WhatsApp, Telegram with own account, Messenger, Instagram and Microsoft Teams:** press **Calls** next to the app under Messaging in the profile of the bot, and enter your name. This is the best way if the bot should call you on Telegram or WhatsApp
+
+With an app on the computer there are three ways:
+
+- **You are already in the call, in any app:** switch on **Call microphone for other apps** under Settings, Optional features. Then press the phone in an ATLAS chat, choose **Use in another app** and press **Connect** next to the name of the app
+- **The bot picks up, for Telegram Desktop and other programs:** switch on **Call microphone for other apps** under Settings, Optional features, and **See and control the desktop** under Settings, Safety. Leave the screen unlocked. Then add the app under Settings, Optional features, **Pick up calls in an app**. Or tell the bot "I will call you on Telegram in 30 minutes, my name there is Alex Miller"
+- **The bot calls you, for Telegram Desktop and other programs:** switch on **Call microphone for other apps** under Settings, Optional features, and **See and control the desktop** under Settings, Safety. Set **See the screen** and **Control the desktop** to allowed under Permissions in the profile of the bot. Use a model that sees pictures and leave the screen unlocked. Then tell the bot "Open Telegram and call me"
+
+Normally you do not have to choose the ATLAS microphone and speaker in the app, because ATLAS connects them. This needs PipeWire, the sound system of all newer Linux versions.
+
+### What a bot can do in calls and messages
+
+Once the bot is connected, every way works the same. It answers, does tasks on the computer, searches the web, plans routines and uses its Second Brain. What it may do is set under Permissions. The differences:
+
+- **Files:** over a direct connection or a website the bot sends you the file. In an app on the computer it writes where the file is. You can ask it to attach the file with mouse and keyboard
+- **Calling you:** on a website your phone rings. On Discord you get an invitation into the voice channel. From an app on the computer the bot has to press the call button itself
+- **Asking for permission:** in messages the bot asks you there, and you answer yes, always or no. If it picks up a call in an app on the computer, the question appears in ATLAS, or in the messenger in which you announced the call. Set what it needs to allowed before you leave
+
+When a bot uses an app with mouse and keyboard itself, for example to attach a file or to call you, it depends on the model and can fail. Try it once while you are at the computer.
+
 ## Calls
 
 Press the phone in a chat. Speak normally, and interrupt whenever you like. You can give the bot work during the call, ask how far it is, or say "go back". Headphones give the best result.
+
+### Three ways to call outside ATLAS
+
+| Way | For | What you need |
+|---|---|---|
+| Direct connection | Discord | The bot account of your bot. The call is encrypted from end to end |
+| Website | WhatsApp, Telegram, Messenger, Instagram, Teams and other chat websites | An account for the bot, signed in once in its browser |
+| Any app | Discord, Telegram Desktop, Zoom, games and every other program | ATLAS call microphone and ATLAS call speaker |
+
+Which way for which app:
+
+- **Discord:** the direct connection. For a call with your normal Discord account use the way for any app
+- **Telegram, WhatsApp, Messenger, Instagram, Teams:** the website. Under Messaging add the one that opens the website, for example **Telegram with own account**, sign in there with an account for the bot and press **Calls**. A Telegram bot from BotFather cannot make or take calls
+- **Your own running call, Telegram Desktop, Zoom, a game:** the way for any app. This lets a bot join a call you are already in
+
+The first two pick up and call you by themselves, see Automatic calls. The third works with every app. You start or accept the call there yourself, or ATLAS accepts it for you, see Pick up calls in an app.
 
 ### Calls in other apps
 
 A bot can also talk in calls of Telegram Desktop, Discord, Zoom, a game or any other app.
 
-1. Switch on **Call microphone for other apps** under Settings, Optional features. Your system then has two more devices, as long as ATLAS runs
-2. In the other app choose **ATLAS call microphone** as microphone and **ATLAS call speaker** as speaker
-3. Start or accept the call there
-4. Press the phone in an ATLAS chat and choose **Use in another app**
+1. Switch on **Call microphone for other apps** under Settings, Optional features. Your system then has two more devices, **ATLAS call microphone** and **ATLAS call speaker**, as long as ATLAS runs
+2. Start or accept the call in the other app
+3. Press the phone in an ATLAS chat and choose **Use in another app**
+4. Press **Connect** next to the name of the app. ATLAS moves the sound of the app to the bot, and you change nothing in the app
 
-A bot that may use your desktop can do these steps itself when you ask it to join a call.
+The call window then says **Connected with** and the name of the app. If only one direction works, it tells you which one. You can also choose the two ATLAS devices in the sound settings of the app yourself. **Test sound** under Settings, Optional features checks both directions without a call.
 
+When the call in the app ends, the bot hangs up after about 20 seconds, and the app gets your own microphone and speakers back. When the bot hangs up first, the call in the app stays open. The app then hears nothing, your own microphone stays off there, and ATLAS tells you so. Hang up in the app, or press **Talk myself** to go on with your own microphone. A bot that may use the desktop without asking presses the hang-up button in the app itself. The bot hears everything the app plays, and you do not hear that call on this computer. The bot never uses your real microphone for it. Some services forbid accounts that are run by a program, and people should know that they talk to a bot.
 
-The bot hears everything the app plays, and you do not hear that call on this computer. Your normal microphone and speakers are not touched. When you are done, switch the app back to your own devices. Some services forbid accounts that are run by a program, and people should know that they talk to a bot.
+### Pick up calls in an app
+
+For calls in Telegram Desktop or another program on your computer while you are away. ATLAS notices the call, accepts it, connects the sound and lets the bot talk with you. Nobody has to sit at the computer.
+
+1. Sign in to the app on the computer with **an account for the bot**. You call from your own account, because nobody can call themselves
+2. Switch on **See and control the desktop** under Settings, Safety, and **Call microphone for other apps** under Settings, Optional features
+3. Press **Add an app** under Settings, Optional features, **Pick up calls in an app**. Choose the app and the bot, and enter your name exactly as the app shows it when you call
+
+You can also just tell a bot, for example from your phone: "I will call you on Telegram in 30 minutes, my name there is Alex Miller". It then waits until 90 minutes after the time you said, or twelve hours if you gave no time, and opens the app if it is closed. If the bot asks before it uses the desktop, you get that question first.
+
+- Only calls from the name you entered are accepted. Names can be copied by others, so keep the account of the bot private
+- ATLAS has to run, the computer must not go to sleep, and the screen has to stay unlocked
+- ATLAS finds the button by its name. This needs no model. If an app does not show its buttons, the bot takes a screenshot and presses the button itself. For that it needs a model that sees pictures, and **See the screen** and **Control the desktop** set to allowed in its profile. A slow model can miss a short ring
+- Discord, Slack, Signal and Element only show their buttons if ATLAS opened them. Close the app once, and ATLAS opens it when you add it
+- When the bot hangs up, it also ends the call in the app
+- It needs PipeWire, the sound system of all newer Linux versions
+
+For Telegram, WhatsApp and other messengers with a website, Automatic calls are the simpler way.
 
 ### Automatic calls
 
@@ -200,7 +323,7 @@ Say goodbye to end a call, or simply hang up. One call is possible at a time. Ev
 
 ## Messaging
 
-Open the profile, **Messaging**, and add one:
+Open the profile, **Messaging**, and add one. What has to be on for each way is under Settings for calls and messages.
 
 - **Telegram:** write to [BotFather](https://t.me/BotFather), send `/newbot`, paste the token
 - **Discord:** create an [application](https://discord.com/developers/applications), open Bot and copy the token
@@ -218,9 +341,29 @@ A message starts the bot by itself, also when it is not working at the moment. I
 
 ATLAS must be running to receive messages. Switch on **Always reachable** under Messaging, and ATLAS keeps listening when you close the window and starts with your computer. The model is only loaded when there is something to do. Messages that arrive while the computer is off are answered at the next start.
 
-A bot can also use a messenger the way you do, for example to answer somebody else, react to a message, search a chat or create a group: on the website in its browser, or in the installed program with desktop control. Messengers without a website, such as Signal, work only this way. They do not wake the bot by themselves, but a routine can look there regularly.
+A bot can also use a messenger the way you do, for example to answer somebody else, react to a message, search a chat or create a group: on the website in its browser, or in the installed program with desktop control. Messengers without a website, such as Signal, work only in the installed program, see Answer messages in an app.
 
 Check whether the service allows automated accounts. Some do not and may block them.
+
+### Answer messages in an app
+
+For apps that have no connection and no website, such as Signal. You write to the bot there from your phone, and it answers in the same conversation.
+
+1. Sign in to the app on the computer with **an account for the bot**, and write from your own account
+2. Leave the notifications of the app on, with names and text
+3. Switch on **See and control the desktop** under Settings, Safety
+4. Press **Add an app** under Settings, Optional features, **Answer messages in an app**. Choose the app and the bot, and enter your name exactly as the app shows it. The same is under Messaging in the profile, as **App on this computer**
+
+ATLAS notices your message through the notification of the app. This needs no model. The model is only loaded to answer. ATLAS then opens your conversation, checks the name above it, types the answer, sends it and puts the window away again. If it cannot find the conversation, the bot looks at the screen itself, if it has a model that sees pictures and may use the desktop without asking. If it is not sure, it sends nothing and you see the reason under Messaging.
+
+- ATLAS only uses the notifications of the apps you add, and only from your name. It ignores all others and stores none of them
+- Groups are not answered. Everybody who writes under your name can give the bot orders, so keep the account of the bot private
+- While the screen is locked, ATLAS still reads your messages. The answers are typed as soon as it is unlocked
+- While an answer is being typed, which takes a few seconds, a new message can go unnoticed. The same is true if you have the conversation open yourself. Wait for the answer, then write again
+- Messages from the time when the computer was off are not answered, because the app does not announce them again
+- Photos, voice messages and files are only named in the notification. The bot then has to look in the app
+
+Use a direct connection or a website wherever there is one. Both are more reliable and need no unlocked screen for messages.
 
 ## Apps
 
@@ -247,6 +390,18 @@ MCP is a common standard for connecting AI with programs, and there are many rea
 - or the whole block with `mcpServers`
 
 ATLAS starts the server when a bot needs it and ends it afterwards. Tools that only read work at once, and everything else follows the permission for apps. A server that is started by a command is a program of somebody else and runs with your rights, so only add servers you trust. Servers that ask you to sign in on a web page do not work yet.
+
+## Work, school and other websites
+
+A bot can work on almost every website, also on the site of your company or school. There are three ways, the easiest first:
+
+1. **In its browser.** Open the profile of the bot, **Accounts**, and add the account with name, address, user name and password. The bot signs in by itself and never sees the password. Or tell the bot "open the site", and sign in yourself in its browser window. It stays signed in there. This works with every site you can use in a browser, and if the site asks for a code, the bot asks you
+2. **As an app.** Open the profile, **Apps**. If your service is in the list, connect it with a key. That is faster and more reliable than clicking through pages
+3. **Any other app or MCP server.** If the site has an API, choose **Any other app** and enter its address and key. If there is an MCP server for it, choose **MCP server**
+
+Then ask, for example "Open our work site and tell me what is new". With a routine the bot does it every morning.
+
+Give the bot an account of its own with few rights if you can, and ask at work first whether this is allowed. Websites that need a company VPN work only while your computer is connected to it.
 
 ## Routines
 
@@ -352,3 +507,42 @@ def roll_dice(run, sides=6):
 ```
 
 Pack the folder as a zip file and add it under Settings, Plugins. Plugins are off until you switch them on, both in general and one by one.
+
+## Where your data is
+
+Everything stays in one folder on your computer, `~/.local/share/ATLAS`: chats, Second Brains, bots, accounts and models. ATLAS has no server and no account, and sends nothing to its authors. It goes online only for what you use, such as downloads, web search, websites, connected apps and messengers. A model that you connected from the internet gets what you write to it. Models installed on your computer send nothing.
+
+## From your phone
+
+There is no ATLAS app for iPhone or Android. You reach your bots through a messenger on your phone:
+
+1. Open the profile of the bot, **Messaging**, and connect an app. Telegram is the quickest
+2. Switch on **Always reachable** there. The computer has to be on and connected to the internet
+3. Write to the bot, send it files or voice messages, and get the result in the same chat
+
+For calls, connect Discord and press **Calls** next to it. Enter a voice channel on your phone, and the bot joins.
+
+## Tips and tricks
+
+- **Say the goal and the result you want,** for example "Compare these three offers and make a table as a PDF". One clear job at a time works best with small models
+- **Use the largest model that still runs fast.** Models shows the expected speed before you download. Large models of the MoE kind run well even if they are larger than your graphics memory
+- **Choose the effort below the message field.** Low answers quickly, High and Max are for difficult tasks. For simple questions switch Thinking off
+- **Make several bots** for different things, such as school, work and home. Each one has its own memory, voice and permissions
+- **Teach a task once** with **Teach** below the message field, and the bot remembers the steps
+- **Let work happen by itself** with a routine, for example "every Friday at 4, sort my downloads"
+- **Use the quick bar** to ask or dictate in every program without opening ATLAS
+- **Correct a bot while it works.** Just write a message, and it reads it after the current step
+- **Let the bot ask your files.** Choose folders under Settings, Your files
+- **Use Undo** if a bot changed a file in the wrong way
+
+## If something does not work well
+
+- **The bot answers slowly:** choose a smaller model, a lower effort, or switch Thinking off. Close games and other programs that use the graphics card. Hardware shows how the work is shared
+- **The first answer after a break takes longer:** the model is loaded again. Settings, Models, **Unload the model after** changes that
+- **The bot cannot see pictures or the screen:** it needs a model that understands pictures. Choose one under Models. For the screen, **See and control the desktop** under Settings, Safety has to be on as well
+- **The bot makes mistakes in long tasks:** use a larger model or a higher effort, and split the job into smaller ones
+- **The bot asks for permission all the time:** open the profile, **Permissions**, and allow what you trust it with
+- **The bot does not do something at all:** look in the profile, **Permissions**, whether that is switched off
+- **No answer in Telegram or another messenger:** ATLAS has to run. Switch on **Always reachable** in the profile, Messaging
+- **The bot does not hear you, or you hear nothing:** choose the devices under Settings, Voice
+- **Something else:** the installation guide has a list of problems. You can also ask on [GitHub](https://github.com/Novelintel/ATLAS/issues)

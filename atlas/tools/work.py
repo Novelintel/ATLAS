@@ -132,7 +132,7 @@ def call_user(run, reason, channel=""):
         return link.calls.dial(talk, reason, run.cancel)
     if kind == "discord" and link.owner().get("calls"):
         return link.rooms.ring(talk, reason, run.cancel)
-    if kind in ("slack", "email", "matrix"):
+    if kind in ("slack", "email", "matrix", "app"):
         link.deliver(reason)
         return "This app does not offer calls for bots, so you sent the text as a message instead"
     link.deliver("", [str(voice.record(reason, bot.get("voice"), bot.get("voice_speed") or 1))], voice=True)
@@ -141,14 +141,35 @@ def call_user(run, reason, channel=""):
     return f"{link.item['name']} does not offer live calls for bots, so you sent a voice message in your own voice instead"
 
 
-@tool("join_call", "Connect your voice to a call in any app on this computer, for example Discord or Telegram Desktop. First open the app and choose 'ATLAS call microphone' as its microphone and 'ATLAS call speaker' as its speaker, then use this and join or accept the call there.", {"app": "Name of the app", "first?": "First sentence you say"}, "messages", lambda a: f"joining a call in {a.get('app', 'an app')}", lambda run: run.kind != "call" and bool(settings.get("call_bridge")))
+@tool("join_call", "Connect your voice to a call in any app on this computer, for example Discord or Telegram Desktop. Open the app, join or accept the call there and use this with the name of the app. Its sound is connected to you by itself. Only if that fails, choose 'ATLAS call microphone' as microphone and 'ATLAS call speaker' as speaker in the app.", {"app": "Name of the app", "first?": "First sentence you say"}, "messages", lambda a: f"joining a call in {a.get('app', 'an app')}", lambda run: run.kind != "call" and bool(settings.get("call_bridge")))
 def join_call(run, app, first=""):
     from ..call import calls, lines
     require(run, "messages", f"Talk in a call in {app}", first)
     task = store.get("tasks", run.task_id) if run.task_id else None
     talk = (task or {}).get("origin") or run.chat_id
-    calls.start(talk, first, lines.device(), place=app[:40])
+    calls.start(talk, first, lines.device(app), place=app[:40])
     return "Your voice is connected. Everything said in the app reaches you now and the conversation runs by itself"
+
+
+@tool("expect_call", "Get ready to pick up when your user says that they will call you in an app on this computer, for example 'I will call you on Telegram in 30 minutes'. ATLAS then watches the app and you pick up by yourself, also when nobody is at the computer. Use it right away and do not wait for the call yourself. If you do not know how the app shows their name, ask them.", {
+    "app": "Name of the app, such as Telegram", "caller": "Name of your user exactly as the app shows it when they call", "minutes?": number("In how many minutes they want to call. ATLAS waits 90 minutes longer by itself. Leave it empty if they gave no time", 1, 1440),
+}, "desktop", lambda a: f"getting ready for a call in {a.get('app', 'an app')}")
+def expect_call(run, app, caller, minutes=None):
+    from ..app_calls import pickup
+    from ..call import names
+    bot = store.get("bots", run.bot["id"])
+    ready = [item for item in bot.get("channels", []) if names(item["name"]) & names(app) and channels.can_call(item)]
+    if any(item.get("calls") for item in ready):
+        return f"You already pick up on {app} by yourself, because Calls are on for it in your profile under Messaging. Nothing else is needed as long as ATLAS runs"
+    if pickup.missing():
+        hint = f" The better way for {app}: in your profile under Messaging press Calls next to {ready[0]['name']}." if ready else ""
+        return f"You cannot pick up yet. Tell your user: {pickup.missing()}.{hint}"
+    until = time.time() + (max(1, min(1440, float(minutes))) + 90 if minutes else 720) * 60
+    require(run, "desktop", f"Pick up calls from {caller} in {app} until {time.strftime('%H:%M', time.localtime(until))}")
+    task = store.get("tasks", run.task_id) if run.task_id else None
+    item = pickup.add(app, bot["id"], caller, until, (task or {}).get("origin") or run.chat_id)
+    note = "" if pickup.may_look(item) else " If the app does not show its buttons to ATLAS, you would have to look at the screen, and for that you need the permissions See the screen and Control the desktop without asking, and a model that sees pictures."
+    return f"Ready. You pick up by yourself when {item['caller']} calls in {item['app']}" + (f", until {time.strftime('%H:%M', time.localtime(item['until']))}" if item["until"] else "") + f". The computer has to stay on with the screen unlocked. {item['app']} on this computer has to be signed in with your account, the account of the bot, and not with the account your user calls from, because nobody can call themselves.{note} Tell your user in short words. Do not wait for the call"
 
 
 @tool("show_steps", "Switch on that your user can watch: the file manager and programs open visibly for every step. Use it when they ask to see, follow or be shown what you do. Switch it off when they no longer want it.", {"on": {"type": "boolean", "description": "true to show every step, false to work quickly in the background"}}, None, lambda a: "showing every step" if a.get("on", True) else "working in the background again", lambda run: run.kind != "call")

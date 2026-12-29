@@ -221,10 +221,11 @@ class PageCalls:
             return "Your user is on another call"
         if self.busy:
             return "A call is just starting"
-        self.busy = True
-        bridge = lines.take()
-        started = False
+        if lines.held:
+            return lines.taken()
+        self.busy, bridge, started = True, None, False
         try:
+            bridge = lines.take()
             page = self.channel.page(Bridge.ENV)
             with page_lock(self.channel.bot_id):
                 self.home = self.room = page.driver.tab
@@ -246,7 +247,8 @@ class PageCalls:
             return "It is ringing. When your user picks up, the conversation runs by itself and starts with your reason. If they do not pick up, they get it as a message"
         finally:
             if not started:
-                bridge.close()
+                if bridge:
+                    bridge.close()
                 self.rest = time.time() + 40
                 self.busy = False
 

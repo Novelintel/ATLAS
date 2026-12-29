@@ -15,8 +15,9 @@ from collections import Counter
 from difflib import SequenceMatcher
 from pathlib import Path
 
-from . import bots, connectors, discord_voice, documents, net, page_calls, paths, runtime
+from . import bots, connectors, desktop, discord_voice, documents, net, page_calls, paths, runtime, system
 from .bus import bus
+from .desktop import DesktopError
 from .errors import explain
 from .log import background, trace
 from .jobs import jobs
@@ -40,6 +41,7 @@ KINDS = [
         ("teams", "Microsoft Teams", "In the browser of your bot", "https://teams.microsoft.com", "Sign in there once with the account of the bot"),
         ("messages", "Google Messages", "SMS and RCS in the browser", "https://messages.google.com/web", "Link it once with the phone of the bot"),
     )),
+    {"id": "app", "name": "App on this computer", "about": "Signal and other programs without a connection", "fields": [{"id": "app", "name": "Name of the app"}, {"id": "caller", "name": "Your name, exactly as the app shows it"}], "link": "", "help": "ATLAS notices your message through the notification of the app, and the bot writes the answer there. Sign in to the app on this computer with an account of the bot, not with yours. The screen has to stay unlocked, and the app must show names and text in its notifications. Everybody who writes under your name can give the bot orders."},
     {"id": "website", "name": "Any other chat", "about": "Every messenger that has a website", "calls": True, "fields": [{"id": "name", "name": "Name"}, {"id": "url", "name": "Address of the conversation"}], "link": "", "help": "ATLAS opens the page in the browser of the bot. Sign in there once with the account of the bot and open your conversation. The bot reads new messages and answers on the page. Calls work too if the website offers them."},
 ]
 
@@ -52,6 +54,8 @@ CALLED = r"(?i).{0,40}\b(?:calls?|anrufe?|sprachanruf|videoanruf|llamadas?|appel
 
 
 class Channel:
+    HINT = ""
+
     def __init__(self, bot_id, item):
         self.bot_id, self.item = bot_id, item
         self.secret = vault.get(f"channels:{item['id']}") or {}
@@ -148,7 +152,7 @@ class Channel:
 
         def done(run, state, answer, reason):
             self.finish(run.chat_id, state, answer, reason, sound)
-        return tasks.send(chat["id"], text, files, kind="channel", on_done=done)[0]
+        return tasks.send(chat["id"], text, files, kind="channel", on_done=done, extra=self.HINT)[0]
 
     def finish(self, chat_id, state, answer, reason, sound=False):
         if state == "completed" and answer:
@@ -657,6 +661,57 @@ class Website(Channel):
         return done
 
 
+class App(Channel):
+    @property
+    def HINT(self):
+        return f"[This message came from {self.item['app']} on this computer, through its notification. A notification can be cut off, and photos, voice messages and files are only named in it. If something is missing, look at the conversation in the app first, with your desktop tools. Your answer is written into the conversation by itself, so do not send it there yourself.]"
+
+    def connect(self):
+        from .app_chats import chats
+        item = self.owner()
+        if chats.missing():
+            raise ValueError(chats.missing())
+        try:
+            chats.open(item["app"])
+            chats.notices.listen(item["id"], item["app"], item["caller"], self.arrived)
+            self.tell("online")
+            while self.live:
+                if chats.missing() or not chats.notices.alive():
+                    raise ValueError(chats.missing() or "The notifications are read again in a moment")
+                if self.late and not system.locked():
+                    late, self.late = self.late, []
+                    self.tell("online")
+                    for text in late:
+                        self.deliver(text)
+                time.sleep(1)
+        except DesktopError as error:
+            raise ValueError(str(error)) from error
+        finally:
+            chats.notices.forget(item["id"])
+
+    def __init__(self, bot_id, item):
+        super().__init__(bot_id, item)
+        self.late = []
+
+    def arrived(self, text):
+        background(self.handle, text or "[A message without text, for example a photo or a voice message]", [], False, name="app-message")
+
+    def deliver(self, text, files=(), place=None, voice=False):
+        from .app_chats import chats
+        if files:
+            text = f"{text}\n\nYou find it on the computer: {', '.join(str(path) for path in files)}".strip()
+        if system.locked():
+            self.late.append(text)
+            return self.tell("waiting", "The screen is locked. The answer is written as soon as it is unlocked")
+        try:
+            for part in self.pieces(text, 3000):
+                chats.send({**self.owner(), "bot_id": self.bot_id}, part)
+        except ValueError as error:
+            self.tell("error", str(error))
+            raise
+        self.tell("online")
+
+
 def plain(text):
     return re.sub(r"[^\w]", "", text.lower())
 
@@ -672,7 +727,7 @@ def page_lock(bot_id):
     return LOCKS.setdefault(bot_id, threading.RLock())
 
 
-CLASSES = {"telegram": Telegram, "discord": Discord, "slack": Slack, "matrix": Matrix, "email": Email, "website": Website}
+CLASSES = {"telegram": Telegram, "discord": Discord, "slack": Slack, "matrix": Matrix, "email": Email, "website": Website, "app": App}
 
 
 class Channels:
@@ -699,10 +754,28 @@ class Channels:
         for field in info["fields"]:
             if not field.get("optional") and not values.get(field["id"]):
                 raise ValueError(f"{field['name']} is missing")
+        if kind == "app":
+            return self.add_app(bot_id, **values)
         if values.get("url") and not re.match(r"https?://", values["url"]):
             values["url"] = "https://" + values["url"]
         item = {"kind": info.get("as", kind), "name": values.get("name") or info["name"], "url": values.get("url") or info.get("url", ""), "code": "atlas-" + "".join(secrets.choice("abcdefghjkmnpqrstuvwxyz23456789") for _ in range(6))}
         item = bots.add_part(bot_id, "channels", item, values)
+        self.open(bot_id, item)
+        return item
+
+    def add_app(self, bot_id, app, caller):
+        from .app_chats import chats
+        if chats.missing():
+            raise ValueError(chats.missing())
+        try:
+            name = desktop.find(app)["name"]
+        except DesktopError as error:
+            raise ValueError(str(error)) from error
+        caller = " ".join(caller.split())[:80]
+        for bot in store.all("bots"):
+            if any(item["kind"] == "app" and item["app"] == name and item["caller"].lower() == caller.lower() for item in bot.get("channels", [])):
+                raise ValueError(f"{bot['name']} already answers {caller} in {name}")
+        item = bots.add_part(bot_id, "channels", {"kind": "app", "name": name, "app": name, "caller": caller, "owner": "app", "place": "app", "owner_name": caller, "url": "", "code": ""})
         self.open(bot_id, item)
         return item
 

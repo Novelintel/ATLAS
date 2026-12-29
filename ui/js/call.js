@@ -128,7 +128,20 @@ function showCall(call) {
   fill(root, h("div", { class: "call-top row" }, face(who, 32), h("b", {}, who?.name), call.place !== "ATLAS" && h("span", { class: "tag" }, call.place), time, h("span", { class: "grow" }), size), canvas, h("div", { class: "call-words" }, state, heard, said),
     h("div", { class: "call-acts row" }, mute, h("button", { type: "button", class: "hang", onclick: () => run("call.end"), title: "Hang up", "aria-label": "Hang up" }, icon("phone")), iconButton("chat", "Show the chat", () => { root.classList.add("tiny"); go(`/chat/${call.chat_id}`); }, "round")));
   const sight = placeLine(call.chat_id);
-  state.after(sight.node);
+  const wire = h("div", { class: "call-wire" });
+  state.after(sight.node, wire);
+  let wired = "";
+  const connect = () => {
+    const now = call.wires, key = JSON.stringify(now ?? null);
+    if (key === wired) return;
+    wired = key;
+    if (!now) return fill(wire);
+    const both = now.microphone.filter(app => now.speaker.includes(app));
+    const plugs = (now.plug === false ? [] : now.free).map(app => button(`Connect ${app}`, { icon: "link", kind: "tiny", click: () => run("call.plug", { app }) }));
+    if (both.length && !now.free.some(app => both.includes(app))) return fill(wire, h("p", { class: "small good row" }, icon("check"), `Connected with ${both.join(", ")}`));
+    const words = now.microphone.length ? `${now.microphone[0]} hears the bot, but the bot does not hear ${now.microphone[0]} yet.` : now.speaker.length ? `The bot hears ${now.speaker[0]}, but ${now.speaker[0]} does not hear the bot yet.` : now.free.length ? now.plug === false ? `Choose ATLAS call microphone and ATLAS call speaker in the sound settings of ${now.free[0]}.` : "Which app is the call in?" : "Start or accept the call in the other app. It then appears here.";
+    fill(wire, h("p", { class: "small soft" }, words), plugs.length > 0 && h("div", { class: "row wrap" }, plugs), !plugs.length && (now.microphone.length || now.speaker.length) > 0 && h("p", { class: "small faint" }, "Choose ATLAS call microphone and ATLAS call speaker in its sound settings."));
+  };
   const ball = orb(canvas);
   let text = "";
   const tick = setInterval(() => { const past = Math.floor(Date.now() / 1000 - call.started); time.textContent = `${Math.floor(past / 60)}:${String(past % 60).padStart(2, "0")}`; }, 500);
@@ -148,6 +161,7 @@ function showCall(call) {
       ball.state(call.state);
       fill(mute, icon(call.muted ? "micoff" : "mic"));
       mute.classList.toggle("on", call.muted);
+      connect();
     },
     stop() { clearInterval(tick); stops.forEach(stop => stop()); ball.stop(); },
   };
@@ -164,7 +178,7 @@ export async function needVoice() {
 
 export function callMenu(anchor, go) {
   if (!S.settings.call_bridge) return go(false);
-  menu(anchor, [{ name: "Call here", about: "With your microphone and speakers", icon: "phone", run: () => go(false) }, { name: "Use in another app", about: "Start or accept the call there first", icon: "link", run: () => go(true) }]);
+  menu(anchor, [{ name: "Call here", about: "With your microphone and speakers", icon: "phone", run: () => go(false) }, { name: "Use in another app", about: "Discord, Telegram, Zoom, a game or any other", icon: "link", run: () => go(true) }]);
 }
 
 export async function startCall(chat_id, elsewhere = false) {
@@ -182,7 +196,15 @@ function ring(item) {
   document.body.append(node);
 }
 
+let open = null;
+
+function stillOpen({ app, own }) {
+  open?.close();
+  open = app ? dialog(`The call in ${app} is still open`, h("p", { class: "soft" }, own ? `The bot has hung up. ${app} hears nothing now, and your own microphone stays off there. Hang up in ${app}, or go on talking yourself.` : `The bot has hung up. Hang up in ${app} too.`), [own && { name: "Talk myself", kind: "plain", run: () => run("bridge.back") }, { name: "Close", kind: "main" }].filter(Boolean)) : null;
+}
+
 export function watchCalls() {
+  on("held", stillOpen);
   on("call", event => showCall(event.call));
   on("ring", event => ring(event.ring));
   on("ring_end", event => { rings.get(event.id)?.remove(); rings.delete(event.id); });

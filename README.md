@@ -27,6 +27,7 @@ No account. No subscription. No ATLAS server. Once a model is downloaded, ATLAS 
 - Uses files, terminal, its own web browser and, if you allow it, mouse, keyboard and every app on your desktop, including moving, stretching and arranging windows. Works on GNOME, KDE Plasma, Cinnamon, XFCE, MATE, Budgie, Sway and Hyprland
 - **Live view, if you want it:** a bot follows your screen while it works or during a call. Needs a big model
 - See at any time where a bot is looking: at a window on your screen, only in its own browser, or not at your screen at all
+- **Support inside the app:** ask how something works or what is possible, and your own model answers from the guide, also offline. If you allow it, it also finds things in your chats, notes, tasks and files
 - Tasks continue in the background, for a whole night if needed. When the context of the model is full, the bot writes a handover and continues in a new chat. The older parts stay readable
 - Works quickly in the background, or visibly when you want to watch: the file manager opens at the right place, and a mark shows what the bot reads on a website
 - Every task shows whether it is running, completed, stopped or failed, and why. Failed tasks are tried again automatically. Tasks that you stopped stay stopped until you press Resume
@@ -49,7 +50,8 @@ No account. No subscription. No ATLAS server. Once a model is downloaded, ATLAS 
 - Telegram, Discord, Slack, Matrix, email, and through the bot's browser WhatsApp, Messenger, Instagram, Teams, Google Messages or any other messenger with a website. A message starts the bot by itself, and everything goes into the log of its Second Brain
 - Around 50 app connections, for example Gmail, Google Calendar, GitHub, Notion, Todoist, Home Assistant, and any other service with a web API
 - Tools from every server that speaks MCP, the common standard for connecting AI with programs
-- Optional: a virtual microphone, so that a bot can talk in calls in any other app
+- Optional: a virtual microphone, so that a bot can talk in calls in any other app. It can also accept your call there by itself: "I will call you on Telegram in 30 minutes"
+- Optional: a bot answers your messages in apps without a connection, such as Signal
 - Optional: the Lab, a separate room for you, your friends and copies of your bots that learn from each other, connected directly and encrypted
 
 **When something goes wrong**

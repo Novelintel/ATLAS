@@ -7,6 +7,7 @@ from PIL import Image, ImageOps
 
 from . import VERSION, agent, bots, brain, catalog, connectors, found, hub, jobs, log as journal, mcp, network, paths, permissions, plugins, power, quick, routines, runtime, shortcut, skills, sound, starters, steps, studio, system, teach, undo, updates, voice as speech
 from .bus import bus
+from .app_calls import pickup
 from .call import calls, lines
 from .channels import KINDS, channels
 from .engine import EFFORT, engine
@@ -17,6 +18,7 @@ from .office import preview
 from .permissions import approvals
 from .share import key as share_secret, share
 from .store import settings, store
+from .support import support
 from .tasks import tasks
 from .voice import dictation, voice
 from .wake import install as install_wake, ready as wake_ready, wake
@@ -885,12 +887,43 @@ def dictation_stop(use=True):
 
 @action("call.start")
 def call_start(chat_id, elsewhere=False):
-    return calls.start(chat_id, device=lines.device(), place="another app") if elsewhere else calls.start(chat_id)
+    return calls.start(chat_id, device=lines.device(""), place="another app") if elsewhere else calls.start(chat_id)
 
 
 @action("call.end")
 def call_end():
     calls.end()
+
+
+@action("call.plug")
+def call_plug(app):
+    calls.plug(app)
+
+
+@action("appcalls.add")
+def app_calls_add(app, bot_id, caller):
+    pickup.add(app, bots.get(bot_id)["id"], caller)
+
+
+@action("appcalls.remove")
+def app_calls_remove(id):
+    pickup.remove(id)
+
+
+@action("appcalls.apps")
+def app_calls_apps():
+    from .desktop import applications
+    return [item["name"] for item in applications()]
+
+
+@action("bridge.back")
+def bridge_back():
+    lines.give_back()
+
+
+@action("bridge.test")
+def bridge_test():
+    return lines.trial()
 
 
 @action("call.mute")
@@ -1101,6 +1134,38 @@ def lab_drop(id):
 @optional("lab.leave")
 def lab_leave():
     lab.leave()
+
+
+@action("support")
+def support_view():
+    return support.view()
+
+
+@action("support.ask")
+def support_ask(text):
+    support.ask(text)
+    return {"ok": True}
+
+
+@action("support.stop")
+def support_stop():
+    support.stop()
+
+
+@action("support.clear")
+def support_clear():
+    support.clear()
+
+
+@action("support.allow")
+def support_allow(key, on):
+    support.allow(key, on)
+    return support.view()["reads"]
+
+
+@action("support.read")
+def support_read(id):
+    return support.read(id)
 
 
 @action("window.paint")

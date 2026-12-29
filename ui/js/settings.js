@@ -1,11 +1,25 @@
 import { S, on, api, run, upload, chooseFile, h, fill, icon, button, iconButton, toggle, segment, face, toast, dialog, ask, field, compact, energy, cost, set, bytes, bot } from "./core.js";
 import { copyText } from "./markdown.js";
 import { voicePicker, reachable } from "./profile.js";
+import { supportRights } from "./support.js";
 import { jobBar } from "./models.js";
 import { changesList } from "./undo.js";
 import { needVoice } from "./call.js";
 import { libraryPart } from "./library.js";
 import { addSkill } from "./skills.js";
+
+async function appDialog(calls) {
+  if (calls && !await needVoice()) return;
+  const known = h("datalist", { id: "installed-apps" });
+  api("appcalls.apps").then(found => fill(known, found.map(name => h("option", { value: name }))), () => {});
+  const app = h("input", { type: "text", list: "installed-apps", autocomplete: "off", placeholder: calls ? "Telegram" : "Signal" }), caller = h("input", { type: "text", autocomplete: "off", placeholder: "Alex Miller" });
+  const who = h("select", {}, S.bots.map(item => h("option", { value: item.id }, item.name)));
+  const send = () => calls ? run("appcalls.add", { app: app.value, bot_id: who.value, caller: caller.value }, "The bot picks up now") : run("channel.add", { bot_id: who.value, kind: "app", values: { app: app.value, caller: caller.value } }, "The bot answers there now");
+  dialog(calls ? "Pick up calls in an app" : "Answer messages in an app", [known, field("App", app, `A program on this computer, such as ${calls ? "Telegram Desktop" : "Signal"}.`), field("Bot", who), field("Your name in this app", caller, calls ? "Exactly as the app shows it when you call. Calls from everybody else are not answered." : "Exactly as the app shows it above your messages. Messages from everybody else are ignored."),
+    h("div", { class: "note" }, icon("warn"), h("div", { class: "grow" }, h("b", {}, "The bot needs its own account"), h("p", { class: "small" }, calls ? "Sign in to the app on this computer with a second account, not with yours, because nobody can call themselves. Some services do not allow accounts that are run by a program." : "Sign in to the app on this computer with a second account, not with yours. Some services do not allow accounts that are run by a program. Everybody who writes under your name can give the bot orders."))),
+    h("p", { class: "small soft" }, calls ? "ATLAS has to run and the screen has to stay unlocked. If an app does not show its buttons, such as Discord that was opened without ATLAS, the bot looks at the screen. For that it needs a model that sees pictures, and the permission to use the desktop without asking." : "ATLAS reads the notifications of this app, so they have to be on and show names and text. The answer is typed in the app, so the screen has to stay unlocked. For Telegram, Discord, Slack, Matrix and Email use the direct connection under Messaging in the profile of the bot. It is more reliable.")],
+    [{ name: "Cancel", kind: "plain" }, { name: "Switch on", kind: "main", run: async () => await send() === undefined ? false : undefined }]);
+}
 
 const PARTS = [["you", "You", "user"], ["look", "Appearance", "sliders"], ["models", "Models", "models"], ["files", "Your files", "folder"], ["voice", "Voice", "speaker"], ["quick", "Quick access", "bolt"], ["safety", "Safety", "shield"], ["notify", "Notifications and start", "bell"], ["updates", "Updates", "refresh"], ["internet", "Internet", "online"], ["more", "Optional features", "flask"], ["plugins", "Skills and plugins", "puzzle"], ["usage", "Usage", "chart"], ["problems", "Problems", "warn"], ["about", "About", "info"]];
 const line = (name, about, control) => h("div", { class: "item" }, h("div", { class: "grow" }, h("b", {}, name), about && h("p", { class: "small" }, about)), control);
@@ -118,7 +132,7 @@ export function settingsView(root, part = "you") {
       };
       show();
       stops.push(on("settings", show), on("models", show));
-      fill(body, title("Safety", "What each bot may do is set in its profile under Permissions."), list(line("Payments", "Let bots buy, order or send money. Every single payment still needs your OK. Recognising payments is not perfect, so keep an eye on bots that use shops or banks.", toggle(S.settings.payments, async value => { if (value && !await ask("Switch on payments", "Bots can then use shops, banks and payment pages. ATLAS asks before each step it recognises as a payment. Only switch this on if you need it.", "Switch on")) return undefined; return set({ payments: value }); }, "Payments")), line("See and control the desktop", "For apps that have no other way in. When you switch it on, GNOME and KDE Plasma ask once. When it is off, no bot can look at the screen or use mouse and keyboard. Bots can still read websites in their own browser and start apps.", desktop), live, flag("smooth_mouse", "Visible mouse movement", "The pointer glides instead of jumping when a bot controls the desktop."), flag("human_typing", "Natural typing", "Bots type letter by letter with small pauses, on websites in their browser and on the desktop. Long texts are filled in quickly."), flag("show_browsing", "Show what a bot reads", "Marks the part of a page a bot is reading or clicking in its browser window, and follows it. Only for you to watch, it does not slow the bot down."), line("Files changed by bots", "See what your bots created, changed, moved or deleted in the last days, and undo it.", button("Show", { icon: "undo", kind: "tiny", click: () => changesList() })), flag("auto_resume", "Resume failed tasks", "If something other than you interrupts a task, ATLAS starts it again."), line("Browser for bots", "Bots use their own profile, separate from yours.", select("browser", [["", "Automatic"], ["firefox", "Firefox"], ["chromium", "Chromium or Chrome"]]))));
+      fill(body, title("Safety", "What each bot may do is set in its profile under Permissions."), list(line("Payments", "Let bots buy, order or send money. Every single payment still needs your OK. Recognising payments is not perfect, so keep an eye on bots that use shops or banks.", toggle(S.settings.payments, async value => { if (value && !await ask("Switch on payments", "Bots can then use shops, banks and payment pages. ATLAS asks before each step it recognises as a payment. Only switch this on if you need it.", "Switch on")) return undefined; return set({ payments: value }); }, "Payments")), line("See and control the desktop", "For apps that have no other way in. When you switch it on, GNOME and KDE Plasma ask once. When it is off, no bot can look at the screen or use mouse and keyboard. Bots can still read websites in their own browser and start apps.", desktop), live, flag("smooth_mouse", "Visible mouse movement", "The pointer glides instead of jumping when a bot controls the desktop."), flag("human_typing", "Natural typing", "Bots type letter by letter with small pauses, on websites in their browser and on the desktop. Long texts are filled in quickly."), flag("show_browsing", "Show what a bot reads", "Marks the part of a page a bot is reading or clicking in its browser window, and follows it. Only for you to watch, it does not slow the bot down."), line("Files changed by bots", "See what your bots created, changed, moved or deleted in the last days, and undo it.", button("Show", { icon: "undo", kind: "tiny", click: () => changesList() })), flag("auto_resume", "Resume failed tasks", "If something other than you interrupts a task, ATLAS starts it again."), line("What Support may read", "Your chats, notes, bots, tasks and files. Everything is off at first.", button("Choose", { icon: "shield", kind: "tiny", click: supportRights })), line("Browser for bots", "Bots use their own profile, separate from yours.", select("browser", [["", "Automatic"], ["firefox", "Firefox"], ["chromium", "Chromium or Chrome"]]))));
     },
     notify() {
       const always = h("div", {});
@@ -183,12 +197,37 @@ export function settingsView(root, part = "you") {
     },
     more() {
       const bridge = h("div", {});
-      const show = () => fill(bridge, S.settings.call_bridge && h("div", { class: "note" }, icon(S.bridge ? "check" : "warn"), h("div", { class: "grow" }, S.bridge ? [h("b", {}, "Ready"), h("p", { class: "small" }, "In the other app choose “ATLAS call microphone” as microphone and “ATLAS call speaker” as speaker. Start or accept the call there, then press the phone button in a chat and choose “Use in another app”."), h("p", { class: "small" }, "The bot hears everything the app plays. You do not hear that call on this computer, because its sound goes to the bot. Apps like Discord may forbid accounts that are run by a program, so use it with your own judgement and tell people that a bot is talking.")] : "The virtual microphone is not running yet.")));
+      const result = h("div", { class: "stack", style: "gap:6px" });
+      const mark = (good, name, yes, no) => h("p", { class: "small row" }, h("span", { class: good ? "good" : "bad" }, icon(good ? "check" : "warn")), h("span", {}, h("b", {}, `${name}: `), good ? yes : no));
+      const test = button("Test sound", { icon: "speaker", kind: "tiny", click: async () => {
+        test.disabled = true;
+        fill(result, h("p", { class: "small soft" }, "Testing. You will not hear anything."));
+        const found = await run("bridge.test");
+        test.disabled = false;
+        fill(result, found && [mark(found.microphone, "ATLAS call microphone", "works, the voice of the bot arrives", "no sound arrived. Switch it off and on again"), mark(found.speaker, "ATLAS call speaker", "works, the bot hears the app", "no sound arrived. Switch it off and on again")]);
+      } });
+      const show = () => fill(bridge, S.settings.call_bridge && h("div", { class: "note" }, icon(S.bridge ? "check" : "warn"), h("div", { class: "grow stack", style: "gap:8px" }, S.bridge ? [h("b", {}, "Ready"), h("p", { class: "small" }, "Start or accept a call in the other app. Then press the phone in a chat, choose “Use in another app” and press Connect next to the app. You can also choose “ATLAS call microphone” and “ATLAS call speaker” in the app yourself."), h("p", { class: "small" }, "The bot hears everything the app plays. You do not hear that call on this computer, because its sound goes to the bot. When the call in the app has ended, it gets your own devices back. Apps like Discord may forbid accounts that are run by a program, so use it with your own judgement and tell people that a bot is talking."), h("div", {}, test), result] : "The virtual microphone is not running yet.")));
       show();
-      stops.push(on("bridge", show), on("settings", show));
+      const pick = h("div", {});
+      const waiting = () => {
+        const list = S.settings.app_calls || [];
+        fill(pick, S.settings.call_bridge && h("section", { class: "stack", style: "gap:10px" }, h("h3", { class: "group-name" }, "Pick up calls in an app"), h("p", { class: "small soft" }, "A bot accepts your call in Telegram Desktop or another app by itself, so you can call it from outside. You can also just tell a bot: “I will call you on Telegram in 30 minutes”."),
+          list.length > 0 && h("div", { class: "list" }, list.map(item => line(item.app, `${bot(item.bot_id)?.name || "A bot"} picks up when ${item.caller} calls${item.until ? `, until ${new Date(item.until * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : ""}`, iconButton("trash", "Remove", () => run("appcalls.remove", { id: item.id }))))),
+          h("div", {}, button("Add an app", { icon: "plus", kind: "tiny", click: () => appDialog(true) }))));
+      };
+      const written = h("div", {});
+      const writing = () => {
+        const list = S.bots.flatMap(item => (item.channels || []).filter(part => part.kind === "app").map(part => [item, part]));
+        fill(written, h("section", { class: "stack", style: "gap:10px" }, h("h3", { class: "group-name" }, "Answer messages in an app"), h("p", { class: "small soft" }, "For apps without a connection under Messaging, such as Signal. You write to the bot in that app from your phone, and it answers there."),
+          list.length > 0 && h("div", { class: "list" }, list.map(([item, part]) => { const state = S.channels[part.id] || {}; return line(part.name, [`${item.name} answers when ${part.caller} writes`, state.problem && h("span", { class: "bad" }, `. ${state.problem}`)], iconButton("trash", "Remove", () => run("channel.remove", { bot_id: item.id, id: part.id }))); })),
+          h("div", {}, button("Add an app", { icon: "plus", kind: "tiny", click: () => appDialog(false) }))));
+      };
+      waiting();
+      writing();
+      stops.push(on("bridge", show), on("settings", () => { show(); waiting(); }), on("app_calls", waiting), on("bots", writing), on("channel", writing));
       fill(body, title("Optional features", "Switched off until you need them."), list(
         line("Lab", "A separate room for friends and copies of your bots, which learn from each other. Directly from computer to computer. Appears in the sidebar when it is on.", toggle(S.settings.lab, value => set({ lab: value }), "Lab")),
-        line("Call microphone for other apps", "Adds a virtual microphone and speaker to your system, so that a bot can talk in calls in Telegram, Discord, Zoom, games or any other app.", toggle(S.settings.call_bridge, value => set({ call_bridge: value }), "Call microphone for other apps"))), bridge);
+        line("Call microphone for other apps", "Adds a virtual microphone and speaker to your system, so that a bot can talk in calls in Telegram, Discord, Zoom, games or any other app.", toggle(S.settings.call_bridge, value => set({ call_bridge: value }), "Call microphone for other apps"))), bridge, pick, written);
     },
     async problems() {
       const node = h("pre", { class: "log mono small" }), empty = h("div", { class: "empty" }, icon("check"), "No problems were recorded");

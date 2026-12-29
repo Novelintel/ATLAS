@@ -1,3 +1,3 @@
 APP_ID = "io.github.atlas.Atlas"
 NAME = "ATLAS"
-VERSION = "1.6.1"
+VERSION = "1.7.0"

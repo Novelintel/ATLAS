@@ -8,6 +8,7 @@ import { modelsView, setupView } from "./models.js";
 import { settingsView } from "./settings.js";
 import { watchCalls } from "./call.js";
 import { labView } from "./lab.js";
+import { supportView } from "./support.js";
 
 const NAV = [["chat", "Chat", "chat"], ["tasks", "Tasks", "tasks"], ["brain", "Second Brain", "brain"], ["inbox", "Inbox", "inbox"], ["models", "Models", "models"], ["hardware", "Hardware", "hardware"], ["lab", "Lab", "lab"]];
 const main = document.getElementById("main"), side = document.getElementById("side");
@@ -22,6 +23,7 @@ function navigation() {
     NAV.filter(entry => entry[0] !== "lab" || S.settings.lab).map(entry => item(entry, entry[0] === "tasks" && (waiting ? h("span", { class: "badge" }, waiting) : active ? h("span", { class: "badge quiet" }, active) : null) || entry[0] === "models" && [...S.jobs.values()].some(job => job.state === "running") && h("span", { class: "dot live right" }))), h("span", { class: "grow" }),
     S.online === false && h("a", { class: "nav offline", href: "#/settings/internet", title: "This computer is offline. See what still works" }, icon("offline"), h("span", {}, "Offline")),
     S.newer && h("button", { type: "button", class: "nav fresh", title: `ATLAS ${S.newer} is installed. Restart to use it`, onclick: restart }, icon("refresh"), h("span", {}, "Restart to update")),
+    h("a", { class: `nav ${now === "support" ? "on" : ""}`, href: "#/support", title: "Ask how ATLAS works" }, icon("help"), h("span", {}, "Support")),
     h("a", { class: `nav ${now === "settings" ? "on" : ""}`, href: "#/settings", title: "Settings" }, S.settings.user_avatar ? face({ name: S.settings.user_name || "You", avatar: S.settings.user_avatar, colour: "slate" }, 24) : icon("settings"), h("span", {}, "Settings"), S.updates > 0 && h("span", { class: "dot warn right", title: "Updates are waiting in the settings" })));
 }
 
@@ -40,7 +42,7 @@ function show() {
   fill(main);
   main.className = `at-${kind}`;
   side.hidden = kind === "setup";
-  const views = { chat: () => chatView(main, "chat", one), new: () => chatView(main, "new", one), bot: () => profileView(main, one, two, three), tasks: () => tasksView(main), brain: () => sharedView(main), inbox: () => inboxView(main), models: () => modelsView(main), hardware: () => hardwareView(main), settings: () => settingsView(main, one), setup: () => setupView(main), lab: () => labView(main, one) };
+  const views = { chat: () => chatView(main, "chat", one), new: () => chatView(main, "new", one), bot: () => profileView(main, one, two, three), tasks: () => tasksView(main), brain: () => sharedView(main), inbox: () => inboxView(main), models: () => modelsView(main), hardware: () => hardwareView(main), settings: () => settingsView(main, one), setup: () => setupView(main), lab: () => labView(main, one), support: () => supportView(main) };
   try { leave = (views[kind] || views.chat)(); } catch (error) { console.error(error); fill(main, h("div", { class: "empty grow" }, icon("warn"), `This page could not be shown: ${error.message}`)); leave = null; }
   navigation();
   corner();
@@ -136,4 +138,5 @@ matchMedia("(prefers-color-scheme: light)").addEventListener("change", theme);
 addEventListener("hashchange", show);
 
 watchCalls();
+on("app_calls", event => { S.settings.app_calls = event.items; });
 fresh().then(() => { listen(); show(); notice().catch(() => {}); }).catch(error => fill(main, h("div", { class: "empty grow" }, icon("warn"), error.message)));

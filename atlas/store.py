@@ -308,6 +308,8 @@ settings = JsonFile("settings.json", {
     "quick_keys": "<Control><Alt>space",
     "quick_bot": "",
     "call_bridge": False,
+    "app_calls": [],
+    "support_reads": [],
     "sidebar": True,
     "setup_done": False,
     "default_model": "",

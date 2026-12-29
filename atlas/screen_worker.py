@@ -9,6 +9,9 @@ import traceback
 QUIET = ("gnome-shell", "ibus-extension-gtk3", "xdg-desktop-portal-gtk", "xdg-desktop-portal-gnome", "xdg-desktop-portal-kde", "mutter-x11-frames", "kwin_x11", "kwin_wayland", "kwin_wayland_wrapper", "ksmserver", "xfwm4", "marco", "metacity", "muffin", "cinnamon")
 
 
+SEARCH = r"search|such|filter|buscar|recherche|cerca|zoek|szukaj|sök|ara\b|поиск|搜索|検索|검색"
+
+
 def words(text):
     return " ".join(re.sub(r"[\W_]+", " ", re.sub(r"\((?:active|in front)\)", "", text.lower())).split())
 
@@ -19,9 +22,20 @@ def matching(items, wanted):
     return exact or [item for item in items if wanted and wanted in words(f"{item['app']} {item['title']}")]
 
 
+def above(tree, place):
+    line = [place]
+    while tree[line[-1]][1] >= 0:
+        line.append(tree[line[-1]][1])
+    return line
+
+
 class Reader:
     last = int(time.time() * 1000)
     WANTED = {"push button", "button", "toggle button", "check box", "radio button", "menu item", "menu", "entry", "text", "password text", "link", "list item", "page tab", "combo box", "spin button", "slider", "switch", "table cell", "tree item", "icon", "check menu item", "radio menu item", "terminal", "document web", "label", "heading", "paragraph"}
+
+    LINES = {"list item", "table row", "table cell", "tree item"}
+    ROWS = LINES | {"list", "list box", "table", "tree", "tree table", "menu"}
+    BUTTONS = {"push button", "button", "toggle button", "link", "menu item", "icon"}
 
     def __init__(self):
         import gi
@@ -37,6 +51,7 @@ class Reader:
         Atspi.set_timeout(800, 3000)
         self.kept = {}
         self.frames = {}
+        self.ringing = None
 
     def number(self, node):
         if node not in self.frames:
@@ -60,7 +75,7 @@ class Reader:
                     continue
                 for place in range(app.get_child_count()):
                     window = app.get_child_at_index(place)
-                    if window and not (window.get_name() or "").startswith("Desktop Icons") and window.get_role_name() in ("frame", "window", "dialog", "alert", "file chooser"):
+                    if window and not (window.get_name() or "").startswith("Desktop Icons") and (window.get_role_name() in ("frame", "window", "dialog", "alert", "file chooser") or window.get_role_name() == "filler" and window.get_name()):
                         states = window.get_state_set()
                         if states.contains(self.A.StateType.SHOWING) or states.contains(self.A.StateType.VISIBLE):
                             found.append({"app": app.get_name() or "", "title": window.get_name() or "", "active": states.contains(self.A.StateType.ACTIVE), "node": window})
@@ -141,12 +156,14 @@ class Reader:
         return (box.x + box.width / 2, box.y + box.height / 2) if box.width > 0 and box.height > 0 else None
 
     def press(self, number):
-        node = self.element(number)
+        return self.act(self.element(number)) or ("focused" if self.focus(number) else "")
+
+    def act(self, node):
         try:
             interface = node.get_action_iface()
             count = self.A.Action.get_n_actions(node) if interface else 0
             names = [(self.A.Action.get_action_name(node, index) or "").lower() for index in range(count)]
-            order = [index for wanted in ("click", "press", "activate", "toggle", "jump", "open") for index, name in enumerate(names) if wanted in name] or list(range(count))
+            order = [index for wanted in ("click", "press", "activate", "toggle", "jump", "open") for index, name in enumerate(names) if wanted in name] or [index for index, name in enumerate(names) if "focus" not in name]
             if order and self.A.Action.do_action(node, order[0]):
                 return "pressed"
         except Exception:
@@ -157,7 +174,105 @@ class Reader:
                 return "selected"
         except Exception:
             pass
-        return "focused" if self.focus(number) else ""
+        return ""
+
+    def tree(self, words, patience=4):
+        limit, found, self.shown = time.time() + patience, [], {}
+        windows = self.look()
+        fits = [item for item in windows if any(word in item["app"].lower() for word in words)] or [item for item in windows if any(word in item["title"].lower() for word in words)]
+        for item in fits:
+            place = len(found)
+            self.shown[place] = f"{item['app']} {item['title']}"
+            found.append((item["node"], -1, item["title"], "frame"))
+            while place < len(found) < 2500 and time.time() < limit:
+                try:
+                    for index in range(min(found[place][0].get_child_count(), 80)):
+                        child = found[place][0].get_child_at_index(index)
+                        if child and child.get_state_set().contains(self.A.StateType.SHOWING):
+                            found.append((child, place, (child.get_name() or child.get_description() or "").strip(), child.get_role_name()))
+                except Exception:
+                    pass
+                place += 1
+        return found
+
+    def box(self, node):
+        try:
+            found = self.A.Component.get_extents(node, self.A.CoordType.WINDOW)
+            return (found.x, found.y, found.width, found.height) if found.width > 0 and found.height > 0 else None
+        except Exception:
+            return None
+
+    def chat(self, words, person):
+        self.ringing, tree, wanted = None, self.tree(words), " ".join(person.lower().split())
+        if not tree:
+            return None
+        inside = lambda place, roles: any(tree[step][3] in roles for step in above(tree, place))
+        fields = [(box[1] + box[3], place, box) for place, item in enumerate(tree) if item[3] in ("entry", "text", "paragraph", "section") and item[0].get_state_set().contains(self.A.StateType.EDITABLE) and not re.search(SEARCH, item[2], re.I) for box in [self.box(item[0])] if box]
+        _, field, pane = max(fields, default=(0, None, None))
+        called = [place for place, item in enumerate(tree) if " ".join(item[2].lower().split()) == wanted and item[1] >= 0]
+        if field is not None:
+            top = above(tree, field)[-1]
+            title = [" ".join(part.lower().split()) for part in re.split(r"\s[-–—|·]\s|[()@]", tree[top][2])]
+            head = any(box and box[0] + box[2] / 2 > pane[0] - 40 and box[1] < pane[1] and not inside(place, self.ROWS) for place in called if above(tree, place)[-1] == top for box in [self.box(tree[place][0])])
+            if wanted in title or head or re.search(rf"(?<!\w){re.escape(wanted)}(?!\w)", tree[field][2].lower()):
+                self.ringing = tree[field][0]
+                return {"open": True, "row": False, "window": self.shown[top], "lines": tree[field][0].get_state_set().contains(self.A.StateType.MULTI_LINE)}
+        for place, item in enumerate(tree):
+            name = " ".join(item[2].lower().split())
+            if item[1] >= 0 and (name == wanted or re.match(rf"{re.escape(wanted)}\s?[,.:;·|\n]", name)):
+                row = next((step for step in above(tree, place) if tree[step][3] in self.BUTTONS | self.LINES), None)
+                if row is not None:
+                    self.ringing = tree[row][0]
+                    return {"open": False, "row": True, "window": self.shown[above(tree, place)[-1]]}
+        return {"open": False, "row": False, "window": next(iter(self.shown.values()))}
+
+    def holds(self):
+        try:
+            return self.written(self.ringing) if self.ringing else None
+        except Exception:
+            return None
+
+    def ring(self, words, accept, decline, avoid):
+        self.ringing, tree = None, self.tree(words)
+
+        def said(box):
+            return "\n".join(tree[place][2] for place in range(len(tree)) if tree[place][2] and box in above(tree, place))
+
+        def fields(box):
+            return any(tree[place][3] in ("entry", "text", "password text") and box in above(tree, place) for place in range(len(tree)))
+        buttons = [place for place, item in enumerate(tree) if item[3] in self.BUTTONS and 0 < len(item[2]) < 60]
+        yes = [place for place in buttons if re.search(accept, tree[place][2], re.I) and not re.search(avoid, tree[place][2], re.I)]
+        no = [place for place in buttons if re.search(decline, tree[place][2], re.I)]
+        for good, bad in ((good, bad) for good in yes for bad in no if good != bad):
+            box = next((place for place in above(tree, good) if place in above(tree, bad)), None)
+            if box is None or fields(box):
+                continue
+            for _ in range(5):
+                higher = tree[box][1]
+                if higher < 0 or fields(higher) or len(said(higher)) > 240:
+                    break
+                box = higher
+            self.ringing = tree[good][0]
+            return {"who": said(box)[:600] or "?", "clear": True, "window": self.shown[above(tree, good)[-1]]}
+        return {"who": "", "clear": len({tree[place][2] for place in buttons}) > 5}
+
+    def take(self):
+        return self.act(self.ringing) if self.ringing else ""
+
+    def grip(self):
+        try:
+            return bool(self.ringing and self.ringing.get_component_iface() and self.A.Component.grab_focus(self.ringing))
+        except Exception:
+            return False
+
+    def seek(self, words, pattern):
+        self.ringing, window = None, ""
+        for place, item in enumerate(self.tree(words)):
+            window = self.shown.get(place, window)
+            if item[3] in self.BUTTONS and re.fullmatch(pattern, item[2], re.I):
+                self.ringing = item[0]
+                return {"window": window}
+        return None
 
     def focus(self, number):
         node = self.element(number)

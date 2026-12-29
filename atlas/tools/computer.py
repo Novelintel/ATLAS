@@ -225,6 +225,6 @@ def open_app(run, name, target=""):
     if name.strip().lower() == "list":
         return ", ".join(item["name"] for item in control.applications())
     require(run, "desktop", f"Open {name}", target)
-    opened = control.launch(name, target)
+    opened = control.launch(name, target, switched_on())
     time.sleep(2.5)
     return f"{opened} is starting." + (" Use screen_look to continue" if switched_on() else "")

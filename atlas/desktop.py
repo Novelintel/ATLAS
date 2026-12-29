@@ -5,6 +5,7 @@ import os
 import random
 import re
 import select
+import shlex
 import shutil
 import subprocess
 import sys
@@ -27,6 +28,9 @@ KEYS = {
 SAME = {"del": "delete", "ins": "insert", "pgup": "pageup", "pgdn": "pagedown", "pgdown": "pagedown", "arrowup": "up", "arrowdown": "down", "arrowleft": "left", "arrowright": "right", "cmd": "super", "command": "super", "windows": "super", "option": "alt", "return": "enter", "printscreen": "print", "spacebar": "space", "play": "playpause", "pause": "playpause"}
 MODIFIERS = ("ctrl", "control", "shift", "alt", "super", "meta", "win", "altgr")
 BUTTONS = {"left": 0x110, "right": 0x111, "middle": 0x112}
+
+
+CHATS = re.compile(r"\b(discord|slack|signal|element|teams|whatsapp|vesktop|webcord|ferdium|skype)\b", re.I)
 
 
 class DesktopError(Exception):
@@ -455,6 +459,9 @@ class XServer:
         self.x.XCloseDisplay(self.display)
 
 
+SAFE = ("windows", "describe", "ring", "seek", "chat")
+
+
 class Elements:
     PATIENCE = 25
 
@@ -503,11 +510,11 @@ class Elements:
         with self.lock:
             if self.over:
                 raise DesktopError("ATLAS is closing")
-            for again in (name in ("windows", "describe"), False):
+            for again in (name in SAFE, False):
                 try:
                     if not self.process:
                         self.start()
-                        if name not in ("windows", "describe"):
+                        if name not in SAFE:
                             raise DesktopError("The screen has to be read again first. Look at the elements again")
                     self.process.stdin.write(json.dumps([name, values]).encode() + b"\n")
                     self.process.stdin.flush()
@@ -545,6 +552,24 @@ class Elements:
 
     def fill(self, number, text):
         return self.ask("fill", number, text)
+
+    def ring(self, words, accept, decline, avoid):
+        return self.ask("ring", words, accept, decline, avoid)
+
+    def take(self):
+        return self.ask("take")
+
+    def chat(self, words, person):
+        return self.ask("chat", words, person)
+
+    def holds(self):
+        return self.ask("holds")
+
+    def grip(self):
+        return self.ask("grip")
+
+    def seek(self, words, pattern):
+        return self.ask("seek", words, pattern)
 
 
 def lettering():
@@ -854,7 +879,7 @@ def applications():
     return sorted(found.values(), key=lambda item: item["name"].lower())
 
 
-def launch(name, target=""):
+def find(name):
     wanted = name.strip().lower()
     apps = applications()
     rated = []
@@ -865,12 +890,21 @@ def launch(name, target=""):
             rated.append((score, -len(title), app))
     if not rated:
         raise DesktopError(f"No app called {name} is installed. Installed apps: " + ", ".join(app["name"] for app in apps)[:1500])
-    best = max(rated, key=lambda item: item[:2])[2]
+    return max(rated, key=lambda item: item[:2])[2]
+
+
+def launch(name, target="", readable=False):
+    best = find(name)
     command = ["gtk-launch", best["id"]] + ([target] if target else [])
+    info = next((info for info in installed() if info.get_id() == best["id"]), None)
+    line = info and info.get_commandline()
+    show = readable and line and CHATS.search(f"{best['id']} {best['name']}")
     env = runtime.clean_environment()
     quiet = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "env": env, "start_new_session": True}
-    if not shutil.which("gtk-launch"):
-        command = ["gio", "launch", next((info.get_filename() for info in installed() if info.get_id() == best["id"]), best["id"])] + ([target] if target else [])
+    if show:
+        command = [part for part in shlex.split(line) if not re.fullmatch(r"%\w|@@u?", part)] + ["--force-renderer-accessibility"] + ([target] if target else [])
+    elif not shutil.which("gtk-launch"):
+        command = ["gio", "launch", info.get_filename() if info else best["id"]] + ([target] if target else [])
     with tempfile.TemporaryFile() as output:
         process = subprocess.Popen(command, stderr=output, **quiet)
         for _ in range(30):

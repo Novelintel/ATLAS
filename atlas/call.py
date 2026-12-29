@@ -1,12 +1,15 @@
+import math
 import queue
 import re
 import shutil
 import threading
 import time
+from array import array
 
-from . import paths, sound
+from . import paths, permissions, sound
 from .bus import bus
 from .engine import engine
+from .library import fold
 from .log import background, trace
 from .sound import VoiceError
 from .store import new_id, settings, store
@@ -41,6 +44,10 @@ def goodbye(text):
     return "?" not in text and len(text.split()) < 13 and bool(re.search(GOODBYE, text.strip(), re.I)) and not re.search(r"\b(don't|do not|never|say|nicht|no|ne|non|sag)\b.{0,30}$", text, re.I)
 
 
+def names(app):
+    return set(re.findall(r"\w{3,}", fold(re.sub(r"(?<=[a-z])(?=[A-Z])", " ", app)))) - {"desktop", "app", "client", "browser", "web", "the"}
+
+
 class Local:
     def __init__(self):
         self.helper = None
@@ -62,7 +69,8 @@ class Local:
 
 
 class Shared:
-    def __init__(self, bridge):
+    def __init__(self, bridge, app=None, mine=False):
+        self.app, self.mine = app, mine
         self.source, self.sink, self.clean = bridge.source, bridge.sink, True
 
     def close(self):
@@ -71,8 +79,8 @@ class Shared:
 
 class Lines:
     def __init__(self):
-        self.bridge = None
-        self.rest = 0
+        self.bridge = self.held = None
+        self.tried = 0
         self.lock = threading.Lock()
 
     def on(self):
@@ -81,19 +89,81 @@ class Lines:
     def tick(self, force=False):
         from .channels import channels
         wanted = bool(settings.get("call_bridge")) or channels.wants_line()
-        if wanted == self.on() or not wanted and calls.current and calls.current.live and isinstance(calls.current.device, Shared) or not force and time.time() < self.rest:
+        shared = bool(calls.current and calls.current.live and isinstance(calls.current.device, Shared)) or bool(self.held)
+        if wanted == self.on() or not wanted and shared or not force and time.time() - self.tried < (2 if shared else 60):
             return
         with self.lock:
             self.close()
             if wanted and not (calls.current and calls.current.live and isinstance(calls.current.device, sound.Bridge)):
-                self.rest = time.time() + 60
+                self.tried = time.time()
                 self.bridge = sound.Bridge()
         bus.emit("bridge", on=self.on())
 
-    def device(self):
+    def device(self, app=None, mine=False):
         if not self.on():
             raise VoiceError("Switch on the call microphone under Settings, Optional features first")
-        return Shared(self.bridge)
+        if app is None and self.held:
+            raise VoiceError(self.taken())
+        return Shared(self.bridge, app, mine)
+
+    def taken(self):
+        held = self.held
+        return f"The call in {held['app']} is still open. It has to end there first" if held else ""
+
+    def hold(self, app, rows, later=0):
+        self.held = held = {"app": app, "rows": rows}
+        background(self.wait_open, held, time.time() + later, name="call-open")
+
+    def wait_open(self, held, limit):
+        told = False
+        while self.held is held:
+            if not any(row["kind"] == "in" and row["app"] == held["app"] for row in sound.streams()):
+                return self.give_back()
+            if not told and time.time() >= limit:
+                told = True
+                bus.emit("held", app=held["app"], own=bool(held["rows"]))
+            time.sleep(1.5)
+
+    def take_held(self):
+        held, self.held = self.held, None
+        if held:
+            bus.emit("held", app="")
+        return held["rows"] if held else []
+
+    def give_back(self):
+        sound.unplug(self.take_held())
+
+    def trial(self):
+        if calls.current and calls.current.live:
+            raise VoiceError("Hang up first, then test again")
+        if not self.on():
+            self.tick(True)
+        if not self.on():
+            raise VoiceError("Switch on the call microphone first")
+        wires = sound.wires()
+        busy = wires["microphone"] + wires["speaker"]
+        if busy:
+            raise VoiceError(f"{busy[0]} uses the call microphone or speaker right now. End the call there and test again")
+        return {"microphone": self.passes(self.bridge.sink, "atlas_mic"), "speaker": self.passes("atlas_speaker", self.bridge.source)}
+
+    def passes(self, into, source):
+        ear, mouth, loud = Microphone(source), Player(16000, into), [0.0]
+
+        def listen():
+            try:
+                while True:
+                    loud.append(loudness(ear.read()))
+            except (VoiceError, OSError, ValueError):
+                pass
+        background(listen, name="sound-test")
+        time.sleep(0.4)
+        mouth.add(array("h", [int(3000 * math.sin(place * 0.2)) for place in range(12800)]).tobytes())
+        limit = time.time() + 3
+        while time.time() < limit and max(loud) < 0.2:
+            time.sleep(0.05)
+        for part in (mouth, ear):
+            part.close()
+        return max(loud) >= 0.2
 
     def take(self):
         return Shared(self.bridge) if self.on() else sound.Bridge()
@@ -139,9 +209,11 @@ class Call:
         self.rest, self.quiet = rest, quiet
         self.hold = hold and bool(opening)
         self.active = time.time()
+        self.wires = None
+        self.plugged, self.moved, self.poke = set(), [], threading.Event()
 
     def view(self):
-        return {"id": self.id, "chat_id": self.chat_id, "bot_id": self.bot["id"], "state": self.state, "started": self.started, "muted": self.muted, "place": self.place, "short": self.rest > 0}
+        return {"id": self.id, "chat_id": self.chat_id, "bot_id": self.bot["id"], "state": self.state, "started": self.started, "muted": self.muted, "place": self.place, "short": self.rest > 0, "wires": self.wires}
 
     def show(self, state=None):
         if state and state != self.state:
@@ -151,6 +223,8 @@ class Call:
     def run(self):
         try:
             voice.stop_reading()
+            if getattr(self.device, "app", None) is not None:
+                background(self.watch, name="call-wires")
             engine.warm(self.model())
             voice.warm(self.bot.get("voice") or settings.get("voice"), float(settings.get("call_wait") or 0.55))
             self.player = self.device.player(44100) if hasattr(self.device, "player") else Player(44100, self.device.sink)
@@ -165,6 +239,44 @@ class Call:
         self.show("listening")
         if self.opening and not self.hold:
             self.greet()
+
+    def watch(self):
+        tries, joined, gone = {}, False, 0
+        self.moved = lines.take_held()
+        while self.live:
+            try:
+                lines.tick()
+                rows = sound.streams()
+                wires = sound.wires(rows)
+                name = names(self.device.app)
+                self.plugged.update(app for app in wires["free"] if name & names(app))
+                stray = [row for row in rows if row["app"] in self.plugged and row["to"] not in ("atlas_mic", "atlas_speaker") and tries.get((row["id"], row["kind"]), 0) < 4]
+                if stray and lines.on() and sound.can_plug():
+                    with self.lock:
+                        if not self.live:
+                            return
+                        for row in stray:
+                            tries[row["id"], row["kind"]] = tries.get((row["id"], row["kind"]), 0) + 1
+                            if not any(old["id"] == row["id"] and old["kind"] == row["kind"] for old in self.moved):
+                                self.moved.append(row)
+                        sound.plug(stray)
+                    time.sleep(0.4)
+                    wires = sound.wires()
+                if wires != self.wires and self.live:
+                    self.wires = wires
+                    bus.emit("call", call=self.view())
+                joined = joined or bool(wires["microphone"])
+                gone = gone + 1 if joined and lines.on() and not wires["microphone"] else 0
+                if gone > (4 if self.device.mine else 12):
+                    self.finish()
+            except Exception:
+                trace("call wires")
+            self.poke.wait(1.5)
+            self.poke.clear()
+
+    def plug(self, app):
+        self.plugged.add(app)
+        self.poke.set()
 
     def greet(self):
         self.hold = False
@@ -350,11 +462,34 @@ class Call:
     def hang_up(self):
         self.ending = True
 
+    def release(self, moved):
+        app = getattr(self.device, "app", None) is not None and next((row["app"] for row in sound.streams() if row["kind"] == "in" and row["to"] == "atlas_mic"), "")
+        if not app:
+            return sound.unplug(moved)
+        free = settings.get("desktop") and permissions.rule(self.bot, "desktop") == "allow"
+        able = self.device.mine or self.ending and free
+        lines.hold(app, moved, 60 if able and free else 10 if able else 3)
+        if able:
+            background(self.leave_app, app, free, name="call-leave")
+
+    def leave_app(self, app, free):
+        from .app_calls import pickup
+        from .tasks import tasks
+        time.sleep(1.5)
+        limit = time.time() + (5 if lines.held and pickup.hang_up(app) else 0)
+        while lines.held and time.time() < limit:
+            time.sleep(0.2)
+        if lines.held and free:
+            tasks.send(self.chat_id, f"The call is over, but {app} still has it open. End it there now: look at the window of {app} and press its button that leaves or ends the call. Do nothing else there. Then say in a few words that you hung up.", hidden=True)
+
     def finish(self):
         with self.lock:
             if not self.live:
                 return
             self.live = False
+            moved, self.moved = self.moved, []
+        self.poke.set()
+        self.release(moved)
         if self.lead:
             self.lead.take()
         from .tasks import tasks
@@ -411,6 +546,10 @@ class Calls:
         if self.current:
             self.current.muted = bool(on)
             bus.emit("call", call=self.current.view())
+
+    def plug(self, app):
+        if self.current and self.current.live:
+            self.current.plug(str(app)[:80])
 
     def view(self):
         return self.current.view() if self.current and self.current.live else None

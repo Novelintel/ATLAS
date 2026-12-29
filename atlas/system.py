@@ -86,6 +86,17 @@ def reveal(path):
         launch(Path(path).parent)
 
 
+def locked():
+    from gi.repository import Gio, GLib
+    for name in ("org.gnome.ScreenSaver", "org.freedesktop.ScreenSaver", "org.cinnamon.ScreenSaver", "org.mate.ScreenSaver"):
+        try:
+            if Gio.bus_get_sync(Gio.BusType.SESSION, None).call_sync(name, "/" + name.replace(".", "/"), name, "GetActive", None, None, Gio.DBusCallFlags.NO_AUTO_START, 1500, None).unpack()[0]:
+                return True
+        except GLib.Error:
+            pass
+    return False
+
+
 def notify(title, text, chat_id=""):
     if not settings.get("notify"):
         return

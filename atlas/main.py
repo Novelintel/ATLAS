@@ -9,6 +9,8 @@ import threading
 import time
 
 from . import APP_ID, NAME, VERSION, brain, hub, mcp, network, paths, plugins, routines, system, tools
+from .app_calls import pickup
+from .app_chats import chats
 from .browser import browsers
 from .bus import bus
 from .call import calls, lines
@@ -24,6 +26,7 @@ from .skills import clean as clean_skills, record as skill_record
 from .server import Server
 from .share import share
 from .store import loads, marks, settings, store, vault
+from .support import support
 from .tasks import tasks
 from .teach import teacher
 from .tools.terminal import BACKGROUND
@@ -103,7 +106,7 @@ def beat():
     last_minute, last_hour = time.time(), 0
     warmed = False
     while not ended.is_set():
-        for work in (network.tick, engine.tick, voice.tick, tasks.tick, wake.tick, routines.tick, events.tick, mcp.servers.tick, teacher.tick, lines.tick, library.tick):
+        for work in (network.tick, engine.tick, voice.tick, tasks.tick, wake.tick, routines.tick, events.tick, mcp.servers.tick, teacher.tick, lines.tick, pickup.tick, library.tick):
             try:
                 work()
             except Exception:
@@ -132,7 +135,7 @@ def finish():
     ended.set()
     log("main", "closing")
     server.live = False
-    for work in (wake.close, share.close, teacher.cancel, calls.end, lines.close, library.close, lab.leave, tasks.close, channels.close_all, mcp.servers.close, voice.stop_reading, browsers.close, close_desktop, voice.restart, engine.shut, store.close):
+    for work in (wake.close, share.close, teacher.cancel, pickup.close, calls.end, lines.give_back, lines.close, library.close, lab.leave, support.stop, tasks.close, channels.close_all, chats.close, mcp.servers.close, voice.stop_reading, browsers.close, close_desktop, voice.restart, engine.shut, store.close):
         try:
             work()
         except Exception:

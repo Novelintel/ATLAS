@@ -1,0 +1,212 @@
+import json
+import time
+import unittest
+
+import stand_in
+from base import PLACE, Base, begin
+from atlas import bots, brain, hub, paths, support_data
+from atlas.library import library
+from atlas.store import settings, store
+from atlas.support import PLACES, Book, Support, cut
+from atlas.tasks import tasks
+
+
+def setUpModule():
+    begin()
+
+
+class BookTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.book = Book()
+
+    def test_pages(self):
+        titles = [page["title"] for page in self.book.pages]
+        self.assertEqual([name for name in PLACES if name not in titles], [])
+        self.assertTrue({"Problems", "Where to find things", "Tips and tricks"} <= set(titles))
+        pages = cut("# Guide\n\n## Calls\n\nOne\n\n### By phone\n\nTwo\n\n```\n# not a title\n```\n\n## Next\n\nThree", "Guide")
+        self.assertEqual([page["way"] for page in pages], ["Guide > Calls", "Guide > Calls > By phone", "Guide > Next"])
+        self.assertIn("# not a title", pages[1]["text"])
+
+    def test_questions(self):
+        for question, title in {"what settings have to be on for calls": "Settings for calls", "which settings do i need for messages on signal": "Settings for messages", "can a bot send me files in a message": "What a bot can do in calls and messages", "how can i connect my AI bot to my work site": "Work, school and other websites", "How do I call my bot from my phone?": "Automatic calls", "how to delete ATLAS": "Remove", "give me tips and tricks": "Tips and tricks", "is my data private": "Your data and your safety",
+                                "bot doesnt answer on telegram": "If something does not work well", "how to make it wake up when i say its name": "Wake word", "which model fits my computer": "Models", "run a task every morning": "Routines", "what can a bot see on my screen": "Websites and the desktop", "can it make pictures": "Studio", "how can a bot join my telegram call?": "Three ways to call outside ATLAS", "can my bot talk in a zoom call": "Three ways to call outside ATLAS", "is there an ATLAS app for iphone?": "From your phone", "can ATLAS order a pizza automatically every friday without asking me?": "Payments", "my bot is slow, what can i do?": "If something does not work well"}.items():
+            with self.subTest(question):
+                self.assertIn(title, [page["title"] for page in self.book.find(question)[0]])
+
+    def test_other_languages_are_unsure(self):
+        self.assertLess(self.book.find("wie kann ich die Stimme ändern")[1], 0.6)
+        self.assertGreater(self.book.find("How do I change the voice?")[1], 0.6)
+
+    def test_the_question_before_helps(self):
+        self.assertIn("Wake word", [page["title"] for page in self.book.find("and on the laptop?", "How does the wake word work?")[0]])
+
+    def test_places_exist(self):
+        settings_page, profile = ((paths.ROOT / "ui/js" / name).read_text() for name in ("settings.js", "profile.js"))
+        for place in set(PLACES.values()):
+            kind, _, part = place.partition("/")
+            if part:
+                self.assertIn(f'["{part}", "', settings_page if kind == "settings" else profile)
+
+
+class SupportTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.support = Support()
+        stand_in.script[:], stand_in.seen[:], stand_in.answers[:] = [], [], []
+
+    def tearDown(self):
+        stand_in.script[:] = []
+        super().tearDown()
+
+    def model(self):
+        made = hub.add_external("Helper", stand_in.start(), model="stand-in")
+        settings.set("default_model", made["id"])
+        return made
+
+    def ask(self, text):
+        self.support.ask(text)
+        end = time.time() + 15
+        while self.support.cancel and time.time() < end:
+            time.sleep(0.02)
+        return self.support.rows[-1]
+
+    def test_answer(self):
+        self.model()
+        stand_in.script[:] = [{"text": "Open the profile and **Accounts**."}]
+        row = self.ask("how can i connect my AI bot to my work site")
+        self.assertEqual(row["text"], "Open the profile and **Accounts**.")
+        self.assertEqual(row["pages"][0]["title"], "Work, school and other websites")
+        self.assertEqual(row["pages"][0]["go"], "bot/accounts")
+        sent = stand_in.seen[-1]
+        self.assertFalse(sent.get("tools"))
+        self.assertIn("Any other app", json.dumps(sent))
+        self.assertIn("ATLAS version", json.dumps(sent))
+        self.assertNotIn(str(settings.get("user_name") or "nobody-at-all"), json.dumps(sent))
+        stand_in.script[:] = [{"text": "Yes."}]
+        self.ask("Is that safe?")
+        self.assertEqual([part["role"] for part in stand_in.seen[-1]["messages"]], ["system", "user", "assistant", "user"])
+        self.support.clear()
+        self.assertEqual(self.support.view()["rows"], [])
+
+    def test_without_a_model(self):
+        for item in store.all("models"):
+            store.delete("models", "id=?", (item["id"],))
+        row = self.ask("How do I remove ATLAS?")
+        self.assertIn("You have no model yet", row["text"])
+        self.assertIn("Remove", row["text"])
+
+    def test_the_model_fails(self):
+        self.model()
+        stand_in.script[:] = [{"status": 400, "text": "broken"}] * 5
+        row = self.ask("How does the wake word work?")
+        self.assertIn("could not answer", row["text"])
+        self.assertIn("Wake word", row["text"])
+
+    def test_the_model_chooses_pages_for_other_languages(self):
+        self.model()
+        voices = self.support.book.titled("Voices")["id"]
+        asked = []
+        real = self.support.choose
+        self.support.choose = lambda *values: asked.append(1) or [self.support.book.page(voices)]
+        stand_in.script[:] = [{"text": "Unter Einstellungen."}]
+        self.assertEqual(self.ask("wie kann ich die Stimme ändern")["pages"][0]["title"], "Voices")
+        self.assertTrue(asked)
+        self.support.choose = real
+        stand_in.script[:] = [{"text": "Unter Einstellungen."}]
+        self.assertEqual(self.ask("wie kann ich die Stimme ändern")["text"], "Unter Einstellungen.")
+
+    def test_stop_and_clear_while_it_answers(self):
+        self.model()
+        stand_in.script[:] = [{"text": "word " * 200, "slow": 0.02}]
+        self.support.ask("How do calls work?")
+        self.assertRaises(ValueError, self.support.ask, "Another one")
+        end = time.time() + 10
+        while not self.support.live and time.time() < end:
+            time.sleep(0.02)
+        self.support.stop()
+        while self.support.cancel and time.time() < end:
+            time.sleep(0.02)
+        self.assertTrue(self.support.rows[-1]["text"].startswith("word"))
+        stand_in.script[:] = [{"text": "word " * 200, "slow": 0.02}]
+        self.support.ask("How do calls work?")
+        self.support.clear()
+        time.sleep(0.6)
+        self.assertEqual((self.support.rows, self.support.live, self.support.cancel), ([], "", None))
+        self.assertRaises(ValueError, self.support.ask, "  ")
+        self.assertRaises(ValueError, self.support.read, 999)
+
+    def talk(self, bot, title, *said):
+        chat = tasks.new_chat(bot, title)
+        for place, text in enumerate(said):
+            store.add_message(chat["id"], {"role": "assistant" if place % 2 else "user", "content": text})
+        store.change("chats", chat["id"], title=title)
+        return chat
+
+    def sent(self):
+        return stand_in.seen[-1]["messages"][0]["content"]
+
+    def test_nothing_is_read_until_it_is_allowed(self):
+        self.model()
+        settings.set("support_reads", [])
+        chat = self.talk(self.bot, "Bike repair", "My brakes squeak", "Buy the pads B05S")
+        brain.of_bot(self.bot["id"]).save("Knowledge", "Printer", "The printer has the address 192.168.1.40", new=True)
+        stand_in.script[:] = [{"text": "I may not look there yet."}] * 3
+        row = self.ask("Which pads for my squeaking brakes, and what is the address of the printer?")
+        self.assertNotIn("B05S", json.dumps(stand_in.seen))
+        self.assertNotIn("192.168.1.40", json.dumps(stand_in.seen))
+        self.assertNotIn("Bike repair", json.dumps(stand_in.seen))
+        self.assertEqual(row["found"], [])
+        self.assertIn("may not read", self.sent())
+        self.support.allow("chats", True)
+        stand_in.script[:] = [{"text": "The pads B05S."}] * 3
+        row = self.ask("Which pads for my squeaking brakes, and what is the address of the printer?")
+        self.assertIn("B05S", self.sent())
+        self.assertNotIn("192.168.1.40", self.sent())
+        self.assertEqual(row["found"][0]["go"], f"chat/{chat['id']}")
+        self.support.allow("notes", True)
+        stand_in.script[:] = [{"text": "It is there."}] * 3
+        row = self.ask("What is the address of the printer?")
+        self.assertIn("192.168.1.40", self.sent())
+        self.assertIn("Printer", [item["name"] for item in row["found"]])
+        self.support.allow("chats", False)
+        self.support.allow("notes", False)
+        self.assertEqual(support_data.gather("printer brakes pads"), ("", []))
+        self.assertRaises(ValueError, self.support.allow, "passwords", True)
+
+    def test_bots_tasks_and_files(self):
+        bots.add_part(self.bot["id"], "accounts", {"name": "Shop", "url": "https://shop.example", "user": "me@shop.example"}, {"password": "very-secret-word"})
+        chat = self.talk(self.bot, "Tax", "Get the form")
+        store.put("tasks", {"bot_id": self.bot["id"], "chat_id": chat["id"], "state": "failed", "updated": time.time(), "title": "Download the tax form", "reason": "The website needs a sign-in", "activity": ""})
+        folder = PLACE / "papers"
+        folder.mkdir(exist_ok=True)
+        (folder / "rent.txt").write_text("The notice period of the flat is three months.")
+        for key in support_data.READS:
+            support_data.allow(key, True)
+        library.add(str(folder))
+        library.fresh(8)
+        text, links = support_data.gather("Why did the tax task fail and how long is the notice period of the flat?")
+        for part in ("Susan", "Terminal", "Shop", "The website needs a sign-in", "three months"):
+            self.assertIn(part, text)
+        self.assertNotIn("very-secret-word", text)
+        self.assertNotIn("me@shop.example", text)
+        self.assertIn(str(folder / "rent.txt"), [item.get("open") for item in links])
+        settings.set("library", [])
+        settings.set("support_reads", [])
+
+    def test_questions_about_one_bot(self):
+        settings.set("support_reads", ["chats"])
+        other = bots.create("Nova", preset="careful")
+        self.talk(self.bot, "Garden", "When do I plant roses?", "In autumn")
+        self.talk(other, "Website bug", "Hidden menu", "Fixed in menu.js")
+        text, links = support_data.gather("sum up my last chat with Nova")
+        self.assertIn("Fixed in menu.js", text)
+        self.assertNotIn("In autumn", text)
+        self.assertEqual(links[0]["name"], "Website bug")
+        self.assertIn('The last message the user wrote to a bot: "Hidden menu"', support_data.gather("what did I ask last?")[0])
+        self.assertIn("Zürich", support_data.gather("Zürich")[0] if self.talk(other, "Reise", "Fahrt nach Zürich") else "")
+        settings.set("support_reads", [])
+
+
+if __name__ == "__main__":
+    unittest.main()
