@@ -60,7 +60,7 @@ ATLAS sets the shortcut up on GNOME, KDE Plasma, Cinnamon, Budgie, Sway, Hyprlan
 
 Switch it on under Settings, **Quick access**, and say "Hey" and the name of a bot, then your question in the same breath: "Hey Fred, what is on my list today?" A short sound tells you that it listens. You can go on talking, and after ten quiet seconds the bot hangs up.
 
-A small model on your computer listens for the names and nothing else. Nothing is recorded, saved or sent. Because the microphone stays on, your system shows its microphone symbol all the time. If the bot does not react, set the sensitivity to High. If it reacts by mistake, set it to Low.
+A small model on your computer listens for the names and nothing else. Nothing is recorded, saved or sent. Because the microphone stays on, your system shows its microphone symbol all the time. If the bot does not react, set the sensitivity to High. If it reacts by mistake, set it to Low. It understands names written with the letters A to Z, and works best with names that sound English.
 
 Both only work while ATLAS runs. **Always reachable** on the same page keeps it running without the window.
 
@@ -73,6 +73,8 @@ Both only work while ATLAS runs. **Always reachable** on the same page keeps it 
 | Independent | Works alone. Still asks before dangerous commands and payments |
 
 You can set every permission on its own. When a bot asks, you choose *Allow once*, *Allow in this chat*, *Always allow* or *No*.
+
+ATLAS recognises payments and dangerous commands by typical words and patterns, which cannot catch everything. Do not give a bot full access and important accounts at the same time, and keep backups.
 
 ### Payments
 
@@ -419,7 +421,15 @@ Just say it: "When a PDF arrives in Downloads, sort it into my documents." ATLAS
 
 ## Studio
 
-Models, Studio installs a model for pictures or videos, about 7 GB each. On a card with 8 GB a picture takes about a minute, and a short clip several minutes.
+Your chat model writes the description, and a model from Studio makes the picture or video. Install one under Models, Studio:
+
+- **Z-Image Turbo:** detailed pictures with readable text
+- **FLUX.2 klein:** quick, and the best choice for changing a picture you already have
+- **DreamShaper 8:** small, for weak graphics cards
+- **DreamShaper XL Turbo:** paintings, fantasy and artistic styles
+- **Wan 2.1 small** and **Wan 2.2:** short videos. Wan 2.2 is newer and bigger
+
+If you have several, press **Use** at the one your bots should take. There is one for pictures and one for videos. On a card with 8 GB a picture takes between a few seconds and a minute, and a short clip several minutes. If two models need the same file, it is downloaded only once.
 
 ## Models
 

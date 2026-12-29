@@ -647,6 +647,11 @@ def studio_install(id):
     return studio.install(id).view()
 
 
+@action("studio.use")
+def studio_use(id):
+    studio.use(id)
+
+
 @action("studio.remove")
 def studio_remove(id):
     studio.remove(id)

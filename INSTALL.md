@@ -107,6 +107,36 @@ The first model also downloads the engine, up to about 1 GB. Speech is a separat
 - **The shortcut of the quick bar** is set up by ATLAS on GNOME, KDE Plasma, Cinnamon, Budgie, Sway, Hyprland and in every X11 session. Elsewhere Settings, Quick access shows a command, which you add in the keyboard settings
 - **Fedora Silverblue** and similar systems need a restart after the installer
 
+## Tested systems
+
+ATLAS was developed on Ubuntu 26.04 with GNOME on Wayland and an NVIDIA card. These were tested as well, with the tests of this project and the packages of each distribution:
+
+| Distribution | Python | Tests, engine, speech | Window |
+|---|---|---|---|
+| Ubuntu 22.04 | 3.10 | yes | yes |
+| Ubuntu 24.04 | 3.12 | yes | yes |
+| Debian 12 | 3.11 | yes | yes |
+| Debian 13 | 3.13 | yes | yes |
+| Fedora 45 | 3.15 | yes | yes |
+| Arch | 3.14 | yes | yes |
+| openSUSE Tumbleweed | 3.13 | yes | yes |
+| Alpine (musl) | 3.14 | yes, builds the engine once, no speech | yes |
+
+Mouse, keyboard, screen, windows and the shortcut of the quick bar were tested on these desktops:
+
+| Desktop | Session | Mouse, keyboard, screen | Arranging windows | Shortcut of the quick bar |
+|---|---|---|---|---|
+| GNOME 50 | Wayland | yes | yes | yes |
+| KDE Plasma 6.6 | Wayland | yes | yes | yes |
+| Cinnamon | X11 | yes | yes | yes |
+| XFCE | X11 | yes | yes | yes |
+| MATE | X11 | yes | yes | yes |
+| Budgie 10.10 | Wayland | yes | halves, maximize, minimize, no exact positions | yes |
+| Sway 1.11 | Wayland | yes | yes | yes |
+| Hyprland 0.53 | Wayland | yes | yes | yes |
+
+All of this ran in containers and test sessions on one computer, so graphics cards of AMD and Intel, real microphones and other versions of these desktops still need your reports. COSMIC and Plasma 5 are untested.
+
 ## Where things are
 
 | What | Where |

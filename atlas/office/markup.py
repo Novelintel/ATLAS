@@ -136,6 +136,10 @@ def blocks(text, before=None):
     out, place = [], 0
     while place < len(lines):
         line = lines[place]
+        named = GRAPH.match(line) and re.match(r"\s*(`{3,}|~{3,})\s*\n(.*)", "\n".join(lines[place + 1:place + 3]))
+        if named and FACT.match(named.group(2)):
+            place += 1
+            line = named.group(1) + "chart"
         fence = FENCE.match(line)
         if fence:
             body = []
@@ -147,6 +151,8 @@ def blocks(text, before=None):
             inner = [row for row in body if row.strip()]
             if fence.group(2).lower() == "chart" or inner and GRAPH.match(inner[0]) and FACT.match(inner[1] if inner[1:] else ""):
                 out.append(chart(body, lately(out) or before))
+                if named and place < len(lines) and lines[place].strip() == fence.group(1) and not any(FENCE.match(row) for row in lines[place + 1:]):
+                    place += 1
             else:
                 out.append({"kind": "code", "language": fence.group(2), "text": "\n".join(body)})
             continue

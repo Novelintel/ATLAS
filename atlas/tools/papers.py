@@ -15,6 +15,7 @@ from .files import locate, present, reveal, short
 
 KINDS = {".docx": "Word", ".xlsx": "Excel", ".pptx": "PowerPoint", ".pdf": "PDF"}
 MAKE = {"docx": ".docx", "word": ".docx", "xlsx": ".xlsx", "excel": ".xlsx", "pptx": ".pptx", "powerpoint": ".pptx", "pdf": ".pdf"}
+INVENTED = re.compile(r"^[ \t]*!\[[^\]\n]*\]\(/?[\w -]+\)[ \t]*\n\s*(?=(?:```|:::|\[)?[ \t]*chart[\]:]?[ \t]*$)", re.M | re.I)
 
 
 def counted(number, name):
@@ -35,7 +36,7 @@ def checked(run, content, folder):
         require(run, "files_read", f"Read {short(path)}", forced=sensitive(path))
         return f"![{match.group(1)}](<{path}>)"
 
-    pieces = re.split(r"(```.*?```)", str(content), flags=re.S)
+    pieces = re.split(r"(```.*?```)", INVENTED.sub("", str(content)), flags=re.S)
     pieces[::2] = [re.sub(r"!\[([^\]]*)\]\((<[^>]+>|[^)\s]+)(?:\s+\"[^\"]*\")?\)", resolve, piece) for piece in pieces[::2]]
     return "".join(pieces)
 

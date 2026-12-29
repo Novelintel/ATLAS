@@ -151,6 +151,7 @@ class MarkupTests(unittest.TestCase):
             f"```chart\n{plain}labels: [\"Q1\", \"Q2\"]\nseries:\n- name: \"Sales\"\n  data: [28000, 32000]\n```", f"```yaml\nchart\n{plain}labels:\n  - Q1\n  - Q2\nseries:\n  - name: Sales\n    values:\n      - 28000\n      - 32000\n```",
             "```chart\n{\"type\": \"bar\", \"data\": {\"labels\": [\"Q1\", \"Q2\"], \"datasets\": [{\"label\": \"Sales\", \"data\": [28000, 32000]}]}}\n```", f":::chart\n{plain}data:\n  Q1: 28000\n  Q2: 32000\n:::",
             f"[chart]\n{plain}labels: Q1, Q2\nvalues: 28,000, 32,000\n[/chart]", f"{table}```chart\n{plain}```", f"{table}chart:\ntype: bar\nvalues: Sales\n",
+            f"chart\n```\n{plain}labels: Q1, Q2\nSales: 28000, 32000\n```", f"chart\n```\n{plain}labels: Q1, Q2\nSales: 28000, 32000\n```\n```",
         ):
             found = markup.blocks(f"{text}\nAnd the text goes on.")
             chart = next(block for block in found if block["kind"] == "chart")
@@ -278,6 +279,9 @@ class PaperTests(OfficeBase):
         self.assertIn("no numbers", self.change(path, "add", False, sheet="Other", text="```chart\ntype: bar\nlabels: a, b\nOwn: x, y\n```"))
 
     def test_chart_placeholders_are_explained(self):
+        for number, invented in enumerate(("![Costs](costs)\n\n```chart", "![Budget chart](/chart)\n```chart")):
+            _, said = self.make(f"c{number}.pdf", f"| A | B |\n|---|---|\n| x | 1 |\n\n{invented}\ntype: pie\nlabels: x, y\nB: 1, 2\n```")
+            self.assertIn("It contains 1 table, 1 chart", said)
         row = self.use("create_document", {"path": str(self.place / "b.xlsx"), "content": "| A | B |\n|---|---|\n| x | 1 |\n\n![Pie Chart](/chart)"})
         self.assertFalse(row["ok"])
         self.assertIn("A chart is not a picture", row["content"])
