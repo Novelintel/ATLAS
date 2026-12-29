@@ -14,7 +14,7 @@ ATLAS turns an AI model into a bot that can use your files, apps and browser, ta
 
 No account. No subscription. No ATLAS server. Once a model is downloaded, it works without internet.
 
-![A bot creates a picture in a chat](docs/chat.png)
+![A bot creates a picture in a chat](docs/atlas-chat.png)
 
 ## What it can do
 
@@ -28,8 +28,8 @@ No account. No subscription. No ATLAS server. Once a model is downloaded, it wor
 You choose the model, and you decide what each bot may do. The rest is yours to discover. If you get stuck, ask **Support** inside the app or look into [the guide](docs/guide.md).
 
 <p align="center">
-<img src="docs/document.png" width="49%" alt="A PDF with a table and a chart, made by a bot">
-<img src="docs/nebula.png" width="49%" alt="The Second Brain, shown as a nebula">
+<img src="docs/atlas-document.png" width="49%" alt="A PDF with a table and a chart, made by a bot">
+<img src="docs/atlas-brain.png" width="49%" alt="The Second Brain, shown as a nebula">
 </p>
 
 ## Install
