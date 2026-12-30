@@ -1,5 +1,5 @@
 import { stream } from "./sky.js";
-import { lights, trace, spread, share, grow } from "./lights.js";
+import { lights, trace, spread, share, grow, apart } from "./lights.js";
 
 const HULL = [[1, 0], [0.98, 0.2], [0.88, 0.41], [0.69, 0.59], [0.4, 0.72], [0.06, 0.77], [-0.28, 0.73], [-0.59, 0.6], [-0.82, 0.39], [-0.96, 0.13], [-0.99, -0.1], [-0.91, -0.27], [-0.7, -0.33], [-0.44, -0.37], [-0.2, -0.49], [0.08, -0.57], [0.33, -0.56], [0.52, -0.46], [0.59, -0.33], [0.7, -0.27], [0.88, -0.2], [0.97, -0.1], [1, 0]];
 const FOLDS = [
@@ -24,7 +24,7 @@ const arch = (one, two) => one.map((value, axis) => (value + two[axis]) / 2 * 1.
 const flat = points => points.map(([x, y]) => [x, y, 0]);
 
 let body = null;
-function build() {
+export function build() {
   if (body) return body;
   const next = stream(11), edge = trace(flat(HULL), 0.01).map(([x, y]) => [Math.atan2(y - 0.05, x), Math.hypot(x, y - 0.05)]).sort((one, two) => one[0] - two[0]);
   const reach = (x, y) => { const turn = Math.atan2(y - 0.05, x); let low = 0, high = edge.length - 1; while (low < high) { const middle = low + high >> 1; edge[middle][0] < turn ? low = middle + 1 : high = middle; } return Math.hypot(x, y - 0.05) / edge[low][1]; };
@@ -45,7 +45,7 @@ function build() {
   const pool = [];
   while (pool.length < 1700) {
     const turn = next() * 6.283, far = next() < 0.3 ? 0.9 + next() * 0.07 : Math.sqrt(next()) * 0.95, aim = [Math.cos(turn), Math.sin(turn)], long = far / reach(aim[0], aim[1] + 0.05), x = aim[0] * long, y = aim[1] * long + 0.05;
-    if (creases.some(([a, b]) => Math.hypot(a - x, b - y) < 0.022)) continue;
+    if (creases.some(([a, b]) => (a - x) ** 2 + (b - y) ** 2 < 0.000484)) continue;
     pool.push([x, y, (pool.length % 2 ? 1 : -1) * lift(x, y)]);
   }
   const small = Array.from({ length: 420 }, () => { const v = next() * 2 - 1, turn = next() * 6.283, wide = Math.sqrt(1 - v * v); return [-0.61 + Math.cos(turn) * wide * 0.33, -0.54 + v * 0.2, Math.sin(turn) * wide * 0.47]; });
@@ -81,7 +81,7 @@ export function mind(stage, pick) {
       });
       for (let step = 0; step < 12; step++) nerves.push({ from: at(step / 12), to: at((step + 1) / 12), light: 1.3, wide: 1.1 });
       nerves.push({ from: TOP, to: at(0), bend: [-0.05, -0.75, 0], light: 1.3, wide: 1.1 });
-      const near = spot => stars.reduce((best, star) => { const far = Math.hypot(...star.spot.map((value, axis) => value - spot[axis])); return far < best.far ? { far, section: star.section } : best; }, { far: Infinity }).section;
+      const near = spot => { let best = Infinity, section; for (const star of stars) { const far = apart(star.spot, spot); if (far < best) { best = far; section = star.section; } } return section; };
       return { stars, nerves, marks, beads, dots: dots.map(dot => ({ ...dot, section: dot.stem ? undefined : near(dot.spot) })) };
     },
   });

@@ -262,7 +262,8 @@ class BriefingTests(Crew):
         shown = []
         self.script({"text": "Good morning."})
         settings.set("briefing", {"kind": "bot", "id": self.bot["id"], "startup": True, "voice": False, "wish": ""})
-        with mock.patch.object(morning.bus, "emit", lambda kind, **more: shown.append(more.get("chat_id")) if kind == "goto" else None):
+        clock = time.localtime
+        with mock.patch.object(morning.bus, "emit", lambda kind, **more: shown.append(more.get("chat_id")) if kind == "goto" else None), mock.patch.object(time, "localtime", lambda *moment: time.struct_time((*clock(*moment)[:3], 12, *clock(*moment)[4:]))):
             briefing.tick()
             self.assertTrue(wait(lambda: shown and not tasks.runs))
         quiet()

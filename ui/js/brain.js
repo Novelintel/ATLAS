@@ -1,18 +1,18 @@
 import { S, on, api, run, set, bot, chooseFile, upload, h, fill, face, icon, button, iconButton, toast, dialog, ask, menu, field, ago, when, colour, bytes, compact } from "./core.js";
 import { markdown } from "./markdown.js";
 import { nebula } from "./nebula.js";
-import { mind } from "./mind.js";
+import { mind, build } from "./mind.js";
 import { orbs } from "./orbs.js";
 import { tree } from "./tree.js";
 import { city } from "./city.js";
-import { HUES, hues, mix, board, night, related } from "./sky.js";
+import { HUES, hues, mix, board, night, related, voyage, settle } from "./sky.js";
 import { addSkill, skillTools } from "./skills.js";
 
 export const LOOKS = [["list", "List", "list"], ["graph", "Graph", "graph"], ["nebula", "Nebula", "orbits"], ["mind", "Brain", "mind"], ["orbs", "Orbs", "orbs"], ["tree", "Tree", "tree"], ["city", "City", "city"]];
 const TIMES = [[0, "Any time"], [1, "Today"], [7, "7 days"], [30, "30 days"]];
 
 export function brainView(root, key, compactHead = false) {
-  let data = { notes: [], sections: [], hues: {}, sizes: {}, words: {}, stamp: "" }, ranked = null, matches = null, chosen = null, drawing = null, timer, open = null, side = S.settings.brain_side !== false, over = false, slim = false, ready = false, shown = "";
+  let data = { notes: [], sections: [], hues: {}, sizes: {}, words: {}, stamp: "" }, ranked = null, matches = null, chosen = null, drawing = null, timer, open = null, stood = null, side = S.settings.brain_side !== false, over = false, slim = false, ready = false, shown = "";
   let view = LOOKS.some(([id]) => id === S.settings.brain_view) ? S.settings.brain_view : "nebula";
   const none = () => ({ sections: new Set(), days: 0, by: "", picture: false }), makers = { graph, nebula, mind, orbs, tree, city };
   let filter = none();
@@ -161,22 +161,56 @@ export function brainView(root, key, compactHead = false) {
   }
 
   function draw() {
+    const old = stage.querySelector(".note-list:not(.leaving)"), move = stood !== view && !document.documentElement.classList.contains("still"), place = name => LOOKS.findIndex(([id]) => id === name), way = stood && place(view) < place(stood) ? -1 : 1;
+    stood = view;
     if (view === "list") {
-      drawing?.stop(); drawing = null;
-      const kept = stage.querySelector(".note-list")?.scrollTop || 0, shown = matches ? matches.map(id => data.notes.find(note => note.id === id)).filter(Boolean) : data.notes;
-      fill(stage, h("div", { class: "note-list" }, !shown.length && h("div", { class: "empty" }, icon("brain"), matches ? "Nothing found" : "Nothing here yet"), data.sections.map(section => {
+      const flight = move && drawing ? voyage({ way, time: 1.5, to: new Map() }) : null;
+      flight ? drawing.board.leave(flight) : drawing?.stop();
+      drawing = null;
+      const kept = old?.scrollTop || 0, rest = [], shown = matches ? matches.map(id => data.notes.find(note => note.id === id)).filter(Boolean) : data.notes;
+      let made = 0;
+      const list = h("div", { class: "note-list" }, !shown.length && h("div", { class: "empty" }, icon("brain"), matches ? "Nothing found" : "Nothing here yet"), data.sections.map((section, order) => {
         const mine = shown.filter(note => note.section === section);
-        return mine.length > 0 && h("section", {}, h("h3", {}, h("span", { class: "dot", style: `background:${data.hues[section].hex}` }), section, h("span", { class: "faint num" }, ` ${mine.length}`)), mine.map(note => h("button", { type: "button", class: `note-line ${note.id === chosen?.id ? "on" : ""}`, onclick: () => pick(note) }, h("b", { class: "cut" }, shot(note) && h("img", { class: "note-thumb", src: shot(note), alt: "" }), note.title), h("span", { class: "small soft cut" }, note.body.replace(/\s+/g, " ").slice(0, 140)), h("small", { class: "faint" }, ago(note.updated)))));
-      })));
-      stage.firstChild.scrollTop = kept;
+        if (!mine.length) return false;
+        const box = h("section", { style: `--wait:${(flight ? 450 : 0) + Math.min(order, 9) * 55}ms` }, h("h3", {}, h("span", { class: "dot", style: `background:${data.hues[section].hex}` }), section, h("span", { class: "faint num" }, ` ${mine.length}`)));
+        for (const note of mine) move && ++made > 40 ? rest.push([box, note]) : box.append(strip(note));
+        return box;
+      }));
+      settle(stage, list);
+      list.scrollTop = kept;
+      if (flight) for (const [id, spot] of seats(list)) flight.to.set(id, spot);
+      list.classList.toggle("arriving", move);
+      const more = () => { if (!list.isConnected) return; for (const [box, note] of rest.splice(0, 25)) box.append(strip(note)); if (rest.length) setTimeout(more, 30); };
+      if (rest.length) setTimeout(more, flight ? 1500 : 500);
       return;
     }
-    if (drawing?.kind !== view) { drawing?.stop(); drawing = makers[view](stage, pick, () => data.name || ""); }
+    if (drawing?.kind !== view) {
+      const flight = move ? voyage(drawing || old ? { way } : { way, start: 0.3 }) : null;
+      if (flight && old) {
+        for (const [id, spot] of seats(old)) flight.from.set(id, spot);
+        old.classList.add("leaving");
+        setTimeout(() => old.remove(), 340);
+      }
+      flight && drawing ? drawing.board.leave(flight) : drawing?.stop();
+      drawing = makers[view](stage, pick, () => data.name || "");
+      if (flight) drawing.board.enter(flight);
+    }
     drawing.set(data, matches && new Set(matches), chosen);
     stage.querySelector(".empty")?.remove();
     if (!data.notes.length && view !== "nebula") stage.append(h("div", { class: `empty ${view === "mind" ? "low" : ""}` }, view !== "mind" && icon("brain"), "Nothing here yet"));
     else if (matches && !matches.length) stage.append(h("div", { class: "empty low" }, "Nothing found"));
   }
+
+  function seats(list) {
+    const frame = stage.getBoundingClientRect(), found = new Map();
+    for (const row of list.querySelectorAll("[data-note]")) {
+      const box = row.getBoundingClientRect(), y = (box.top - frame.top + box.height / 2) / frame.height;
+      if (y > 0 && y < 1) found.set(row.dataset.note, [(box.left - frame.left + 5) / frame.width, y]);
+    }
+    return found;
+  }
+
+  const strip = note => h("button", { type: "button", class: `note-line ${note.id === chosen?.id ? "on" : ""}`, "data-note": note.id, onclick: () => pick(note) }, h("b", { class: "cut" }, shot(note) && h("img", { class: "note-thumb", src: shot(note), alt: "" }), note.title), h("span", { class: "small soft cut" }, note.body.slice(0, 600).replace(/\s+/g, " ").slice(0, 140)), h("small", { class: "faint" }, ago(note.updated)));
 
   function pick(note) {
     chosen = note;
@@ -258,6 +292,7 @@ export function brainView(root, key, compactHead = false) {
   load();
   press();
   shape();
+  const early = setTimeout(build, 2400);
   let later, tints = JSON.stringify(S.settings.brain_colours || {});
   const again = setInterval(sidebar, 60000);
   const stops = [
@@ -270,7 +305,7 @@ export function brainView(root, key, compactHead = false) {
     }),
     on("settings", () => { const next = JSON.stringify(S.settings.brain_colours || {}); if (next !== tints) { tints = next; paint(); choose(); } }),
     on("theme", () => { drawing?.stop(); drawing = null; paint(); draw(); sidebar(); })];
-  return () => { drawing?.stop(); open?.close(); watch.disconnect(); clearInterval(again); clearTimeout(later); clearTimeout(timer); stops.forEach(stop => stop()); };
+  return () => { drawing?.stop(); open?.close(); watch.disconnect(); clearInterval(again); clearTimeout(later); clearTimeout(early); clearTimeout(timer); stops.forEach(stop => stop()); };
 }
 
 function graph(stage, pick) {
@@ -284,23 +319,29 @@ function graph(stage, pick) {
         for (let round = 0; round < (heat > 0.6 ? 3 : 1); round++) step();
         heat *= 0.985;
       }
-      const at = node => { const spot = [wide / 2 + panX + node.x * board.zoom, high / 2 + panY + node.y * board.zoom]; board.fly(node.note?.id || node.section, spot); return spot; };
+      const { shown } = board;
+      for (const node of nodes) { node.at = [wide / 2 + panX + node.x * board.zoom, high / 2 + panY + node.y * board.zoom]; node.light = node.note ? board.fly(node.note.id, node.at, node.tone) : (board.warp(node.at), shown); }
+      board.comets();
       pen.lineWidth = 1;
       const lit = board.hover?.id || chosen?.id;
-      for (const link of links) {
+      pen.globalAlpha = shown;
+      if (shown > 0.01) for (const link of links) {
         const strong = lit && (link.a.note?.id === lit || link.b.note?.id === lit);
         pen.strokeStyle = strong ? mix(tones.accent, 0.8) : mix(tones.line, matches ? 0.35 : link.soft ? 0.65 : 1);
-        pen.beginPath(); pen.moveTo(...at(link.a)); pen.lineTo(...at(link.b)); pen.stroke();
+        pen.beginPath(); pen.moveTo(...link.a.at); pen.lineTo(...link.b.at); pen.stroke();
       }
       for (const node of nodes) {
-        const [x, y] = at(node), hit = !matches || !node.note || matches.has(node.note.id), active = node.note && (chosen?.id === node.note.id || board.hover === node.note);
+        if (node.light < 0.01) continue;
+        pen.globalAlpha = node.light;
+        const [x, y] = node.at, hit = !matches || !node.note || matches.has(node.note.id), active = node.note && (chosen?.id === node.note.id || board.hover === node.note);
         const size = node.size * Math.sqrt(board.zoom) * (active ? 1.35 : 1);
         pen.fillStyle = mix(node.tone, hit ? 1 : 0.22);
         pen.beginPath(); pen.arc(x, y, size, 0, 7); pen.fill();
         if (active || matches && hit && node.note) { pen.strokeStyle = mix(tones.accent, 1); pen.lineWidth = 1.5; pen.beginPath(); pen.arc(x, y, size + 3.5, 0, 7); pen.stroke(); }
-        if (!node.note || board.zoom > 1.35 && hit || nodes.length < 40 && hit) { pen.fillStyle = mix(node.note ? tones.soft : tones.text, hit ? 0.95 : 0.3); pen.font = `${node.note ? "11px" : "600 12.5px"} ${colour("sans") || "sans-serif"}`; pen.textAlign = "center"; const text = node.note ? node.note.title : node.section; pen.fillText(text.length > 28 ? `${text.slice(0, 27)}…` : text, x, y + size + 13); }
+        if (!node.note || board.zoom > 1.35 && hit || nodes.length < 40 && hit) { pen.globalAlpha = Math.min(node.light, board.named); pen.fillStyle = mix(node.note ? tones.soft : tones.text, hit ? 0.95 : 0.3); pen.font = `${node.note ? "11px" : "600 12.5px"} ${colour("sans") || "sans-serif"}`; pen.textAlign = "center"; const text = node.note ? node.note.title : node.section; pen.fillText(text.length > 28 ? `${text.slice(0, 27)}…` : text, x, y + size + 13); }
         if (node.note && hit) board.spots.push({ x, y, r: size, note: node.note });
       }
+      pen.globalAlpha = 1;
     },
   });
   function step() {

@@ -18,12 +18,13 @@ export function nebula(stage, pick, name) {
         const c = y * over[0] - b * over[1], depth = y * over[1] + b * over[0], scale = 2.9 / Math.max(0.5, 2.9 + depth);
         return [middleX + a * unit * scale, middleY + c * unit * scale, depth, scale];
       };
+      const { shown, named } = board, seen = shown > 0.01;
       const shine = dark ? "lighter" : "source-over";
 
-      for (const grain of dust) {
-        const [x, y, depth] = look(Math.cos(grain.side) * grain.far, grain.high, Math.sin(grain.side) * grain.far);
+      if (seen) for (const grain of dust) {
+        const [x, y, depth] = board.warp(look(Math.cos(grain.side) * grain.far, grain.high, Math.sin(grain.side) * grain.far));
         if (depth < -2.2) continue;
-        pen.fillStyle = mix(tones.faint, 0.15 + grain.size * 0.45 * (0.75 + 0.25 * Math.sin(time * 0.8 + grain.size * 50)));
+        pen.fillStyle = mix(tones.faint, shown * (0.15 + grain.size * 0.45 * (0.75 + 0.25 * Math.sin(time * 0.8 + grain.size * 50))));
         pen.fillRect(x, y, 0.6 + grain.size, 0.6 + grain.size);
       }
 
@@ -36,29 +37,31 @@ export function nebula(stage, pick, name) {
           const x = Math.cos(angle) * far, z = Math.sin(angle) * far, y = lift + z * ring.lean[1], flat = z * ring.lean[0];
           return look(x * ring.node[0] - flat * ring.node[1], y, x * ring.node[1] + flat * ring.node[0]);
         };
-        for (const puff of ring.gas) {
-          const [x, y, , scale] = at(puff.angle + turning * 0.6, ring.orbit + puff.off, puff.lift), size = puff.size * unit * scale;
-          pen.globalAlpha = calm * (0.75 + 0.25 * Math.sin(time * 0.4 + puff.angle * 3));
+        if (seen) for (const puff of ring.gas) {
+          const [x, y, , scale] = board.warp(at(puff.angle + turning * 0.6, ring.orbit + puff.off, puff.lift)), size = puff.size * unit * scale;
+          pen.globalAlpha = shown * calm * (0.75 + 0.25 * Math.sin(time * 0.4 + puff.angle * 3));
           pen.drawImage(ring.cloud, x - size, y - size * 0.8, size * 2, size * 1.6);
         }
-        pen.globalAlpha = calm;
+        pen.globalAlpha = calm * shown;
         pen.lineWidth = 1;
-        for (let part = 0; part < 60; part++) {
-          const one = at(part / 60 * 6.2832, ring.orbit, 0), two = at((part + 1) / 60 * 6.2832, ring.orbit, 0);
+        const round = seen ? Array.from({ length: 61 }, (_, part) => board.warp(at(part / 60 * 6.2832, ring.orbit, 0))) : [];
+        for (let part = 0; part < round.length - 1; part++) {
+          const one = round[part], two = round[part + 1];
           pen.strokeStyle = mix(ring.tone, 0.1 + 0.2 * Math.max(0, Math.min(1, (0.9 - one[2]) / 1.8)));
           pen.beginPath(); pen.moveTo(one[0], one[1]); pen.lineTo(two[0], two[1]); pen.stroke();
         }
-        for (const star of ring.stars) { const spot = at(star.angle + turning, ring.orbit + star.off, star.lift); spots.set(star.note.id, { star, ring, calm: calm * board.fly(star.note.id, spot), at: spot }); }
+        for (const star of ring.stars) { const spot = at(star.angle + turning, ring.orbit + star.off, star.lift); spots.set(star.note.id, { star, ring, calm: calm * board.fly(star.note.id, spot, ring.tone), at: spot }); }
         const all = [0, 1, 2, 3, 4, 5, 6, 7].map(step => at(ring.sign + step * 0.785, ring.orbit, 0)).sort((one, two) => one[1] - two[1]);
         names.push({ ring, calm, spot: all[0] });
       }
       pen.globalAlpha = 1;
+      board.comets();
 
       const lit = typeof board.hover === "object" && board.hover?.id || chosen?.id;
-      for (const link of links) {
+      if (seen) for (const link of links) {
         const one = spots.get(link.one), two = spots.get(link.two);
         if (!one || !two) continue;
-        const strong = lit && (link.one === lit || link.two === lit), calm = Math.min(one.calm, two.calm) * (matches && !(matches.has(link.one) && matches.has(link.two)) ? 0.25 : 1);
+        const strong = lit && (link.one === lit || link.two === lit), calm = shown * Math.min(one.calm, two.calm) * (matches && !(matches.has(link.one) && matches.has(link.two)) ? 0.25 : 1);
         const bendX = (one.at[0] + two.at[0]) / 2 * 0.72 + middleX * 0.28, bendY = (one.at[1] + two.at[1]) / 2 * 0.72 + middleY * 0.28;
         pen.strokeStyle = strong ? mix(tones.accent, 0.75) : mix(tones.soft, 0.2 * calm);
         pen.lineWidth = strong ? 1.4 : 0.8;
@@ -74,8 +77,9 @@ export function nebula(stage, pick, name) {
       const title = [];
       for (const { star, ring, calm, at } of order) {
         if (!sun && at[2] < 0) { heart(); sun = true; }
+        if (calm < 0.01) continue;
         const hit = !matches || matches.has(star.note.id), active = chosen?.id === star.note.id, hovered = board.hover === star.note;
-        const size = star.size * at[3] * Math.sqrt(unit / 300) * (active || hovered ? 1.5 : 1) * (1 + 0.08 * Math.sin(time * 1.8 + star.angle * 9)) * 5;
+        const size = star.size * at[3] * board.thin * Math.sqrt(unit / 300) * (active || hovered ? 1.5 : 1) * (1 + 0.08 * Math.sin(time * 1.8 + star.angle * 9)) * 5;
         pen.globalAlpha = (hit ? Math.max(0.35, Math.min(1, 1.05 - at[2] * 0.42)) : 0.16) * calm;
         pen.drawImage(ring.glow, at[0] - size, at[1] - size, size * 2, size * 2);
         if (active || matches && hit) { pen.globalAlpha = 1; pen.strokeStyle = mix(tones.accent, 0.9); pen.lineWidth = 1.3; pen.beginPath(); pen.arc(at[0], at[1], size * 0.42 + 4, 0, 7); pen.stroke(); }
@@ -88,7 +92,8 @@ export function nebula(stage, pick, name) {
 
       const sans = colour("sans") || "sans-serif", taken = [];
       pen.textAlign = "center";
-      for (const { ring, calm, spot } of names.sort((one, two) => one.spot[2] - two.spot[2])) {
+      if (named > 0.05) for (const { ring, calm: level, spot } of names.sort((one, two) => one.spot[2] - two.spot[2])) {
+        const calm = level * named;
         const bright = board.hover === ring.section || ring.section === focus;
         pen.font = `500 12px ${sans}`;
         const text = `${ring.section}  ${ring.stars.length}`, half = pen.measureText(text).width / 2 + 6;
@@ -106,8 +111,9 @@ export function nebula(stage, pick, name) {
       for (const { text, x, y } of title.slice(0, 40)) { pen.fillStyle = mix(tones.soft, 0.95); pen.fillText(text.length > 28 ? `${text.slice(0, 27)}…` : text, x, y); }
 
       function heart() {
-        const size = Math.sqrt(unit / 300) * 26, beat = 1 + 0.03 * Math.sin(time * 1.3);
-        pen.globalAlpha = 1;
+        if (!seen) return;
+        const size = Math.sqrt(unit / 300) * 26 * (0.2 + 0.8 * shown), beat = 1 + 0.03 * Math.sin(time * 1.3);
+        pen.globalAlpha = shown;
         const wideGlow = size * 5.2 * beat;
         pen.drawImage(halo, middleX - wideGlow, middleY - wideGlow, wideGlow * 2, wideGlow * 2);
         for (let layer = 0; layer < 3; layer++) {
@@ -129,7 +135,7 @@ export function nebula(stage, pick, name) {
         pen.beginPath(); pen.arc(middleX, middleY, size, 0, 7); pen.fill();
         pen.fillStyle = dark ? "#1a1a1b" : "#fff";
         pen.textAlign = "center";
-        pen.font = `600 ${Math.max(10, Math.round(size * 0.44))}px ${colour("sans") || "sans-serif"}`;
+        pen.font = `600 ${Math.max(shown < 1 ? 1 : 10, Math.round(size * 0.44))}px ${colour("sans") || "sans-serif"}`;
         pen.fillText(name().slice(0, 9), middleX, middleY + size * 0.15);
         pen.globalCompositeOperation = shine;
       }

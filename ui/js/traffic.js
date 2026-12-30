@@ -67,13 +67,15 @@ function drive(town, block, name, pitch) {
   };
 }
 
-export function fleet(blocks, pitch, total) {
-  const town = streets(blocks), cars = [];
+function* fleet(blocks, pitch, total, cars) {
+  const town = streets(blocks);
   for (let place = 0; place < total * 14 && cars.length < total; place++) {
     const kind = CARS[cars.length % CARS.length], long = REACH[kind] - 0.016, discs = long > 0.035 ? [-long, 0, long] : [-long, long], name = `car${place}`, way = drive(town, blocks[place % blocks.length], name, pitch);
+    yield;
     if (!way) continue;
     const track = Array.from({ length: TICKS }, (_, tick) => { const at = way(tick * LOOP / TICKS); return [at.x, at.z, ...discs.flatMap(disc => [at.x + at.dx * disc, at.z + at.dz * disc])]; }), first = Math.floor(hash(name) * TICKS);
     for (let tries = 0; tries < 40; tries++) {
+      if (tries) yield;
       const late = (first + tries * TICKS / 40) % TICKS;
       const free = cars.every(other => {
         for (let tick = 0; tick < TICKS; tick++) {
@@ -84,11 +86,10 @@ export function fleet(blocks, pitch, total) {
         return true;
       });
       if (!free) continue;
-      cars.push({ kind, track, late, at: time => way(time + late * LOOP / TICKS), paint: PAINT[cars.length % PAINT.length], beat: hash(name) });
+      cars.push({ kind, track, late, at: time => way(time + late * LOOP / TICKS), paint: PAINT[cars.length % PAINT.length], beat: hash(name), born: null });
       break;
     }
   }
-  return cars;
 }
 
 export function crowd(blocks, pitch) {
@@ -107,14 +108,15 @@ let town = { key: "" };
 export function traffic(cells, pitch, radius, tall) {
   if (!cells.length) return null;
   const [ox, , oz] = cells[0], blocks = cells.map(([x, , z]) => [Math.round((x - ox) / pitch), Math.round((z - oz) / pitch)]), count = (each, least, most) => Math.max(least, Math.min(most, Math.round(cells.length * each)));
-  if (town.key !== String(blocks)) town = { key: String(blocks), cars: fleet(blocks, pitch, count(0.75, 2, 24)), walkers: crowd(blocks, pitch) };
-  const { cars, walkers } = town, planes = count(0.12, 1, 4), reach = radius * 1.5 + 1, home = at => ({ ...at, x: at.x + ox, z: at.z + oz });
+  if (town.key !== String(blocks)) { const cars = []; town = { key: String(blocks), cars, build: fleet(blocks, pitch, count(0.75, 2, 24), cars), walkers: crowd(blocks, pitch) }; }
+  const here = town, { cars, walkers } = here, planes = count(0.12, 1, 4), reach = radius * 1.5 + 1, home = at => ({ ...at, x: at.x + ox, z: at.z + oz });
 
   return (board, look, { time, unit }, light) => {
     const { pen, tones } = board, dark = tones.panel[0] < 128, ink = dark ? blend(tones.soft, tones.text, 0.4) : tones.text, tint = (name, part) => blend(ink, tones[name], part), draw = sheet(pen, light, Math.max(0.55, Math.sqrt(unit / 300) * 0.78));
     Object.assign(draw, dark ? { warm: [255, 232, 184], red: [255, 104, 88], green: [124, 232, 160], amber: [255, 184, 82], cool: [170, 214, 255], white: [255, 255, 255] } : { warm: [205, 132, 12], red: [206, 44, 34], green: [28, 140, 78], amber: [222, 118, 0], cool: [40, 110, 190], white: tones.text });
     const away = ([x, y]) => x < -80 || y < -80 || x > board.wide + 80 || y > board.high + 80, depth = ([, , near]) => Math.round((0.8 + 0.2 * Math.max(-1, Math.min(1, near / radius))) * 10) / 10;
     pen.lineCap = "round"; pen.lineJoin = "round";
+    for (const start = performance.now(); here.build && (board.still || performance.now() - start < 4);) if (here.build.next().done) here.build = null;
 
     for (const { kind, way, out, start, beat, place } of walkers) {
       const slow = time * 0.33 + beat * 40, still = kind === "talk", gone = start * way.long + (still ? 0 : 0.03 * (time + 2.76 * Math.sin(slow))), at = home(way.at(gone, 0.014)), beside = side => seat(look, { ...at, x: at.x - at.dz * side, z: at.z + at.dx * side }, 0.001, null), spot = beside(TWO.includes(kind) ? -out * (kind === "pair" ? 0.0077 : 0.005) : 0);
@@ -136,10 +138,12 @@ export function traffic(cells, pitch, radius, tall) {
       } else person(draw, spot, px, { ...base, tone, cycle, wear: kind === "alone" ? ALONE[place % ALONE.length] : kind });
     }
 
-    for (const { kind, at, paint, beat } of cars) {
+    for (const one of cars) {
+      const { kind, at, paint, beat } = one, seen = board.still ? 1 : soft((time - (one.born ??= time)) / 1.2);
+      if (seen < 0.05) continue;
       const now = at(time), spot = seat(look, home(now), 0.001, 0.016);
       if (away(spot.from)) continue;
-      car(draw, spot, unit * spot.from[3], { kind, tone: tint(paint, 0.42), strong: (unit < 420 ? 0.7 : 0.8) * depth(spot.from), gone: now.gone, brake: now.brake, turn: now.turn, time: time + beat, beat });
+      car(draw, spot, unit * spot.from[3], { kind, tone: tint(paint, 0.42), strong: (unit < 420 ? 0.7 : 0.8) * depth(spot.from) * seen, gone: now.gone, brake: now.brake, turn: now.turn, time: time + beat, beat });
     }
 
     for (let place = 0; place < planes; place++) {

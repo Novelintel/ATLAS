@@ -2,6 +2,7 @@ import { mix, soft, board, hash, related, stars, cloud, night, blend, pill, tags
 
 const LIMIT = 300, STEPS = 8;
 const gap = (one, two) => Math.hypot(one[0] - two[0], one[1] - two[1], one[2] - two[2]);
+export const apart = (one, two) => (one[0] - two[0]) ** 2 + (one[1] - two[1]) ** 2 + (one[2] - two[2]) ** 2;
 
 function groups(data) {
   return data.sections.map(section => ({ section, notes: data.notes.filter(note => note.section === section).slice(0, LIMIT) })).filter(group => group.notes.length);
@@ -32,7 +33,7 @@ export function spread(pool, count) {
     found.push(found.length < pool.length ? spot : spot.map((value, axis) => value + (hash(`${axis}${found.length}`) - 0.5) * 0.05));
     let best = -1;
     for (let place = 0; place < pool.length; place++) {
-      const way = gap(pool[place], spot);
+      const way = apart(pool[place], spot);
       if (way < far[place]) far[place] = way;
       if (far[place] > best) { best = far[place]; next = place; }
     }
@@ -82,7 +83,7 @@ export function grow(root, spots, balance = 0.35) {
 
 export function lights(stage, pick, kind, plan) {
   const dark = night(), looks = new Map(), levels = new Map(), rows = new Map();
-  let matches = null, chosen = null, focus = null, stamp = "", time = 0, seen = 0, near = 0, quiet = 1, links = [], scene = null, hits = new Set(), last = new Map(), pan = [0, 0], few = 1;
+  let matches = null, chosen = null, focus = null, stamp = "", time = 0, near = 0, quiet = 1, links = [], scene = null, hits = new Set(), last = new Map(), pan = [0, 0], few = 1;
   const level = section => section ? levels.get(section) ?? 1 : 1;
   const state = { get time() { return time; }, get focus() { return focus; }, get near() { return near; }, unit: 1 };
 
@@ -99,7 +100,6 @@ export function lights(stage, pick, kind, plan) {
       if (!scene) return;
       const { pen, tones, wide, high } = board, lit = board.hover?.id || chosen?.id;
       time += board.still ? 0 : past * (board.hover ? 0.25 : 1);
-      seen += board.still ? 9 : past;
       const ease = Math.min(1, past * 5);
       near += ((focus ? 1 : 0) - near) * ease;
       for (const { section } of scene.marks) {
@@ -110,19 +110,20 @@ export function lights(stage, pick, kind, plan) {
       quiet += ((matches || focus ? 0.45 : 1) - quiet) * ease;
       const eye = plan.view(board, state, past), unit = state.unit = eye.unit * (1 + near * (eye.close ?? plan.closer ?? 0.3)), turn = [Math.cos(eye.spin || 0), Math.sin(eye.spin || 0)], lean = [Math.cos(eye.tilt || 0), Math.sin(eye.tilt || 0)], far = eye.far || 4.6;
       const rotate = ([x, y, z]) => { const a = x * turn[0] + z * turn[1], b = z * turn[0] - x * turn[1]; return [a, y * lean[0] - b * lean[1], b * lean[0] + y * lean[1]]; };
-      const look = (spot, section) => { const [a, b, depth] = rotate(plan.move ? plan.move(spot, section, state) : spot), scale = far / Math.max(0.4, far - depth); return [eye.x + pan[0] + a * unit * scale, eye.y + pan[1] - b * unit * scale, depth, scale]; };
+      const project = (spot, section) => { const [a, b, depth] = rotate(plan.move ? plan.move(spot, section, state) : spot), scale = far / Math.max(0.4, far - depth); return [eye.x + pan[0] + a * unit * scale, eye.y + pan[1] - b * unit * scale, depth, scale]; };
+      const look = (spot, section) => board.warp(project(spot, section));
       const target = focus && scene.marks.find(mark => mark.section === focus), aim = target ? rotate(plan.move ? plan.move(target.spot, focus, state) : target.spot) : null;
       for (const axis of [0, 1]) { const want = aim ? (axis ? high * 0.46 - eye.y + aim[1] * unit : wide / 2 - eye.x - aim[0] * unit) * (plan.follow ?? 0.7) : 0; pan[axis] += (want - pan[axis]) * ease; }
-      const shine = dark ? "lighter" : "source-over", shown = soft((seen - 0.25) / 0.9), grain = Math.sqrt(unit / 300);
+      const shine = dark ? "lighter" : "source-over", shown = board.shown, named = board.named, seen = shown > 0.01, grain = Math.sqrt(unit / 300);
 
       pen.globalCompositeOperation = shine;
-      for (const { section, spot, reach } of scene.marks) {
+      if (seen) for (const { section, spot, reach } of scene.marks) {
         const [x, y, , scale] = look(spot, section), size = reach * unit * scale * 1.5;
         pen.globalAlpha = Math.min(1, level(section)) * shown;
         pen.drawImage(looks.get(section).mist, x - size, y - size, size * 2, size * 2);
       }
       pen.globalAlpha = 1;
-      for (const dot of scene.dots) {
+      if (seen) for (const dot of scene.dots) {
         let light = Math.min(0.85, dot.light * few) * level(dot.section) * shown;
         if (dot.face) light *= 0.1 + 0.9 * soft((rotate(plan.move ? plan.move(dot.face, dot.section, state, true) : dot.face)[2] + 0.28) / 0.4);
         const step = Math.min(STEPS, Math.round(light * STEPS));
@@ -134,12 +135,12 @@ export function lights(stage, pick, kind, plan) {
       }
 
       const places = new Map();
-      for (const { spot, section, note } of scene.stars) { const at = look(spot, section); at.push(board.fly(note.id, at)); places.set(note.id, at); }
+      for (const { spot, section, note } of scene.stars) { const at = project(spot, section); at.push(board.fly(note.id, at, looks.get(section).tone)); places.set(note.id, at); }
       last = places;
       const end = (item, section) => typeof item === "string" ? places.get(item) : look(item, section);
 
       const drawn = new Map();
-      for (const nerve of scene.nerves) {
+      if (seen) for (const nerve of scene.nerves) {
         const one = end(nerve.from, nerve.section), two = end(nerve.to, nerve.section);
         if (!one || !two) continue;
         const key = `${nerve.section || ""}|${nerve.light || 1}|${nerve.wide || 0.9}|${one[2] + two[2] > -0.3 ? 1 : 0.5}`;
@@ -157,9 +158,10 @@ export function lights(stage, pick, kind, plan) {
         pen.stroke(path);
       }
 
-      plan.live?.(board, look, state, shown * quiet);
+      if (seen) plan.live?.(board, look, state, shown * quiet);
+      board.comets();
 
-      for (const link of links) {
+      if (seen) for (const link of links) {
         const one = places.get(link.one), two = places.get(link.two);
         if (!one || !two) continue;
         const strong = lit && (link.one === lit || link.two === lit), calm = Math.min(1, level(link.home), level(link.away)) * (matches && !(matches.has(link.one) && matches.has(link.two)) ? 0.25 : 1) * shown;
@@ -173,18 +175,19 @@ export function lights(stage, pick, kind, plan) {
       }
 
       if (plan.area) for (const mark of scene.marks) board.spots.push({ ...plan.area(mark, look, unit), section: mark.section, area: true });
-      const text = [], named = matches && matches.size < 25, crowd = few > 1 ? 0.35 + few * 0.65 : (120 / scene.stars.length) ** 0.24;
+      const text = [], listed = matches && matches.size < 25, crowd = few > 1 ? 0.35 + few * 0.65 : (120 / scene.stars.length) ** 0.24;
       for (const star of [...scene.stars].sort((one, two) => places.get(one.note.id)[2] - places.get(two.note.id)[2])) {
         const at = places.get(star.note.id), { glow, mist } = looks.get(star.section), hit = !matches || matches.has(star.note.id), active = chosen?.id === star.note.id, on = board.hover?.id === star.note.id;
-        const size = star.size * at[3] * grain * crowd * (active || on ? 1.5 : 1) * (1 + 0.08 * Math.sin(time * 1.8 + star.phase)), calm = Math.min(1, level(star.section)) * at[4];
+        const size = star.size * at[3] * board.thin * grain * crowd * (active || on ? 1.5 : 1) * (1 + 0.08 * Math.sin(time * 1.8 + star.phase)), calm = Math.min(1, level(star.section)) * at[4];
+        if (calm < 0.01) continue;
         pen.globalAlpha = (hit ? Math.max(0.42, Math.min(1, 0.86 + at[2] * 0.4)) : 0.14) * calm;
         if (hit && star.fresh > 0.05) { pen.globalAlpha *= star.fresh; const halo = size * 2.4; pen.drawImage(mist, at[0] - halo, at[1] - halo, halo * 2, halo * 2); pen.globalAlpha = Math.min(1, (0.9 + at[2] * 0.3) * calm); }
         pen.drawImage(glow, at[0] - size, at[1] - size, size * 2, size * 2);
         if (active || matches && hit) { pen.globalAlpha = 1; pen.strokeStyle = mix(tones.accent, 0.9); pen.lineWidth = 1.3; pen.beginPath(); pen.arc(at[0], at[1], size * 0.4 + 4, 0, 7); pen.stroke(); }
         if (hit && calm > 0.5) board.spots.push({ x: at[0], y: at[1], r: Math.max(3, size * 0.26), note: star.note });
-        if (hit && calm > 0.5 && (active || named || focus === star.section && near > 0.5 && scene.count.get(focus) < 30)) text.push({ text: star.note.title, x: at[0] + size * 0.4 + 7, left: at[0] - size * 0.4 - 7, y: at[1] + 4 });
+        if (hit && calm > 0.5 && (active || listed || focus === star.section && near > 0.5 && scene.count.get(focus) < 30)) text.push({ text: star.note.title, x: at[0] + size * 0.4 + 7, left: at[0] - size * 0.4 - 7, y: at[1] + 4 });
       }
-      for (const bead of scene.beads || []) {
+      if (seen) for (const bead of scene.beads || []) {
         const [x, y, , scale] = look(bead.spot), hit = !matches || matches.has(bead.note.id), on = lit === bead.note.id, size = bead.size * scale * grain * few * (on ? 1.8 : 1);
         pen.globalAlpha = (hit ? 0.95 : 0.14) * Math.min(1, level(bead.section)) * shown;
         pen.drawImage(looks.get(bead.section).glow, x - size, y - size, size * 2, size * 2);
@@ -193,11 +196,11 @@ export function lights(stage, pick, kind, plan) {
       pen.globalAlpha = 1;
       pen.globalCompositeOperation = "source-over";
 
-      if (shown > 0.05) {
-        const names = scene.marks.map(mark => { const [x, y] = plan.label ? plan.label(mark, look, unit) : look(mark.sign || mark.spot, mark.section); return { x, y, section: mark.section, text: `${mark.section}  ${scene.count.get(mark.section)}`, tone: looks.get(mark.section).tone, calm: Math.max(0.35, Math.min(1, level(mark.section))) * shown, bright: board.hover === mark.section || focus === mark.section }; });
+      if (named > 0.05) {
+        const names = scene.marks.map(mark => { const [x, y] = plan.label ? plan.label(mark, look, unit) : look(mark.sign || mark.spot, mark.section); return { x, y, section: mark.section, text: `${mark.section}  ${scene.count.get(mark.section)}`, tone: looks.get(mark.section).tone, calm: Math.max(0.35, Math.min(1, level(mark.section))) * named, bright: board.hover === mark.section || focus === mark.section }; });
         plan.sides || eye.sides ? signs(board, names, eye, unit, ease) : tags(board, names);
       }
-      titles(board, text);
+      if (named > 0.5) titles(board, text);
     },
   });
   self.tilt = plan.tilt ?? 0;
@@ -242,7 +245,7 @@ export function lights(stage, pick, kind, plan) {
       scene.count = new Map(parts.map(part => [part.section, data.notes.filter(entry => entry.section === part.section).length]));
       for (const star of scene.stars) Object.assign(star, { phase: hash(star.note.id) * 6.283, fresh: Math.max(0, 1 - (now - star.note.updated) / 604800), size: (star.size || 1) * (10.5 + Math.min(7.5, Math.sqrt(star.note.body.length) / 5)) });
       if (focus && !scene.count.has(focus)) focus = null;
-      const shown = scene.stars.map(star => star.note).slice(0, 199), where = new Map(scene.stars.map(star => [star.note.id, star.section]));
+      const where = new Map(scene.stars.map(star => [star.note.id, star.section])), shown = data.notes.filter(entry => where.has(entry.id)).slice(0, 199);
       const busy = new Map(), free = place => (busy.get(place) || 0) < 4, take = place => busy.set(place, (busy.get(place) || 0) + 1);
       links = related(shown).filter(([one, two]) => free(one) && free(two) && (take(one), take(two), true)).slice(0, 220).map(([one, two]) => ({ one: shown[one].id, two: shown[two].id, home: where.get(shown[one].id), away: where.get(shown[two].id), start: hash(shown[one].id + shown[two].id), speed: 0.05 + hash(shown[two].id) * 0.06 }));
     }
