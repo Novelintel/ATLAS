@@ -29,7 +29,7 @@ You choose the model, and you decide what each bot may do. The rest is yours to 
 
 <p align="center">
 <img src="docs/atlas-document.png" width="49%" alt="A PDF with a table and a chart, made by a bot">
-<img src="docs/atlas-brain.png" width="49%" alt="The Second Brain, shown as a human brain">
+<img src="docs/atlas-brain-1.10.0.png" width="49%" alt="The Second Brain, shown as a human brain">
 </p>
 
 ## Install
