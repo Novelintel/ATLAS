@@ -12,6 +12,7 @@ RUNTIME = DATA / "runtime"
 BOTS = DATA / "bots"
 SHARED_BRAIN = DATA / "shared-brain"
 CHAT_BRAINS = DATA / "chat-brains"
+GROUPS = DATA / "groups"
 MEDIA = DATA / "media"
 UPLOADS = DATA / "uploads"
 LOGS = DATA / "logs"
@@ -23,7 +24,7 @@ SKIP = {".git", "node_modules", "__pycache__", ".cache", ".venv", "venv", ".loca
 
 
 def prepare():
-    for folder in (DATA, MODELS, RUNTIME, BOTS, SHARED_BRAIN, CHAT_BRAINS, MEDIA, UPLOADS, LOGS, PLUGINS, BACKUPS, LABS, WORKSPACE):
+    for folder in (DATA, MODELS, RUNTIME, BOTS, SHARED_BRAIN, CHAT_BRAINS, GROUPS, MEDIA, UPLOADS, LOGS, PLUGINS, BACKUPS, LABS, WORKSPACE):
         folder.mkdir(parents=True, exist_ok=True)
     os.chmod(DATA, 0o700)
 

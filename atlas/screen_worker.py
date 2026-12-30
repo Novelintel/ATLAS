@@ -73,12 +73,13 @@ class Reader:
                 app = root.get_child_at_index(index)
                 if not app or app.get_name() in QUIET:
                     continue
+                process = app.get_process_id()
                 for place in range(app.get_child_count()):
                     window = app.get_child_at_index(place)
                     if window and not (window.get_name() or "").startswith("Desktop Icons") and (window.get_role_name() in ("frame", "window", "dialog", "alert", "file chooser") or window.get_role_name() == "filler" and window.get_name()):
                         states = window.get_state_set()
                         if states.contains(self.A.StateType.SHOWING) or states.contains(self.A.StateType.VISIBLE):
-                            found.append({"app": app.get_name() or "", "title": window.get_name() or "", "active": states.contains(self.A.StateType.ACTIVE), "node": window})
+                            found.append({"app": app.get_name() or "", "title": window.get_name() or "", "active": states.contains(self.A.StateType.ACTIVE), "node": window, "pid": process})
             except Exception:
                 continue
         return found

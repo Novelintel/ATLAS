@@ -1,11 +1,11 @@
 import re
 from pathlib import Path
 
-from .. import brain, skills
+from .. import brain, past, skills
 from ..paths import sensitive
 from ..permissions import require
 from ..store import store
-from . import choice, tool
+from . import choice, number, space, tool
 from .files import locate, short
 
 
@@ -63,6 +63,13 @@ def recall(run, query):
         text = "\n\n".join(parts)
         return {"text": text + "\n\nPictures shown in this order: " + ", ".join(title for title, _ in images), "images": [path for _, path in images]} if images else text
     return "Nothing found. Notes you have: " + ", ".join(note["title"] for layer in run.brain.layers() for note in layer.notes()[:60])
+
+
+@tool("read_chats", "Read what was written in earlier chats, word for word: your other chats with your user, and everything that was written in your groups. Use it when they refer to something from an earlier chat and neither this chat nor your notes tell you enough. Without anything you get the list of chats.", {
+    "query?": "A few words to search for", "chat?": "Title or id of one chat, to read it", "day?": "Only from this day: today, yesterday, a weekday or a date like 2026-01-31", "skip?": number("Leave out this many of the newest messages to read older ones", 0),
+}, None, lambda a: "looking through earlier chats")
+def read_chats(run, query="", chat="", day="", skip=0):
+    return past.read(run, query, chat, day, skip, space(run, 5000, 16000, 0.3))
 
 
 @tool("forget", "Delete a note from your Second Brain.", {"title": "Exact title"}, None, lambda a: f"forgetting {a.get('title', '')}")

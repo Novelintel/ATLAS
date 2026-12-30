@@ -1,12 +1,14 @@
 import time
 
-from .. import routines, steps
+from .. import diary, routines, steps
+from ..briefing import briefing
 from ..bus import bus
 from ..channels import channels
 from ..events import KINDS
 from ..paths import sensitive
 from ..permissions import require
 from ..store import settings, store
+from ..voice import status
 from . import choice, number, tool
 from .files import locate, short
 
@@ -73,7 +75,7 @@ def schedule_routine(run, title, instructions, kind, time="", days=None, day=1, 
             raise ValueError("Weekdays only work with the kind weekly and a time. Use it, or leave days out and tell your user that this routine does not look at weekdays")
     plan = routines.clean({"kind": kind, "time": time, "days": days, "day": day, "minutes": minutes, "at": at, "event": event, "folder": folder, "name": name, "level": level})
     require(run, "routines", f"Add the routine '{title}'", f"{routines.describe(plan)}\n{instructions}")
-    item = routines.save(run.bot["id"], title, instructions, plan, channel=run.channel)
+    item = routines.save(run.bot["id"], title, instructions, plan, channel=run.channel, group=run.group or None)
     return f"The routine is saved in your profile: {item['text']}{', also on Saturday and Sunday' if plan['kind'] == 'daily' else ''}"
 
 
@@ -93,6 +95,21 @@ def manage_routines(run, action, title=""):
     return "Done"
 
 
+@tool("work_summary", "Read what you did on a certain day, from the daily summary in your Second Brain. Use it whenever your user asks what you did or wants a summary of your work, also for today.", {"day?": "today, yesterday, a weekday like monday, or a date like 2026-01-31"}, None, lambda a: f"looking up the work of {a.get('day') or 'today'}")
+def work_summary(run, day="today"):
+    return diary.tell(run.brain, diary.which(day))
+
+
+@tool("daily_briefing", "Get everything you need to give your user the daily briefing. Use it as soon as they ask for it.", {"aloud?": {"type": "boolean", "description": "true only if your user wants to hear it, for example if they say read it to me or tell me by voice"}}, None, lambda a: "preparing the daily briefing", lambda run: briefing.mine(run))
+def daily_briefing(run, aloud=False):
+    speaking = aloud and run.kind != "call" and not run.channel and status()["ready"]
+    run.aloud = bool(speaking)
+    team = store.get("teams", run.group) if run.group else None
+    first = not run.round or len(run.round.runs) < 2
+    more = "\n\n[They want to hear it here in the messaging app: send the briefing with send_voice_message]" if aloud and run.channel and status()["ready"] else "\n\n[It cannot be read aloud, because the voices are not downloaded yet. Your user can do that under Settings, Voice]" if aloud and not status()["ready"] else ""
+    return briefing.facts(run.bot, run.brain, team, speaking or run.kind == "call", first) + more
+
+
 @tool("message_user", "Send your user a message or file over one of your messaging apps, for example when a job is done.", {"channel": "Name or id of the messaging app", "text": "Message", "file?": "Path of a file to send"}, "messages", lambda a: f"writing to you on {a.get('channel', 'a messaging app')}", lambda run: bool((store.get("bots", run.bot["id"]) or {}).get("channels")))
 def message_user(run, channel, text, file=""):
     bot = store.get("bots", run.bot["id"])
@@ -108,6 +125,28 @@ def message_user(run, channel, text, file=""):
     link.deliver(text, [str(target)] if target else [])
     run.told = run.told or link.item["id"] == run.channel
     return f"Sent on {link.item['name']}"
+
+
+@tool("send_voice_message", "Send a voice message that you speak in your own voice. Use it only if your user asks for a voice message. Without a channel it goes to where you are talking with them right now.", {"text": "What you say, the way people talk, without lists, links and markdown", "channel?": "Name or id of the messaging app, if it should go to another place"}, None, lambda a: "recording a voice message", lambda run: run.kind != "call")
+def send_voice_message(run, text, channel=""):
+    from ..voice import voice
+    if not status()["ready"]:
+        raise ValueError("The voices are not downloaded yet. Your user can do that under Settings, Voice. Write the text instead and tell them")
+    bot = store.get("bots", run.bot["id"])
+    elsewhere = channel and channel.strip().lower() not in ("atlas", "chat", "this chat", "here")
+    link = channels.find(bot, channel) if elsewhere else channels.items.get(run.channel)
+    if elsewhere and not link:
+        raise ValueError("Unknown messaging app. Yours: " + (", ".join(item["name"] for item in bot.get("channels", [])) or "none. Leave channel empty to send it here"))
+    end = "Do not write the same words again. Finish with one very short sentence"
+    if link:
+        require(run, "messages", f"Send a voice message on {link.item['name']}", text)
+        link.speak(text)
+        here = link.item["id"] == run.channel
+        run.told, run.voiced = run.told or here, run.voiced or here
+        return f"The voice message is sent on {link.item['name']}. {end}"
+    path = voice.record(text, bot.get("voice") or settings.get("voice"), float(bot.get("voice_speed") or 1))
+    run.voiced = True
+    return {"text": f"The voice message is in the chat. {end}", "files": [str(path)]}
 
 
 @tool("call_user", "Call your user and talk with them live. Without a channel it rings in ATLAS on this computer. With a chat website it starts a real voice call there. On Discord it invites them into a voice channel and talks there. In other messaging apps it sends a voice message.", {"reason": "The first sentences you say when they pick up", "channel?": "Name or id of the messaging app"}, "messages", lambda a: "calling you", lambda run: run.kind != "call")

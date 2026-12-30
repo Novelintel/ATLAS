@@ -11,6 +11,7 @@ from .log import log
 
 SCHEMA = """
 create table if not exists bots(id text primary key, name text, position integer, created real, data text);
+create table if not exists teams(id text primary key, name text, created real, data text);
 create table if not exists chats(id text primary key, bot_id text, title text, archived integer default 0, created real, updated real, data text);
 create table if not exists messages(id text primary key, chat_id text, seq integer, role text, created real, data text);
 create index if not exists messages_chat on messages(chat_id, seq);
@@ -26,6 +27,7 @@ create table if not exists usage(day text, kind text, name text, amount real, pr
 
 COLUMNS = {
     "bots": ("name", "position", "created"),
+    "teams": ("name", "created"),
     "chats": ("bot_id", "title", "archived", "created", "updated"),
     "messages": ("chat_id", "seq", "role", "created"),
     "tasks": ("bot_id", "chat_id", "state", "created", "updated"),

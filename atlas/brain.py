@@ -19,6 +19,8 @@ from .store import new_id, settings, store
 
 PERSONAL = ("About me", "About you", "Skills", "Knowledge", "Lessons", "Tasks", "Progress", "Logs", "Pictures")
 SHARED = ("Skills", "Tips", "Lessons", "Knowledge")
+TEAM = PERSONAL[1:]
+UNSIGNED = ("About you", "Skills", "Tips", "Lessons", "Logs")
 STOP = set("the a an and or of to in on at is are was were be been it this that for with as by from i you he she we they my your me do does did have has had not no so if then than can will just what when where who how about into out up down over".split())
 
 
@@ -93,7 +95,7 @@ class Brain:
     lock = threading.RLock()
 
     def __init__(self, key, folder, sections=PERSONAL, name=""):
-        self.key, self.folder, self.sections, self.name, self.side = key, Path(folder), sections, name, None
+        self.key, self.folder, self.sections, self.name, self.sides, self.bot = key, Path(folder), sections, name, [], None
 
     def prepare(self):
         self.folder.mkdir(parents=True, exist_ok=True)
@@ -330,7 +332,38 @@ class Brain:
         return len(prepared)
 
     def layers(self):
-        return [self] + ([self.side] if self.side else [])
+        return [self] + self.sides
+
+
+class TeamBrain(Brain):
+    def __init__(self, team, bot=None):
+        super().__init__(f"group:{team['id']}", paths.inside(paths.GROUPS, paths.safe_name(team["id"])), TEAM, team["name"])
+        self.bot = bot
+
+    def section(self, name, new=False):
+        return "About me" if self.bot and str(name).lower() == "about me" else super().section(name, new)
+
+    def signed(self, title):
+        sign = f"{self.bot['name']}: "
+        return title if title.lower().startswith(sign.lower()) else sign + title
+
+    def find(self, title, section=None):
+        if section == "About me" and self.bot:
+            return of_bot(self.bot["id"]).find(title, section)
+        return super().find(title, section) or (super().find(self.signed(title), section) if self.bot else None)
+
+    def save(self, section, title, body, note_id=None, by="", **more):
+        section = self.section(section, more.get("new"))
+        if self.bot and section == "About me":
+            return of_bot(self.bot["id"]).save(section, title, body, by=by, **more)
+        if self.bot and section not in UNSIGNED:
+            title = " ".join(str(title).split())
+            kept = (self.get(note_id) if note_id else None) or self.find(title, section)
+            title = title if kept and kept["title"] == title else kept["title"] if kept and kept["title"] == self.signed(title) else self.signed(title)
+        return super().save(section, title, body, note_id, by, **{**({"writer": self.bot["id"]} if self.bot else {}), **more})
+
+    def log(self, line):
+        super().log(self.signed(line) if self.bot else line)
 
 
 def read_pack(data, files=False):
@@ -403,18 +436,32 @@ def of_bot(bot_id):
     return Brain(f"bot:{bot_id}", paths.inside(paths.BOTS, paths.safe_name(bot_id), "brain"), PERSONAL, bot["name"] if bot else "Bot").prepare()
 
 
-def of_chat(chat):
+def of_team(team, bot=None):
+    home = TeamBrain(team, bot).prepare()
+    home.sides = [of_bot(bot["id"])] if bot else []
+    return home
+
+
+def home_of(chat, bot_id=None):
+    team, bot = store.get("teams", chat.get("group") or ""), store.get("bots", bot_id or chat["bot_id"])
+    if team:
+        return of_team(team, bot)
+    home = of_bot(bot_id or chat["bot_id"])
+    home.sides = [of_team(team) for team in store.all("teams") if bot and bot["id"] in team["members"]]
+    return home
+
+
+def of_chat(chat, bot_id=None):
     if not chat.get("memory", True):
         return own_of(chat).prepare()
-    home = of_bot(chat["bot_id"])
-    own = own_of(chat)
+    home, own = home_of(chat, bot_id), own_of(chat)
     if own.folder.is_dir():
-        home.side = own
+        home.sides.insert(0, own)
     return home
 
 
 def own_of(chat):
-    bot = store.get("bots", chat["bot_id"])
+    bot = store.get("bots", chat["bot_id"]) or store.get("teams", chat["bot_id"])
     root = chat.get("brain_id") or chat["id"]
     return Brain(f"chat:{root}", paths.inside(paths.CHAT_BRAINS, paths.safe_name(root)), PERSONAL, bot["name"] if bot else "Bot")
 
@@ -430,7 +477,7 @@ def separate(bot_id):
 
 
 def join(chat):
-    own, home = own_of(chat), of_bot(chat["bot_id"])
+    own, home = own_of(chat), home_of({**chat, "memory": True})
     notes = own.notes()
     if not notes:
         return 0
@@ -457,6 +504,8 @@ def open_brain(key):
         chat = store.get("chats", identity)
         if chat:
             return of_chat({**chat, "memory": False})
+    if kind == "group" and store.get("teams", identity):
+        return of_team(store.get("teams", identity))
     if kind == "lab":
         from .lab import lab
         return lab.brain(identity)
@@ -508,11 +557,11 @@ def share(section, title, body, who=""):
     return shared().save(section, title, body, writer=who)
 
 
-def recall_relevant(home, query, budget=4500, who=""):
+def recall_relevant(home, query, budget=4500, who="", common=True):
     parts, used, read = [], 0, {}
     own = sorted(((layer, note) for layer in home.layers() for note in layer.search(query, 5, [name for name in layer.all_sections() if name not in ("About me", "About you", "Logs")])), key=lambda item: -item[1]["score"])[:5]
-    common = shared()
-    for source, layer, note, cap in [("", layer, note, 1300) for layer, note in own] + [("Shared ", common, note, 800) for note in common.search(query, 2)]:
+    everyone = shared()
+    for source, layer, note, cap in [("", layer, note, 1300) for layer, note in own] + [("Shared ", everyone, note, 800) for note in (everyone.search(query, 2) if common else ())]:
         if note["score"] < 0.6:
             continue
         text = "It may fit. If so, read it with use_skill before you start" if note["section"] == "Skills" else note["body"][:cap] + (" […]" if len(note["body"]) > cap else "")
@@ -532,7 +581,7 @@ def lately(home, count=14, days=3):
     lines = []
     for layer in home.layers():
         for note in layer.notes():
-            if note["section"] == "Logs" and note["title"] >= first:
+            if note["section"] == "Logs" and re.fullmatch(r"\d{4}-\d\d-\d\d", note["title"]) and note["title"] >= first:
                 lines += [f"{note['title']} {line[2:]}" for line in note["body"].splitlines() if line.startswith("- ") and "Problem while" not in line]
     return "\n".join(line[:190] for line in sorted(set(lines))[-count:])
 
@@ -562,7 +611,7 @@ def daily_backup():
     if settings.get("last_backup") == today:
         return
     try:
-        for brain in [shared()] + [of_bot(bot["id"]) for bot in store.all("bots")]:
+        for brain in [shared()] + [of_bot(bot["id"]) for bot in store.all("bots")] + [of_team(team) for team in store.all("teams")]:
             if brain.notes():
                 backup(brain)
         store.backup()

@@ -529,6 +529,8 @@ class Calls:
 
     def start(self, chat_id, opening="", device=None, on_end=None, place="ATLAS", lead=None, rest=0, quiet=0, hold=False):
         voice.check()
+        if (store.get("chats", chat_id) or {}).get("kind") == "group":
+            raise VoiceError("A group cannot be called. Call one of its bots in its own chat")
         with self.lock:
             if self.current and self.current.live:
                 raise VoiceError("There is already a call")

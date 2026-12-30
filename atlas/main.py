@@ -11,6 +11,7 @@ import time
 from . import APP_ID, NAME, VERSION, brain, hub, mcp, network, paths, plugins, routines, system, tools
 from .app_calls import pickup
 from .app_chats import chats
+from .briefing import briefing
 from .browser import browsers
 from .bus import bus
 from .call import calls, lines
@@ -106,7 +107,7 @@ def beat():
     last_minute, last_hour = time.time(), 0
     warmed = False
     while not ended.is_set():
-        for work in (network.tick, engine.tick, voice.tick, tasks.tick, wake.tick, routines.tick, events.tick, mcp.servers.tick, teacher.tick, lines.tick, pickup.tick, library.tick):
+        for work in (network.tick, engine.tick, voice.tick, tasks.tick, wake.tick, routines.tick, events.tick, mcp.servers.tick, teacher.tick, lines.tick, pickup.tick, library.tick, briefing.tick):
             try:
                 work()
             except Exception:

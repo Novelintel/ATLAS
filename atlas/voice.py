@@ -440,6 +440,14 @@ def decode(path, rate=16000):
     return result.stdout
 
 
+def shape(path, most=256):
+    audio = decode(path)
+    seconds = len(audio) / 32000
+    count = max(1, min(most, int(seconds * 10)))
+    size = max(2, len(audio) // count // 2 * 2)
+    return seconds, [round(loudness(audio[place * size:(place + 1) * size]) * 255) for place in range(count)]
+
+
 class Microphone:
     def __init__(self, target=None, chunk=512):
         self.size = chunk * 2

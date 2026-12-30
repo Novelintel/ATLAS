@@ -18,7 +18,7 @@ from .log import log, trace
 from .process import spawn
 from .screen_worker import matching
 from .store import new_id, settings
-from .wayland import Hands, drained, poured, suits
+from .wayland import Hands, drained, offer, poured, suits
 
 KEYS = {
     "enter": 0xFF0D, "return": 0xFF0D, "tab": 0xFF09, "escape": 0xFF1B, "esc": 0xFF1B, "backspace": 0xFF08, "delete": 0xFFFF, "space": 0x20, "up": 0xFF52, "down": 0xFF54, "left": 0xFF51, "right": 0xFF53,
@@ -175,22 +175,22 @@ class Portal:
             self.key(KEYS["shift"], down)
         time.sleep(0.35)
 
-    def paste(self, text):
+    def paste(self, what):
         if not self.clipboard:
             return False
-        served = []
+        served, kinds = [], offer(what)
 
         def wanted(connection, name, place, interface_name, signal, parameters):
             session, kind, serial = parameters.unpack()
             answer = self.bus.call_with_unix_fd_list_sync(self.NAME, self.PATH, "org.freedesktop.portal.Clipboard", "SelectionWrite", self.GLib.Variant("(ou)", (self.session, serial)), None, self.Gio.DBusCallFlags.NONE, 5000, None, None)
-            done = poured(answer[1].get(answer[0].unpack()[0]), text.encode())
+            done = poured(answer[1].get(answer[0].unpack()[0]), kinds.get(kind, b""))
             self.call("Clipboard", "SelectionWriteDone", "(oub)", (self.session, serial, done))
             served.append(time.time())
         self.context.push_thread_default()
         try:
             handle = self.bus.signal_subscribe(self.NAME, "org.freedesktop.portal.Clipboard", "SelectionTransfer", self.PATH, None, self.Gio.DBusSignalFlags.NONE, wanted)
             try:
-                self.call("Clipboard", "SetSelection", "(oa{sv})", (self.session, {"mime_types": self.GLib.Variant("as", ["text/plain;charset=utf-8", "text/plain", "UTF8_STRING"])}))
+                self.call("Clipboard", "SetSelection", "(oa{sv})", (self.session, {"mime_types": self.GLib.Variant("as", list(kinds))}))
                 time.sleep(0.12)
                 for symbol, down in ((KEYS["ctrl"], True), (ord("v"), True), (ord("v"), False), (KEYS["ctrl"], False)):
                     self.key(symbol, down)
@@ -406,11 +406,12 @@ class XServer:
     def ready(self, symbols):
         pass
 
-    def paste(self, text):
-        window, data, given = self.clip(), text.encode(), []
-        if len(data) > 200000:
+    def paste(self, what):
+        window, given = self.clip(), []
+        kinds = {self.atom(name): data for name, data in ({"UTF8_STRING": what.encode()} if isinstance(what, str) else offer(what)).items()}
+        if any(len(data) > 200000 for data in kinds.values()):
             return False
-        board, targets, plain = self.atom("CLIPBOARD"), self.atom("TARGETS"), self.atom("UTF8_STRING")
+        board, targets = self.atom("CLIPBOARD"), self.atom("TARGETS")
         self.x.XSetSelectionOwner(self.display, board, window, 0)
         for symbol, down in ((KEYS["ctrl"], True), (ord("v"), True), (ord("v"), False), (KEYS["ctrl"], False)):
             self.key(symbol, down)
@@ -422,9 +423,9 @@ class XServer:
                 continue
             asker, kind, place = event[5], event[7], event[8] or event[7]
             if kind == targets:
-                self.x.XChangeProperty(self.display, asker, place, 4, 32, 0, (ctypes.c_ulong * 2)(targets, plain), 2)
-            elif kind == plain:
-                self.x.XChangeProperty(self.display, asker, place, plain, 8, 0, data, len(data))
+                self.x.XChangeProperty(self.display, asker, place, 4, 32, 0, (ctypes.c_ulong * (len(kinds) + 1))(targets, *kinds), len(kinds) + 1)
+            elif kind in kinds:
+                self.x.XChangeProperty(self.display, asker, place, kind, 8, 0, kinds[kind], len(kinds[kind]))
                 given.append(time.time())
             else:
                 place = 0
@@ -807,6 +808,9 @@ class Desktop:
             if line:
                 self.type(line)
 
+    def give(self, files):
+        return bool(self.retry(lambda screen: hasattr(screen, "paste") and screen.paste(list(files))))
+
     def press(self, combo, times=1, seconds=0):
         symbols = symbols_of(combo)
 
@@ -879,9 +883,37 @@ def applications():
     return sorted(found.values(), key=lambda item: item["name"].lower())
 
 
+def squeezed(text):
+    return re.sub(r"[^a-z0-9]", "", str(text or "").lower())
+
+
+def belongs(app, window):
+    info = next((info for info in installed() if info.get_id() == app["id"]), None)
+    stem = app["id"].removesuffix(".desktop")
+    keys = {squeezed(part) for part in (app["name"], stem, stem.split(".")[-1], stem.split("_")[-1], info and hasattr(info, "get_startup_wm_class") and info.get_startup_wm_class())} - {"", "desktop", "app"}
+    name, parts = squeezed(window["app"]), {squeezed(part) for part in re.split(r"[^A-Za-z0-9]+", window["app"])}
+    line = os.path.basename((info and info.get_executable()) or "")
+    if name in keys or keys & parts or any(len(key) > 5 and key in name for key in keys) or name and squeezed(line) == name:
+        return True
+    title, last = app["name"].strip().lower(), re.split(r"\s[-–—]\s", window["title"])[-1].strip().lower()
+    return title in (window["app"].strip().lower(), last) or bool(squeezed(title)) and squeezed(last) == squeezed(title)
+
+
+def standard():
+    try:
+        return subprocess.run(["xdg-settings", "get", "default-web-browser"], capture_output=True, text=True, timeout=4).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
 def find(name):
     wanted = name.strip().lower()
     apps = applications()
+    if re.fullmatch(r"(my |the |web ?|default )*browser", wanted):
+        usual = standard()
+        chosen = next((app for app in apps if app["id"] == usual), None)
+        if chosen:
+            return chosen
     rated = []
     for app in apps:
         title = app["name"].lower()
@@ -893,18 +925,40 @@ def find(name):
     return max(rated, key=lambda item: item[:2])[2]
 
 
-def launch(name, target="", readable=False):
+def fenced(app):
+    info = next((info for info in installed() if info.get_id() == app["id"]), None)
+    place = os.path.realpath((info and info.get_filename()) or "")
+    return "/snapd/" in place or "flatpak" in place
+
+
+def another(info):
+    from gi.repository import GLib
+    names = [name for name in info.list_actions() if re.search(r"new.?(empty.?)?window", name, re.I)] if info and hasattr(info, "list_actions") else []
+    if not names:
+        return ""
+    keys = GLib.KeyFile()
+    try:
+        keys.load_from_file(info.get_filename(), GLib.KeyFileFlags.NONE)
+        return keys.get_string(f"Desktop Action {names[0]}", "Exec")
+    except GLib.Error:
+        return ""
+
+
+def launch(name, target="", readable=False, new=False):
     best = find(name)
-    command = ["gtk-launch", best["id"]] + ([target] if target else [])
     info = next((info for info in installed() if info.get_id() == best["id"]), None)
-    line = info and info.get_commandline()
+    fresh = another(info) if new and not target else ""
+    line = fresh or info and info.get_commandline()
     show = readable and line and CHATS.search(f"{best['id']} {best['name']}")
     env = runtime.clean_environment()
     quiet = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "env": env, "start_new_session": True}
-    if show:
-        command = [part for part in shlex.split(line) if not re.fullmatch(r"%\w|@@u?", part)] + ["--force-renderer-accessibility"] + ([target] if target else [])
-    elif not shutil.which("gtk-launch"):
-        command = ["gio", "launch", info.get_filename() if info else best["id"]] + ([target] if target else [])
+    if show or fresh:
+        command = [part for part in shlex.split(line) if not re.fullmatch(r"%\w|@@u?", part)] + (["--force-renderer-accessibility"] if show else [])
+    elif shutil.which("gtk-launch"):
+        command = ["gtk-launch", best["id"]]
+    else:
+        command = ["gio", "launch", info.get_filename() if info else best["id"]]
+    command += [target] if target else []
     with tempfile.TemporaryFile() as output:
         process = subprocess.Popen(command, stderr=output, **quiet)
         for _ in range(30):

@@ -53,7 +53,7 @@ def part(text, wanted, size):
 
 
 def owner(bot_id):
-    return (store.get("bots", bot_id) or {}).get("name") or "a deleted bot"
+    return (store.get("bots", bot_id) or {}).get("name") or (f"the group {store.get('teams', bot_id)['name']}" if store.get("teams", bot_id) else "a deleted bot")
 
 
 def chats(wanted, text):
@@ -72,12 +72,12 @@ def chats(wanted, text):
         lines.append(f"\nLatest messages with {' and '.join(bot['name'] for bot in crowd) or 'the bots'}:")
         for chat in recent:
             said = [row for row in store.all("messages", "chat_id=? and role in ('user','assistant') and json_extract(data,'$.content')!='' and coalesce(json_extract(data,'$.hidden'),0)=0", (chat["id"],), order="seq desc", limit=4)][::-1]
-            lines += [f'- "{chat["title"]}", {day(row.get("created"))}, {"the user" if row["role"] == "user" else owner(chat["bot_id"])}: {part(row["content"], wanted, 260)}' for row in said]
+            lines += [f'- "{chat["title"]}", {day(row.get("created"))}, {"the user" if row["role"] == "user" else owner(row.get("who") or chat["bot_id"])}: {part(row["content"], wanted, 260)}' for row in said]
         late = [{"name": chat["title"], "icon": "chat", "go": f"chat/{chat['id']}"} for chat in recent[:2]] if crowd else []
     if forms:
         test = " or ".join(["json_extract(messages.data,'$.content') like ? or chats.title like ?"] * len(forms))
         with store.lock:
-            rows = store.db.execute(f"select messages.id, messages.chat_id, messages.seq, messages.role, messages.created, json_extract(messages.data,'$.content'), chats.title, chats.bot_id from messages join chats on chats.id=messages.chat_id where messages.role in ('user','assistant') and coalesce(json_extract(messages.data,'$.hidden'),0)=0 and ({test}) order by messages.created desc limit 600", [form for form in forms for _ in "ab"]).fetchall()
+            rows = store.db.execute(f"select messages.id, messages.chat_id, messages.seq, messages.role, messages.created, json_extract(messages.data,'$.content'), chats.title, chats.bot_id, json_extract(messages.data,'$.who') from messages join chats on chats.id=messages.chat_id where messages.role in ('user','assistant') and coalesce(json_extract(messages.data,'$.hidden'),0)=0 and ({test}) order by messages.created desc limit 600", [form for form in forms for _ in "ab"]).fetchall()
     rated = []
     for row in rows:
         said, named = fold(row[5] or ""), fold(row[6] or "")
@@ -92,19 +92,19 @@ def chats(wanted, text):
     if picked:
         lines.append("\nMessages that fit the question:")
     for score, row in picked:
-        who = "the user" if row[3] == "user" else owner(row[7])
+        who = "the user" if row[3] == "user" else owner(row[8] or row[7])
         lines.append(f'- Chat "{row[6]}" with {owner(row[7])}, {day(row[4])}, {who} wrote: {part(row[5], wanted, 480)}')
         if row[3] == "user":
             after = next(iter(store.all("messages", "chat_id=? and seq>? and role='assistant' and json_extract(data,'$.content')!=''", (row[1], row[2]), order="seq", limit=1)), None)
             if after:
-                lines.append(f"  {owner(row[7])} answered: {part(after['content'], wanted, 320)}")
+                lines.append(f"  {owner(after.get('who') or row[7])} answered: {part(after['content'], wanted, 320)}")
         if score >= len(forms) * 0.4 and not any(link["go"] == f"chat/{row[1]}" for link in links):
             links.append({"name": row[6], "icon": "chat", "go": f"chat/{row[1]}"})
     return lines, (links or late)[:3]
 
 
 def notes(wanted, text):
-    homes = [("brain", "all bots share it", brain.shared())] + [(f"bot/{bot['id']}/brain", bot["name"], brain.of_bot(bot["id"])) for bot in bots.listing()]
+    homes = [("brain", "all bots share it", brain.shared())] + [(f"bot/{bot['id']}/brain", bot["name"], brain.of_bot(bot["id"])) for bot in bots.listing()] + [(f"group/{team['id']}/brain", f"the group {team['name']}", brain.of_team(team)) for team in store.all("teams")]
     lines, links, rated, about = [], [], [], []
     for go, name, home in homes:
         all_notes = home.notes()
@@ -136,6 +136,7 @@ def crew(wanted, text):
             + [f"Routine {item['title']!r}: {item['text']}{', next ' + day(item['next_run']) if item.get('enabled') and item.get('next_run') else ', paused'}" for item in plans[:8]]))
         if stem(fold(bot["name"])) in wanted:
             links.append({"name": bot["name"], "icon": "user", "go": f"bot/{bot['id']}/about"})
+    lines += [f"- Group {team['name']}: {', '.join(owner(bot_id) for bot_id in team['members']) or 'no bots'}" for team in store.all("teams")]
     return lines, links[:3]
 
 

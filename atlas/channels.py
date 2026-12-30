@@ -22,9 +22,9 @@ from .errors import explain
 from .log import background, trace
 from .jobs import jobs
 from .permissions import approvals
-from .sound import Bridge
+from .sound import Bridge, VoiceError
 from .store import marks, settings, store, vault
-from .voice import voice
+from .voice import shape, voice
 from .ws import Closed, WebSocket
 
 KINDS = [
@@ -151,7 +151,8 @@ class Channel:
         self.typing()
 
         def done(run, state, answer, reason):
-            self.finish(run.chat_id, state, answer, reason, sound)
+            if not (state == "completed" and run.voiced and len(answer) < 200 and not files_of(run.chat_id)):
+                self.finish(run.chat_id, state, answer, reason, sound)
         return tasks.send(chat["id"], text, files, kind="channel", on_done=done, extra=self.HINT)[0]
 
     def finish(self, chat_id, state, answer, reason, sound=False):
@@ -181,8 +182,7 @@ class Channel:
     def answer(self, text, files, sound):
         if sound:
             try:
-                bot = store.get("bots", self.bot_id)
-                self.deliver("", [str(voice.record(text, bot.get("voice"), bot.get("voice_speed") or 1))], voice=True)
+                self.speak(text)
                 if files:
                     self.deliver("", files)
                 return
@@ -192,6 +192,10 @@ class Channel:
 
     def typing(self):
         pass
+
+    def speak(self, text):
+        bot = store.get("bots", self.bot_id)
+        self.deliver("", [str(voice.record(text, bot.get("voice"), bot.get("voice_speed") or 1))], voice=True)
 
     def deliver(self, text, files=(), place=None, voice=False):
         raise NotImplementedError
@@ -384,7 +388,19 @@ class Discord(Channel):
             net.request(f"{self.API}/channels/{place}/messages", "POST", self.head(), {"content": part})
         for path in files:
             path = Path(path)
+            if voice and self.spoken(place, path):
+                continue
             net.multipart(f"{self.API}/channels/{place}/messages", {}, {"files[0]": (path.name, path.read_bytes(), mimetypes.guess_type(path.name)[0] or "application/octet-stream")}, self.head())
+
+    def spoken(self, place, path):
+        try:
+            seconds, curve = shape(path)
+            about = {"flags": 8192, "attachments": [{"id": "0", "filename": "voice-message.ogg", "duration_secs": round(seconds, 2), "waveform": base64.b64encode(bytes(curve)).decode()}]}
+            net.multipart(f"{self.API}/channels/{place}/messages", {"payload_json": json.dumps(about)}, {"files[0]": ("voice-message.ogg", path.read_bytes(), "audio/ogg")}, self.head())
+            return True
+        except (OSError, ValueError, VoiceError):
+            trace("channel")
+            return False
 
 
 class Slack(Channel):
@@ -490,7 +506,16 @@ class Matrix(Channel):
             path = Path(path)
             kind = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
             answer = net.request(f"{self.secret['url'].rstrip('/')}/_matrix/media/v3/upload?filename={urllib.parse.quote(path.name)}", "POST", {"Authorization": f"Bearer {self.secret['token']}", "Content-Type": kind}, path.read_bytes(), timeout=120)
-            send({"msgtype": "m.image" if kind.startswith("image") else "m.audio" if voice else "m.file", "body": path.name, "url": answer["content_uri"], "info": {"mimetype": kind}})
+            about = {"msgtype": "m.image" if kind.startswith("image") else "m.audio" if voice else "m.file", "body": path.name, "url": answer["content_uri"], "info": {"mimetype": kind}}
+            if voice:
+                about["org.matrix.msc3245.voice"] = {}
+                try:
+                    seconds, curve = shape(path, 100)
+                    about["info"]["duration"] = round(seconds * 1000)
+                    about["org.matrix.msc1767.audio"] = {"duration": round(seconds * 1000), "waveform": [value * 4 for value in curve]}
+                except (OSError, ValueError, VoiceError):
+                    trace("channel")
+            send(about)
 
 
 class Email(Channel):
@@ -681,8 +706,8 @@ class App(Channel):
                 if self.late and not system.locked():
                     late, self.late = self.late, []
                     self.tell("online")
-                    for text in late:
-                        self.deliver(text)
+                    for text, files in late:
+                        self.deliver(text, files)
                 time.sleep(1)
         except DesktopError as error:
             raise ValueError(str(error)) from error
@@ -693,16 +718,27 @@ class App(Channel):
         super().__init__(bot_id, item)
         self.late = []
 
+    def handed(self, chats, path):
+        try:
+            return chats.hand_over(self.owner(), [path])
+        except (DesktopError, OSError, ValueError):
+            trace("channel")
+            return False
+
     def arrived(self, text):
         background(self.handle, text or "[A message without text, for example a photo or a voice message]", [], False, name="app-message")
 
     def deliver(self, text, files=(), place=None, voice=False):
         from .app_chats import chats
-        if files:
-            text = f"{text}\n\nYou find it on the computer: {', '.join(str(path) for path in files)}".strip()
         if system.locked():
-            self.late.append(text)
+            self.late.append((text, list(files)))
             return self.tell("waiting", "The screen is locked. The answer is written as soon as it is unlocked")
+        if files:
+            left = [str(path) for path in files if not self.handed(chats, str(path))]
+            if left and voice:
+                raise ValueError(f"The voice message could not be put into the conversation in {self.item['app']}. Write the text instead")
+            if left:
+                text = f"{text}\n\nYou find it on the computer: {', '.join(left)}".strip()
         try:
             for part in self.pieces(text, 3000):
                 chats.send({**self.owner(), "bot_id": self.bot_id}, part)

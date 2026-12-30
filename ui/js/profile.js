@@ -3,6 +3,7 @@ import { brainView } from "./brain.js";
 import { needVoice } from "./call.js";
 import { teachDialog } from "./teach.js";
 import { jobBar } from "./models.js";
+import { briefingCard } from "./groups.js";
 
 const TABS = [["about", "Profile", "user"], ["persona", "Persona", "spark"], ["brain", "Second Brain", "brain"], ["apps", "Apps", "puzzle"], ["accounts", "Accounts", "key"], ["channels", "Messaging", "send"], ["routines", "Routines", "clock"], ["permissions", "Permissions", "shield"]];
 const PERSONA = [["personality", "Personality", "Curious, warm and precise"], ["goals", "Goals", "Help me finish my thesis by June"], ["skills", "Skills", "Finding sources, writing summaries, checking facts"], ["knowledge", "Knowledge", "Biology at university level"], ["context", "Context", "I study in the evening and work during the day"], ["style", "How it talks", "Short sentences, no jargon, a little humour"]];
@@ -26,7 +27,7 @@ export function starterField(change) {
   return h("div", { class: "field stack", style: "gap:6px" }, h("span", { style: "font-weight:500;font-size:.92em" }, "Start with"), box, about);
 }
 
-export function createBot() {
+export function createBot(done) {
   let starter = "";
   const name = h("input", { type: "text", maxlength: 40, placeholder: "Research, School, Fred" });
   const about = h("textarea", { rows: 2, placeholder: "Finds sources and explains them simply" });
@@ -48,6 +49,7 @@ export function createBot() {
     [{ name: "Cancel", kind: "plain" }, { name: "Create", kind: "main", run: async () => {
       const made = await run("bot.create", { name: name.value, bio: about.value, colour, preset, starter });
       if (!made) return false;
+      if (typeof done === "function") return done(made), undefined;
       if (!bot(made.id)) S.bots.push(made);
       go(`/new/${made.id}`);
     } }]);
@@ -83,18 +85,7 @@ export function profileView(root, id, tab = "about", extra) {
   return () => stops.forEach(item => item());
 
   function memories() {
-    const key = extra ? `chat:${extra}` : `bot:${id}`, bar = h("div", { class: "row wrap separate" }), place = h("div", { class: "brain-place" });
-    fill(body, bar, place);
-    const draw = async () => {
-      const found = await api("brain.separate", { bot_id: id }).catch(() => []);
-      const here = found.find(item => item.key === key);
-      bar.hidden = !found.length && !extra;
-      fill(bar, h("label", { class: "row" }, h("span", { class: "small soft" }, "Notes of"), h("select", { style: "width:auto;max-width:340px", onchange: event => go(`/bot/${id}/brain${event.target.value ? `/${event.target.value}` : ""}`) }, h("option", { value: "" }, "All chats with memory"), found.map(item => h("option", { value: item.chat_id, selected: item.key === key }, `Only "${item.title}" (${item.notes})`)), extra && !here && h("option", { value: extra, selected: true }, `Only "${S.chats.find(chat => chat.id === extra)?.title || "this chat"}" (0)`))),
-        extra && h("span", { class: "small faint grow" }, "Other chats do not see these notes."), here && button("Add to all chats", { icon: "brain", kind: "tiny", click: async () => { if (await joinNotes(here, bot(id)?.name || "the bot")) go(`/bot/${id}/brain`); } }));
-    };
-    draw();
-    stops.push(on("brain", draw));
-    return brainView(place, key, true);
+    return notesOf(body, stops, `/bot/${id}/brain`, `bot:${id}`, id, bot(id)?.name || "the bot", extra);
   }
 
   function about() {
@@ -109,9 +100,11 @@ export function profileView(root, id, tab = "about", extra) {
     };
     show();
     stops.push(on("bots", show));
+    const day = briefingCard("bot", id);
     const model = h("select", { onchange: () => change({ model: model.value }) }, h("option", { value: "" }, "Default model"), S.models.map(item => h("option", { value: item.id, selected: item.id === who.model }, item.name)));
     const effort = h("select", { onchange: () => change({ effort: effort.value }) }, S.effort.map(item => h("option", { value: item.id, selected: item.id === (who.effort || "medium") }, item.name)));
-    fill(body, h("div", { class: "stack", style: "gap:22px" }, picture, field("Name", name), field("Bio", bio), field("Model", model, "You can still switch the model in each chat."), field("Effort", effort, "How long it may think and work in new chats. No limit leaves out every limit for steps, thinking and time. You can still change it in each chat."), voicePicker(who.voice || S.settings.voice, who.voice_speed || 1, values => change(values))));
+    fill(body, h("div", { class: "stack", style: "gap:22px" }, picture, field("Name", name), field("Bio", bio), field("Model", model, "You can still switch the model in each chat."), field("Effort", effort, "How long it may think and work in new chats. No limit leaves out every limit for steps, thinking and time. You can still change it in each chat."), voicePicker(who.voice || S.settings.voice, who.voice_speed || 1, values => change(values)), h("section", {}, h("h3", { class: "group-name" }, "Daily briefing"), day.node)));
+    stops.push(day.stop);
   }
 
   function persona() {
@@ -224,6 +217,21 @@ export function profileView(root, id, tab = "about", extra) {
     draw();
     stops.push(on("bots", draw));
   }
+}
+
+export function notesOf(body, stops, base, home, id, name, extra) {
+  const key = extra ? `chat:${extra}` : home, bar = h("div", { class: "row wrap separate" }), place = h("div", { class: "brain-place" });
+  fill(body, bar, place);
+  const draw = async () => {
+    const found = await api("brain.separate", { bot_id: id }).catch(() => []);
+    const here = found.find(item => item.key === key);
+    bar.hidden = !found.length && !extra;
+    fill(bar, h("label", { class: "row" }, h("span", { class: "small soft" }, "Notes of"), h("select", { style: "width:auto;max-width:340px", onchange: event => go(`${base}${event.target.value ? `/${event.target.value}` : ""}`) }, h("option", { value: "" }, "All chats with memory"), found.map(item => h("option", { value: item.chat_id, selected: item.key === key }, `Only "${item.title}" (${item.notes})`)), extra && !here && h("option", { value: extra, selected: true }, `Only "${S.chats.find(chat => chat.id === extra)?.title || "this chat"}" (0)`))),
+      extra && h("span", { class: "small faint grow" }, "Other chats do not see these notes."), here && button("Add to all chats", { icon: "brain", kind: "tiny", click: async () => { if (await joinNotes(here, name)) go(base); } }));
+  };
+  draw();
+  stops.push(on("brain", draw));
+  return brainView(place, key, true);
 }
 
 async function joinNotes(own, name) {

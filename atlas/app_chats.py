@@ -1,11 +1,12 @@
 import html
 import re
+import shutil
 import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import desktop, system, windows
+from . import desktop, paths, system, windows
 from .app_calls import of, pickup
 from .call import names
 from .desktop import DesktopError
@@ -161,7 +162,35 @@ class AppChats:
         except DesktopError as error:
             log("messages", f"the window stays open: {error}")
 
-    def write(self, app, person, text, own=None):
+    def attach(self, app, files, hands):
+        before = hands.picture()
+        if not hands.give(files):
+            return self.gave_up(app, "the app does not take files from the clipboard")
+        time.sleep(1.5)
+        after = hands.picture()
+        if before and after and not desktop.differs(before, after):
+            return self.gave_up(app, "the file did not arrive in the conversation")
+        hands.press("enter")
+        time.sleep(1.5)
+        return True
+
+    def hand_over(self, item, files):
+        app = desktop.find(item["app"])
+        copies = []
+        if desktop.fenced(app):
+            copies = [paths.unique(system.downloads() / Path(path).name) for path in files]
+            for source, target in zip(files, copies):
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source, target)
+            background(self.tidy, copies, name="handed-over")
+        return self.write(item["app"], item["caller"], "", files=copies or files)
+
+    def tidy(self, files):
+        time.sleep(180)
+        for path in files:
+            path.unlink(missing_ok=True)
+
+    def write(self, app, person, text, own=None, files=()):
         words, eyes, hands = sorted(names(app)), self.reader(), desktop.desktop
         own = own or SimpleNamespace(cancel=threading.Event())
         with self.lock:
@@ -175,6 +204,8 @@ class AppChats:
                 if not eyes.grip():
                     return self.gave_up(app, "the message field took no focus")
                 time.sleep(0.2)
+                if files:
+                    return self.attach(app, files, hands)
                 hands.insert(text if seen["lines"] else " ".join(text.split()))
                 time.sleep(0.4)
                 start, held = squeezed(text)[:40], eyes.holds()

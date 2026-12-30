@@ -222,14 +222,16 @@ class Engine:
         env = runtime.clean_environment(engine["libraries"])
         env.update(LLAMA_API_KEY=self.key, CUDA_DEVICE_ORDER="PCI_BUS_ID")
         output = open(paths.LOGS / "engine.log", "wb")
-        self.process = spawn(command, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT, env=env, start_new_session=True)
+        process = self.process = spawn(command, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT, env=env, start_new_session=True)
         output.close()
         limit = time.time() + 60 + model["size"] / 60e6
         while time.time() < limit:
             if cancel and cancel.is_set():
                 self.shut()
                 raise Stopped(cancel.reason)
-            if self.process.poll() is not None:
+            if self.process is not process:
+                raise Stopped("closed")
+            if process.poll() is not None:
                 raise EngineError(self.reason())
             try:
                 connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=2)

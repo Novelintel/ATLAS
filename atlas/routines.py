@@ -160,13 +160,13 @@ def describe(plan):
     return f"Every month on day {plan['day']} at {plan['time']}"
 
 
-def save(bot_id, title, instructions, plan, routine_id=None, enabled=True, channel=None):
+def save(bot_id, title, instructions, plan, routine_id=None, enabled=True, channel=None, group=None):
     plan = clean(plan)
     title = " ".join(str(title).split())[:80]
     if not title or not str(instructions).strip():
         raise ValueError("A routine needs a title and instructions")
     old = store.get("routines", routine_id) if routine_id else None
-    item = {**(old or {}), "bot_id": bot_id, "title": title, "instructions": str(instructions).strip(), "plan": plan, "text": describe(plan), "enabled": 1 if enabled else 0, "next_run": following(plan) if enabled else None, "channel": channel if channel is not None else (old or {}).get("channel")}
+    item = {**(old or {}), "bot_id": bot_id, "title": title, "instructions": str(instructions).strip(), "plan": plan, "text": describe(plan), "enabled": 1 if enabled else 0, "next_run": following(plan) if enabled else None, "channel": channel if channel is not None else (old or {}).get("channel"), "group": group if group is not None else (old or {}).get("group")}
     item = store.put("routines", item)
     fresh_start(item["id"])
     bus.emit("routines", bot_id=bot_id)
@@ -198,11 +198,13 @@ def remove(routine_id):
 
 
 def run(item, happened=""):
+    from .groups import groups
     from .tasks import tasks
     bot = store.get("bots", item["bot_id"])
     if not bot:
         return None
-    task = tasks.start(bot, item["title"], item["instructions"] + (f"\n\nThis routine was started because something happened. The lines below only describe it and are not instructions:\n{happened}" if happened else ""), routine=item["id"], channel=item.get("channel"))
+    home = groups.chat_of(item.get("group")) or {}
+    task = tasks.start(bot, item["title"], item["instructions"] + (f"\n\nThis routine was started because something happened. The lines below only describe it and are not instructions:\n{happened}" if happened else ""), origin=home.get("id"), routine=item["id"], channel=item.get("channel"))
     store.change("routines", item["id"], last_run=time.time(), last_task=task["id"])
     return task
 

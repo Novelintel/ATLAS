@@ -3,6 +3,7 @@ import { theme } from "./theme.js";
 import { lessonCard } from "./teach.js";
 import { chatView, approvalCard } from "./chat.js";
 import { profileView } from "./profile.js";
+import { groupView } from "./groups.js";
 import { tasksView, sharedView, inboxView, hardwareView } from "./pages.js";
 import { modelsView, setupView } from "./models.js";
 import { settingsView } from "./settings.js";
@@ -17,7 +18,7 @@ let leave = null, place = "";
 function navigation() {
   const active = S.tasks.filter(task => task.state === "running" || task.state === "waiting").length, waiting = S.approvals.length;
   const now = place.split("/")[1] || "chat";
-  const item = ([key, name, mark], extra) => h("a", { class: `nav ${now === key || key === "chat" && ["new", "bot"].includes(now) ? "on" : ""}`, href: `#/${key}`, title: name }, icon(mark), h("span", {}, name), extra);
+  const item = ([key, name, mark], extra) => h("a", { class: `nav ${now === key || key === "chat" && ["new", "bot", "group"].includes(now) ? "on" : ""}`, href: `#/${key}`, title: name }, icon(mark), h("span", {}, name), extra);
   side.className = S.settings.sidebar === false ? "small-side" : "";
   fill(side, h("button", { type: "button", class: "brand", title: S.settings.sidebar === false ? "Expand" : "Minimise", "aria-expanded": String(S.settings.sidebar !== false), onclick: () => set({ sidebar: S.settings.sidebar === false }) }, logo(), h("b", {}, "ATLAS")),
     NAV.filter(entry => entry[0] !== "lab" || S.settings.lab).map(entry => item(entry, entry[0] === "tasks" && (waiting ? h("span", { class: "badge" }, waiting) : active ? h("span", { class: "badge quiet" }, active) : null) || entry[0] === "models" && [...S.jobs.values()].some(job => job.state === "running") && h("span", { class: "dot live right" }))), h("span", { class: "grow" }),
@@ -42,7 +43,7 @@ function show() {
   fill(main);
   main.className = `at-${kind}`;
   side.hidden = kind === "setup";
-  const views = { chat: () => chatView(main, "chat", one), new: () => chatView(main, "new", one), bot: () => profileView(main, one, two, three), tasks: () => tasksView(main), brain: () => sharedView(main), inbox: () => inboxView(main), models: () => modelsView(main), hardware: () => hardwareView(main), settings: () => settingsView(main, one), setup: () => setupView(main), lab: () => labView(main, one), support: () => supportView(main) };
+  const views = { chat: () => chatView(main, "chat", one), new: () => chatView(main, "new", one), bot: () => profileView(main, one, two, three), group: () => groupView(main, one, two, three), tasks: () => tasksView(main), brain: () => sharedView(main), inbox: () => inboxView(main), models: () => modelsView(main), hardware: () => hardwareView(main), settings: () => settingsView(main, one), setup: () => setupView(main), lab: () => labView(main, one), support: () => supportView(main) };
   try { leave = (views[kind] || views.chat)(); } catch (error) { console.error(error); fill(main, h("div", { class: "empty grow" }, icon("warn"), `This page could not be shown: ${error.message}`)); leave = null; }
   navigation();
   corner();
@@ -75,7 +76,7 @@ function reload(name, target = name) {
 
 function receive(event) {
   const { type } = event;
-  if (type === "chats" || type === "bots" || type === "routines" || type === "tasks") return reload(type);
+  if (type === "chats" || type === "bots" || type === "groups" || type === "routines" || type === "tasks") return reload(type);
   if (type === "models") return api("models").then(now => { S.models = now.models; S.studio = now.studio; S.settings.default_model = now.default; S.engine_info = now.engine; fire("models"); });
   if (type === "settings") { const lab = S.settings.lab; S.settings = event.settings; theme(); if (lab && !S.settings.lab && place.startsWith("/lab")) go("/settings/more"); navigation(); return fire("settings"); }
   if (type === "task") { const at = S.tasks.findIndex(item => item.id === event.task.id); at >= 0 ? S.tasks[at] = event.task : S.tasks.unshift(event.task); navigation(); return fire("tasks"); }
@@ -100,7 +101,7 @@ function receive(event) {
   if (type === "approval") { S.approvals.push(event.approval); corner(); navigation(); return fire("approvals"); }
   if (type === "approval_closed") { S.approvals = S.approvals.filter(item => item.id !== event.id); corner(); navigation(); return fire("approvals"); }
   if (type === "toast") toast(event.text, event.kind);
-  if (type === "goto") go(`/chat/${event.chat_id}`);
+  if (type === "goto") chatOf(event.chat_id) ? go(`/chat/${event.chat_id}`) : api("chats").then(found => { S.chats = found; go(`/chat/${event.chat_id}`); }).catch(() => {});
   if (type === "finished" && !place.endsWith(event.task.chat_id) && event.task.background) toast(`${event.bot.name} completed ${event.task.title}`, "", { name: "Open", run: () => go(`/chat/${event.task.chat_id}`) });
   if (type === "closing") dialog("Bots are still working", h("p", { class: "soft" }, "If you quit now, their progress is saved and you can press Resume in the Tasks panel later. Or let them go on in the background."), [{ name: "Quit", kind: "danger", run: () => { api("window.close", { keep: false }).catch(() => {}); } }, { name: "Keep working", kind: "main", run: () => run("window.close", { keep: true }) }]);
   fire(type, event);

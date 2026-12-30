@@ -21,6 +21,7 @@ No account. No subscription. No ATLAS server. Once a model is downloaded, it wor
 - **Work:** write documents, sort files, browse the web, code and use the programs on your desktop, also in the background or on a schedule
 - **Talk:** chat, call it by voice, or write to it from your phone through messengers such as Telegram and Discord
 - **Remember:** every bot has a Second Brain, made of notes that you can read and change
+- **Team up:** put several bots into a group, each with its own job
 - **Learn:** show it a task once, or give it a skill
 - **Create:** pictures and short videos, with models made for that
 - **Grow:** connect your apps, add MCP servers, or write a plugin

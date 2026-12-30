@@ -1,4 +1,4 @@
-import { S, on, api, run, upload, chooseFile, h, fill, icon, button, iconButton, toggle, face, orbit, toast, dialog, ask, menu, clock, bot, chatOf, modelFor, go, bytes, energy, cost, set } from "./core.js";
+import { S, on, api, run, upload, chooseFile, h, fill, icon, button, iconButton, toggle, face, orbit, toast, dialog, ask, menu, clock, bot, someone, homeOf, chatOf, modelFor, go, bytes, energy, cost, set } from "./core.js";
 import { markdown, copyText } from "./markdown.js";
 import { createBot } from "./profile.js";
 import { startCall, callMenu, needVoice } from "./call.js";
@@ -8,6 +8,7 @@ import { pickFolder, sourceChips, tidy } from "./library.js";
 import { diffText } from "./code.js";
 import { teachDialog } from "./teach.js";
 import { placeLine } from "./place.js";
+import { addMenu, crewOf } from "./groups.js";
 
 const drafts = new Map();
 const playing = new Set();
@@ -37,12 +38,12 @@ export function chatView(root, kind, identity) {
   const room = h("section", { class: "room" });
   root.append(list, room);
   let who, chat;
-  if (kind === "new") who = bot(identity);
-  else if (identity) { chat = chatOf(identity); who = bot(chat?.bot_id); }
+  if (kind === "new") who = someone(identity);
+  else if (identity) { chat = chatOf(identity); who = someone(chat?.bot_id); }
   if (!who && !chat) {
     const last = newest(chatOf(S.settings.last_chat));
     if (!identity && last && !last.archived) return go(`/chat/${last.id}`), () => {};
-    who = bot(S.settings.last_bot) || S.bots[0];
+    who = someone(S.settings.last_bot) || S.bots[0];
   }
   stops.push(botList(list, who, chat));
   if (who) {
@@ -86,11 +87,12 @@ function botList(root, current, chat) {
   function draw() {
     const place = body.scrollTop;
     fill(body);
-    for (const item of S.bots) {
+    for (const item of [...S.bots, ...S.groups]) {
       const mine = S.chats.filter(entry => entry.bot_id === item.id && !!entry.archived === archived && (found ? found.has(entry.id) : !follower(entry)));
       if ((found || archived) && !mine.length) continue;
       const open = found || archived || opened.has(item.id);
-      const busy = [...S.runs.values()].some(entry => entry.bot_id === item.id);
+      const busy = [...S.runs.values()].some(entry => item.members ? mine.some(line => line.id === entry.chat_id) : entry.bot_id === item.id);
+      if (item.members && !body.querySelector(".group-head")) body.append(h("h3", { class: "group-head" }, "Groups"));
       body.append(h("div", { class: `bot-group ${open ? "open" : ""}` },
         h("div", { class: `bot-line ${item.id === current?.id ? "on" : ""}` },
           h("button", { type: "button", class: "row grow", "aria-expanded": String(!!open), onclick: () => {
@@ -98,7 +100,7 @@ function botList(root, current, chat) {
             opened.add(item.id);
             const next = mine.find(entry => entry.kind !== "task");
             go(next ? `/chat/${next.id}` : `/new/${item.id}`);
-          } }, face(item, 32), h("span", { class: "grow cut" }, h("b", {}, item.name), h("small", { class: "cut" }, busy ? "working" : item.bio || `${mine.length} chat${mine.length === 1 ? "" : "s"}`)), busy && h("span", { class: "dot live" })),
+          } }, face(item, 32), h("span", { class: "grow cut" }, h("b", {}, item.name), h("small", { class: "cut" }, busy ? "working" : item.members ? crewOf(item).map(entry => entry.name).join(", ") || "No bots yet" : item.bio || `${mine.length} chat${mine.length === 1 ? "" : "s"}`)), busy && h("span", { class: "dot live" })),
           iconButton("plus", `New chat with ${item.name}`, () => go(`/new/${item.id}`), "tiny")),
         open && h("div", { class: "chat-lines" }, mine.length ? mine.slice(0, 80).flatMap(entry => [line(entry), parts(entry)].filter(Boolean)) : h("span", { class: "small faint none" }, archived ? "Nothing archived" : "No chats yet"))));
     }
@@ -106,9 +108,9 @@ function botList(root, current, chat) {
     fill(old, icon(archived ? "back" : "archive"), h("span", {}, archived ? "Back to chats" : "Archived chats"));
     body.scrollTop = place;
   }
-  root.append(h("div", { class: "bots-head" }, h("h2", { class: "grow" }, "Bots"), iconButton("plus", "Create a bot", createBot)), search, body, old);
+  root.append(h("div", { class: "bots-head" }, h("h2", { class: "grow" }, "Bots"), iconButton("plus", "Create a bot or a group", event => addMenu(event.currentTarget))), search, body, old);
   draw();
-  const stops = [on("chats", draw), on("bots", draw), on("place", event => { if (event.moved) draw(); }), on("run", event => { if (event.state === "idle" || event.fresh) draw(); })];
+  const stops = [on("chats", draw), on("bots", draw), on("groups", draw), on("place", event => { if (event.moved) draw(); }), on("run", event => { if (event.state === "idle" || event.fresh) draw(); })];
   return () => stops.forEach(stop => stop());
 }
 
@@ -118,11 +120,11 @@ function chatMenu(anchor, item, current) {
       const input = h("input", { type: "text", value: item.title, maxlength: 80 });
       dialog("Rename chat", input, [{ name: "Cancel", kind: "plain" }, { name: "Rename", kind: "main", run: () => run("chat.update", { chat_id: item.id, title: input.value }) }]);
     } },
-    !item.memory && { name: "Notes of this chat", icon: "brain", run: () => go(`/bot/${item.bot_id}/brain/${item.id}`) },
+    !item.memory && { name: "Notes of this chat", icon: "brain", run: () => go(`${homeOf(item.bot_id)}/brain/${item.id}`) },
     { name: item.archived ? "Move back" : "Archive", icon: "archive", run: async () => { await run("chat.update", { chat_id: item.id, archived: !item.archived }); if (item.id === current?.id && !item.archived) go(`/new/${item.bot_id}`); } },
     "-",
     { name: "Delete", icon: "trash", kind: "danger", run: async () => {
-      if (await ask("Delete chat", `"${item.title}" and its messages are deleted for good. ${item.memory ? "What the bot saved in its Second Brain stays." : "The separate Second Brain of this chat is deleted too."}`, "Delete", "danger")) {
+      if (await ask("Delete chat", `"${item.title}" and its messages are deleted for good. ${item.memory ? (item.group ? "What the group saved in its Second Brain stays." : "What the bot saved in its Second Brain stays.") : "The separate Second Brain of this chat is deleted too."}`, "Delete", "danger")) {
         await run("chat.delete", { chat_id: item.id });
         if (item.id === current?.id) go(`/new/${item.bot_id}`);
       }
@@ -131,7 +133,7 @@ function chatMenu(anchor, item, current) {
 }
 
 function conversation(root, who, chat) {
-  const stops = [];
+  const stops = [], team = !!who.members;
   const wanted = { memory: true, watch: false, thinking: true, effort: who.effort || "medium", model: "", folder: "" };
   const option = key => chat ? (chat[key] ?? wanted[key]) : wanted[key];
   const scroll = h("div", { class: "scroll" });
@@ -154,10 +156,10 @@ function conversation(root, who, chat) {
   const title = h("span", { class: "cut small soft" });
   const header = h("header", { class: "room-head" },
     h("button", { type: "button", class: "icon to-list", title: "All chats", "aria-label": "All chats", onclick: () => document.querySelector(".bots").classList.toggle("open") }, icon("list")),
-    h("button", { type: "button", class: "who row", title: `Open the profile of ${who.name}`, onclick: () => go(`/bot/${who.id}`) }, face(who, 38), h("span", { class: "grow cut" }, h("b", { class: "cut" }, who.name), title)),
+    h("button", { type: "button", class: "who row", title: `Open the profile of ${who.name}`, onclick: () => go(homeOf(who.id)) }, face(who, 38), h("span", { class: "grow cut" }, h("b", { class: "cut" }, who.name), title)),
     h("span", { class: "grow" }), h("span", { class: "row", ref: node => { header_tools = node; } }));
 
-  const input = h("textarea", { rows: 1, placeholder: `Message ${who.name}`, "aria-label": `Message ${who.name}` });
+  const input = h("textarea", { rows: 1, placeholder: team ? "Message all of them, or call one by name" : `Message ${who.name}`, "aria-label": `Message ${who.name}` });
   const files = h("div", { class: "files" });
   const send = h("button", { type: "button", class: "send", title: "Send", "aria-label": "Send" }, icon("send"));
   const micro = iconButton("mic", "Speak instead of typing", dictate);
@@ -182,17 +184,25 @@ function conversation(root, who, chat) {
     title.textContent = chat?.title || "New chat";
     fill(header_tools,
       h("label", { class: "memory", title: option("memory") ? `Notes are shared with the other chats of ${who.name}` : `${who.name} still saves notes, but only for this chat` }, icon("brain"), h("span", {}, "Memory"), toggle(option("memory"), switchMemory, "Memory")),
-      iconButton("phone", `Call ${who.name}`, event => callMenu(event.currentTarget, call)),
+      !team && iconButton("phone", `Call ${who.name}`, event => callMenu(event.currentTarget, call)),
       chat && iconButton("more", "Options", event => chatMenu(event.currentTarget, chat, chat)));
     const model = modelFor(chat || wanted, who);
     fill(options,
+      team ? crewOf(who).map(item => h("button", { type: "button", class: "chip", title: `Only ${item.name} should answer`, onclick: () => callOne(item.name) }, face(item, 18), h("span", { class: "cut" }, item.name))) : [
       h("button", { type: "button", class: "chip", onclick: event => pickModel(event.currentTarget) }, icon("models"), h("span", { class: "cut" }, model?.name || "Choose a model"), icon("down")),
       h("button", { type: "button", class: "chip", onclick: event => menu(event.currentTarget, S.effort.map(item => ({ name: item.name, about: { low: "Fast answers", medium: "Good for most things", high: "Thinks longer and works through more steps", max: "For the hardest tasks", unlimited: "No limit for steps, thinking or time. Only the model and its context count" }[item.id], on: item.id === option("effort"), run: () => change({ effort: item.id }) }))) }, icon("sliders"), h("span", {}, option("effort") === "unlimited" ? "No limit" : `${S.effort.find(item => item.id === option("effort"))?.name || "Medium"} effort`), icon("down")),
-      h("button", { type: "button", class: `chip ${option("thinking") ? "on" : ""}`, "aria-pressed": String(!!option("thinking")), onclick: () => change({ thinking: !option("thinking") }) }, icon("spark"), h("span", {}, option("thinking") ? "Thinking on" : "Thinking off")),
+      h("button", { type: "button", class: `chip ${option("thinking") ? "on" : ""}`, "aria-pressed": String(!!option("thinking")), onclick: () => change({ thinking: !option("thinking") }) }, icon("spark"), h("span", {}, option("thinking") ? "Thinking on" : "Thinking off"))],
       h("button", { type: "button", class: `chip ${option("watch") ? "on" : ""}`, "aria-pressed": String(!!option("watch")), title: option("watch") ? `${who.name} works visibly: folders and files open on your screen and every step can be followed` : `${who.name} takes the quickest way in the background. Switch this on to watch every step on your screen`, onclick: () => change({ watch: !option("watch") }) }, icon("eye"), h("span", {}, option("watch") ? "Showing steps" : "Show steps")),
       h("button", { type: "button", class: `chip ${option("folder") ? "on" : ""}`, title: option("folder") ? `${who.name} works in ${tidy(option("folder"))}` : `Choose a folder for this chat, for example a project. ${who.name} then works in there`, onclick: event => folderMenu(event.currentTarget) }, icon("folder"), h("span", { class: "cut" }, option("folder") ? option("folder").split("/").pop() || "/" : "Folder")),
-      h("button", { type: "button", class: "chip", title: `Show ${who.name} a task once, and it remembers the steps`, onclick: () => teachDialog(who.id) }, icon("teach"), h("span", {}, "Teach")),
+      !team && h("button", { type: "button", class: "chip", title: `Show ${who.name} a task once, and it remembers the steps`, onclick: () => teachDialog(who.id) }, icon("teach"), h("span", {}, "Teach")),
       chat && h("span", { class: "speed small faint num", ref: node => { speed = node; } }));
+  }
+
+  function callOne(name) {
+    const rest = input.value.trim();
+    input.value = rest ? `${rest}${/^[^\s,]+(?:,| and)?$/.test(rest) && crewOf(who).some(item => rest.startsWith(item.name)) ? ` and ${name}, ` : ` ${name} `}` : `${name}, `;
+    grow();
+    input.focus();
   }
 
   async function switchMemory(value) {
@@ -330,10 +340,11 @@ function conversation(root, who, chat) {
     if (sticky) scroll.scrollTop = scroll.scrollHeight;
   }
 
-  function open(own) {
-    if (!turn || turn.own !== own) {
-      const body = h("div", { class: "body" });
-      turn = { own, body, node: h("article", { class: `turn ${own ? "own" : ""}` }, !own && face(who, 32), body) };
+  function open(own, by) {
+    const speaker = !own && team && (bot(by) || (by ? { id: by, name: "A former member" } : turn?.speaker)) || who;
+    if (!turn || turn.own !== own || turn.speaker.id !== speaker.id) {
+      const body = h("div", { class: "body" }, !own && team && h("b", { class: "speaker" }, speaker.name));
+      turn = { own, body, speaker, node: h("article", { class: `turn ${own ? "own" : ""}` }, !own && face(speaker, 32), body) };
       thread.append(turn.node);
     }
     return turn;
@@ -381,19 +392,19 @@ function conversation(root, who, chat) {
     if (row.role === "note" || row.role === "error") {
       turn = null;
       seen.set(row.id, null);
-      thread.append(h("div", { class: `mark ${row.role}` }, icon(row.role === "error" ? "warn" : row.content.startsWith("Call") ? "phone" : "info"), h("span", {}, row.content), row.link && button("Open", { kind: "tiny plain", click: () => go(`/chat/${row.link}`) }), row.brain && button("Look", { kind: "tiny plain", click: () => go(row.brain === "shared" ? "/brain" : `/bot/${who.id}/brain`) })));
+      thread.append(h("div", { class: `mark ${row.role}` }, icon(row.role === "error" ? "warn" : row.content.startsWith("Call") ? "phone" : "info"), h("span", {}, row.content), row.link && button("Open", { kind: "tiny plain", click: () => go(`/chat/${row.link}`) }), row.brain && button("Look", { kind: "tiny plain", click: () => go(row.brain === "shared" ? "/brain" : `${homeOf(who.id)}/brain`) })));
       return;
     }
     if (row.role === "changes") {
       seen.set(row.id, null);
       const card = changesCard(row);
       stops.push(card.stop);
-      open(false).body.append(card.node);
+      open(false, row.who).body.append(card.node);
       return;
     }
     if (row.role === "tool") {
       seen.set(row.id, null);
-      const place = open(false);
+      const place = open(false, row.who);
       step(place.body, row);
       return;
     }
@@ -410,7 +421,7 @@ function conversation(root, who, chat) {
       spent = { seconds: 0, produced: 0, energy: 0 };
       return;
     }
-    const place = open(false);
+    const place = open(false, row.who);
     for (const key in spent) spent[key] += row[key] || 0;
     if (row.about) place.body.append(h("div", { class: "about small soft" }, icon("tasks"), `Report: ${row.about}`));
     if (row.think) place.body.append(thought(row.think, row.seconds));
@@ -432,7 +443,7 @@ function conversation(root, who, chat) {
     rows.push(row);
   }
 
-  const direct = () => !chat?.kind || chat.kind === "chat";
+  const direct = () => !chat?.kind || chat.kind === "chat" || chat.kind === "group";
 
   function last(row) {
     const after = rows.slice(rows.indexOf(row) + 1), next = after.findIndex(item => item.role === "user");
@@ -475,7 +486,7 @@ function conversation(root, who, chat) {
     frame = 0;
     if (!live) return;
     if (live.text) {
-      if (!live.node) { live.node = h("div", { class: "text writing" }); open(false).body.append(live.node); }
+      if (!live.node) { live.node = h("div", { class: "text writing" }); open(false, S.runs.get(chat.id)?.bot_id).body.append(live.node); }
       fill(live.node, markdown(live.text));
     }
     if (live.think && live.thinkNode) live.thinkNode.textContent = live.think.slice(-260).replace(/\s+/g, " ");
@@ -489,7 +500,7 @@ function conversation(root, who, chat) {
 
   function indicate(view) {
     if (!view || view.state === "idle" || view.state === "writing" || view.state === "waiting") { fill(status); return; }
-    const words = view.state === "tool" ? `${who.name} is ${view.label || "working"}` : view.label ? `${who.name} is ${view.label}` : `${who.name} is thinking`;
+    const name = (team && bot(view.bot_id) || who).name, words = view.state === "tool" ? `${name} is ${view.label || "working"}` : view.label ? `${name} is ${view.label}` : `${name} is thinking`;
     let node = status.querySelector(".thinking");
     if (!node) {
       const think = h("span", { class: "faint small cut" });
@@ -512,8 +523,8 @@ function conversation(root, who, chat) {
   }
 
   function welcome() {
-    fill(thread, h("div", { class: "hello" }, face(who, 76), h("h1", {}, who.name), h("p", { class: "soft" }, who.bio || "Ask something or give a task. Files, apps and the browser are all within reach."),
-      h("div", { class: "ideas" }, (S.starters.find(item => item.id === who.starter)?.ideas || ["What can you do for me?", "Tidy up my Downloads folder and tell me your plan first", "Research a topic on the web and write a summary file"]).map(text => h("button", { type: "button", onclick: () => { input.value = text; grow(); input.focus(); } }, text)))));
+    fill(thread, h("div", { class: "hello" }, face(who, 76), h("h1", {}, who.name), h("p", { class: "soft" }, who.about || who.bio || (team ? `${crewOf(who).map(item => item.name).join(", ")} answer one after another. Start with a name, and only that bot answers.` : "Ask something or give a task. Files, apps and the browser are all within reach.")),
+      h("div", { class: "ideas" }, (team ? ["What can each of you do for me?", `${crewOf(who)[0]?.name || "Susan"}, what did you find?`, "Give me a summary of yesterday's work"] : S.starters.find(item => item.id === who.starter)?.ideas || ["What can you do for me?", "Tidy up my Downloads folder and tell me your plan first", "Research a topic on the web and write a summary file"]).map(text => h("button", { type: "button", onclick: () => { input.value = text; grow(); input.focus(); } }, text)))));
   }
 
   const sight = chat && placeLine(chat.id);
@@ -552,7 +563,7 @@ function conversation(root, who, chat) {
         state();
         if (event.state === "idle") { queued.forEach(item => item.node.remove()); queued = []; if (speed) speed.textContent = S.engine.speed ? `${S.engine.speed} tokens per second` : ""; }
       })),
-      on("queued", mine(event => { const node = h("article", { class: "turn own wait" }, h("div", { class: "body" }, h("div", { class: "bubble" }, event.text), h("small", { class: "faint" }, `${who.name} reads this after the current step`))); queued.push({ text: event.text, node }); thread.append(node); stick(true); })),
+      on("queued", mine(event => { const node = h("article", { class: "turn own wait" }, h("div", { class: "body" }, h("div", { class: "bubble" }, event.text), h("small", { class: "faint" }, team ? "Is read after the current step" : `${who.name} reads this after the current step`))); queued.push({ text: event.text, node }); thread.append(node); stick(true); })),
       on("continued", mine(event => {
         drafts.set(event.chat.id, { text: input.value, attached: attached.filter(item => item.done) });
         input.value = "";
@@ -589,7 +600,7 @@ function conversation(root, who, chat) {
   stops.push(
     on("mic", event => { if (!recording) return; const bars = levels.children; for (let place = 0; place < bars.length - 1; place++) bars[place].style.height = bars[place + 1].style.height; bars[bars.length - 1].style.height = `${8 + Math.min(1, event.level * 1.6) * 92}%`; }),
     on("aloud", event => { event.playing ? playing.add(event.key) : playing.delete(event.key); const node = root.querySelector(`[data-read="${CSS.escape(event.key)}"]`); if (node) { fill(node, icon(event.playing ? "stop" : "speaker")); node.classList.toggle("on", event.playing); } }),
-    on("bots", () => { who = bot(who.id) || who; }),
+    on("bots", () => { who = someone(who.id) || who; }), on("groups", () => { who = someone(who.id) || who; tools(); }),
     on("chats", () => { const next = chat && chatOf(chat.id); if (next) { const watched = chat.watch; chat = next; title.textContent = chat.title; passed(); if (!!watched !== !!chat.watch) tools(); } }),
     on("run", passed),
     on("models", tools), on("settings", tools),

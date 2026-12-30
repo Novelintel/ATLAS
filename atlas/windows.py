@@ -3,8 +3,9 @@ import json
 import os
 import re
 import time
+from pathlib import Path
 
-from . import system
+from . import desktop as control, paths, system
 from .compositors import current, hyprland, kwin, sway
 from .desktop import DesktopError, applications, desktop, matching
 
@@ -371,7 +372,7 @@ class XWindows(Exact):
                 continue
             title = self.read(window, "_NET_WM_NAME") or self.read(window, "WM_NAME") or b""
             app = (self.read(window, "WM_CLASS") or b"").strip(b"\0").split(b"\0")[-1]
-            found.append({"app": app.decode("utf-8", "replace"), "title": title.decode("utf-8", "replace"), "active": window == front, "node": window})
+            found.append({"app": app.decode("utf-8", "replace"), "title": title.decode("utf-8", "replace"), "active": window == front, "node": window, "pid": (self.read(window, "_NET_WM_PID") or [0])[0]})
         return found
 
     def margins(self, window):
@@ -443,7 +444,7 @@ const desks = six ? workspace.desktops : Array.from({ length: workspace.desktops
         return kwin.ask("".join(f"const {name} = {json.dumps(value)};\n" for name, value in values.items()) + self.TOOLS + script)
 
     def windows(self):
-        return self.ask("return list.filter(one => (one.normalWindow || one.dialog) && !one.skipTaskbar).map(one => ({ app: String(one.desktopFileName || one.resourceClass || ''), title: String(one.caption), active: one === front, node: String(one.internalId) }));")
+        return self.ask("return list.filter(one => (one.normalWindow || one.dialog) && !one.skipTaskbar).map(one => ({ app: String(one.desktopFileName || one.resourceClass || ''), title: String(one.caption), active: one === front, node: String(one.internalId), pid: Number(one.pid) || 0 }));")
 
     def bounds(self):
         screen = desktop.connect()
@@ -525,7 +526,7 @@ class SwayWindows(Tiles):
         return list(walk(sway.ask(4), ""))
 
     def windows(self):
-        return [{"app": node.get("app_id") or (node.get("window_properties") or {}).get("class") or "", "title": node.get("name") or "", "active": node["focused"], "node": node["id"]} for node, place in self.leaves()]
+        return [{"app": node.get("app_id") or (node.get("window_properties") or {}).get("class") or "", "title": node.get("name") or "", "active": node["focused"], "node": node["id"], "pid": node.get("pid")} for node, place in self.leaves()]
 
     def node(self, number):
         found = next((node for node, place in self.leaves() if node["id"] == number), None)
@@ -590,7 +591,7 @@ class HyprWindows(Tiles):
 
     def windows(self):
         front = (hyprland.look("activewindow") or {}).get("address")
-        return [{"app": item["class"], "title": item["title"], "active": item["address"] == front, "node": item["address"]} for item in self.clients()]
+        return [{"app": item["class"], "title": item["title"], "active": item["address"] == front, "node": item["address"], "pid": item.get("pid")} for item in self.clients()]
 
     def client(self, node):
         found = next((item for item in self.clients() if item["address"] == node), None)
@@ -652,6 +653,28 @@ def manager():
     if kind not in kept:
         kept[kind] = kind()
     return kept[kind]
+
+
+def own(item):
+    try:
+        line = Path(f"/proc/{int(item.get('pid') or 0)}/cmdline").read_bytes()
+    except (OSError, ValueError):
+        return False
+    return bool(re.search(rb"/ATLAS-[0-9a-f]{16}(?![0-9a-z])", line)) or os.fsencode(paths.BOTS) in line
+
+
+def opened(name):
+    app = control.find(name)
+    return app["name"], [item for item in manager().windows() if control.belongs(app, item) and not own(item)]
+
+
+def show(item):
+    hands = manager()
+    now = next((entry for entry in hands.windows() if entry["node"] == item["node"]), None)
+    if not now:
+        raise DesktopError("The window is not there any more. Look at the list again")
+    hands.focus(now)
+    return f"{now['app']} - {now['title']}"
 
 
 def named(items):

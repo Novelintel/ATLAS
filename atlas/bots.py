@@ -51,6 +51,9 @@ def update(bot_id, changes):
     changes = {key: value for key, value in changes.items() if key in allowed}
     if "name" in changes:
         changes["name"] = re.sub(r"\s+", " ", str(changes["name"])).strip()[:40] or bot["name"]
+        for team in store.all("teams"):
+            if bot_id in team["members"] and any(other["id"] != bot_id and other["id"] in team["members"] and other["name"].lower() == changes["name"].lower() for other in store.all("bots")):
+                raise ValueError(f"Another bot in the group {team['name']} already has this name")
     bot = store.change("bots", bot_id, **changes)
     if "name" in changes:
         home = brain.of_bot(bot_id)
@@ -72,6 +75,10 @@ def remove(bot_id):
         for item in bot.get(kind, []):
             vault.set(f"{kind}:{item['id']}", None)
     store.delete("bots", "id=?", (bot_id,))
+    from .groups import groups
+    groups.left(bot_id)
+    if (settings.get("briefing") or {}).get("id") == bot_id:
+        settings.set("briefing", None)
     folder = paths.inside(paths.BOTS, paths.safe_name(bot_id))
     if folder.is_dir():
         shutil.rmtree(folder)

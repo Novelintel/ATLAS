@@ -1,4 +1,4 @@
-import { appIcon, S, on, api, run, h, fill, icon, button, iconButton, face, toast, dialog, field, ago, memory, bytes, cost, clock, canCall, bot, chatOf, go } from "./core.js";
+import { appIcon, S, on, api, run, h, fill, icon, button, iconButton, toggle, set, face, toast, dialog, field, ago, memory, bytes, cost, clock, canCall, bot, chatOf, go } from "./core.js";
 import { brainView } from "./brain.js";
 import { reachable } from "./profile.js";
 
@@ -6,8 +6,10 @@ export function tasksView(root) {
   const inner = h("div", { class: "inner" });
   root.append(h("div", { class: "page" }, inner));
   let shown = 40;
-  const groups = h("div", { class: "stack", style: "gap:26px" });
-  inner.append(h("div", { class: "head" }, h("div", { class: "grow" }, h("h1", {}, "Tasks"), h("p", {}, "What your bots are doing, and what they have done.")), button("New task", { icon: "plus", kind: "main", click: newTask })), groups);
+  const groups = h("div", { class: "stack", style: "gap:26px" }), renew = h("span", {});
+  const switchRenew = () => fill(renew, toggle(S.settings.auto_resume, value => set({ auto_resume: value }), "Resume failed tasks by itself"));
+  switchRenew();
+  inner.append(h("div", { class: "head" }, h("div", { class: "grow" }, h("h1", {}, "Tasks"), h("p", {}, "What your bots are doing, and what they have done.")), button("New task", { icon: "plus", kind: "main", click: newTask })), h("div", { class: "list" }, h("div", { class: "item" }, icon("refresh"), h("div", { class: "grow" }, h("b", {}, "Resume failed tasks by itself"), h("p", { class: "small" }, "ATLAS presses Resume for you when a task failed. Tasks that you stopped stay stopped.")), renew)), groups);
 
   function sentence(task, name) {
     if (task.state === "running") return h("p", {}, h("b", {}, name), ` is currently ${task.activity || "working"}`);
@@ -19,10 +21,10 @@ export function tasksView(root) {
 
   function row(task) {
     const who = bot(task.bot_id), active = task.state === "running" || task.state === "waiting";
-    const again = task.state === "failed" && S.settings.auto_resume && task.tries < 90 && task.retry_at;
+    const failed = task.state === "failed", over = failed && (task.tries > 6 || Date.now() / 1000 - task.updated > 172800), again = failed && S.settings.auto_resume && !over && task.retry_at;
     return h("div", { class: "item task" }, face(who, 34), h("div", { class: "grow" }, sentence(task, who?.name || "A bot"),
       h("p", { class: "small" }, active ? `${task.title}, started ${ago(task.started)}${task.until ? `, works until ${new Date(task.until * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : ""}` : ago(task.finished || task.updated)),
-      task.state === "failed" && h("p", { class: "small bad" }, `Reason: ${task.reason}`), again && h("p", { class: "small faint" }, task.retry_at * 1000 > Date.now() ? `ATLAS tries again in ${Math.max(1, Math.round((task.retry_at - Date.now() / 1000) / 60))} min` : "ATLAS tries again shortly"), task.state === "stopped" && task.reason && task.reason !== "You stopped it" && h("p", { class: "small faint" }, task.reason)),
+      task.state === "failed" && h("p", { class: "small bad" }, `Reason: ${task.reason}`), again && h("p", { class: "small faint" }, task.retry_at * 1000 > Date.now() ? `ATLAS tries again in ${Math.max(1, Math.round((task.retry_at - Date.now() / 1000) / 60))} min` : "ATLAS tries again shortly"), over && h("p", { class: "small faint" }, "ATLAS tried it several times and stopped. Press Resume to try again"), task.state === "stopped" && task.reason && task.reason !== "You stopped it" && h("p", { class: "small faint" }, task.reason)),
       h("span", { class: `tag ${task.state === "completed" ? "good" : task.state === "failed" ? "bad" : active ? "accent" : ""}` }, active && h("span", { class: "dot live" }), { running: "Working", waiting: "Needs your OK", completed: "Completed", failed: "Failed", stopped: "Stopped" }[task.state]),
       active && button("Stop", { icon: "stop", kind: "tiny", click: () => run("task.stop", { id: task.id }) }),
       (task.state === "failed" || task.state === "stopped") && button("Resume", { icon: "play", kind: "tiny main", click: () => run("task.resume", { id: task.id }) }),
@@ -44,7 +46,7 @@ export function tasksView(root) {
   }
   draw();
   const timer = setInterval(draw, 30000);
-  const stops = [on("tasks", draw), on("bots", draw)];
+  const stops = [on("tasks", draw), on("bots", draw), on("settings", () => { switchRenew(); draw(); })];
   return () => { clearInterval(timer); stops.forEach(stop => stop()); };
 }
 

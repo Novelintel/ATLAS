@@ -145,7 +145,7 @@ export function brainView(root, key, compactHead = false) {
   }
 
   function sidebar() {
-    const kept = panel.scrollTop, wanted = matches && new Set(matches), shared = key === "shared" || data.lab;
+    const kept = panel.scrollTop, wanted = matches && new Set(matches), shared = key === "shared" || key.startsWith("group:") || data.lab;
     const lately = data.notes.filter(note => !wanted || wanted.has(note.id)).sort((one, two) => two.last - one.last).slice(0, 40);
     const used = data.sections.filter(section => data.words[section] !== undefined).sort((one, two) => data.words[two] - data.words[one] || one.localeCompare(two)), most = data.words[used[0]] || 1;
     const line = note => {
@@ -191,7 +191,7 @@ export function brainView(root, key, compactHead = false) {
     const kept = shown === chosen.id ? reader.scrollTop : 0;
     shown = chosen.id;
     fill(reader, h("header", { class: "row" }, h("span", { class: "tag tinted", style: `--c:${data.hues[chosen.section]?.hex || "var(--soft)"}` }, h("i"), chosen.section), h("span", { class: "grow" }), data.editable !== false && iconButton("edit", "Edit", () => edit(chosen)), data.editable !== false && iconButton("trash", "Delete", async () => { if (await ask("Delete note", `"${chosen.title}" is removed from this Second Brain.`, "Delete", "danger")) { await run("brain.delete", { key, id: chosen.id }); chosen = null; load(); } }), iconButton("close", "Close", () => pick(null))),
-      h("h2", {}, chosen.title), h("small", { class: "faint" }, `Changed ${when(chosen.updated)}${chosen.by === "user" ? " by you" : data.lab && chosen.by ? ` by ${chosen.by}` : ""}${chosen.read ? `. Read ${ago(chosen.read)}${key === "shared" && bot(chosen.reader) ? ` by ${bot(chosen.reader).name}` : ""}` : ""}`), shot(chosen) && h("img", { class: "note-picture", src: shot(chosen), alt: chosen.title }), !data.lab && chosen.section === "Skills" && skillTools(key, chosen, load), h("div", { class: "text" }, markdown(chosen.body)));
+      h("h2", {}, chosen.title), h("small", { class: "faint" }, `Changed ${when(chosen.updated)}${chosen.by === "user" ? " by you" : data.lab && chosen.by ? ` by ${chosen.by}` : ""}${chosen.read ? `. Read ${ago(chosen.read)}${(key === "shared" || key.startsWith("group:")) && bot(chosen.reader) ? ` by ${bot(chosen.reader).name}` : ""}` : ""}`), shot(chosen) && h("img", { class: "note-picture", src: shot(chosen), alt: chosen.title }), !data.lab && chosen.section === "Skills" && skillTools(key, chosen, load), h("div", { class: "text" }, markdown(chosen.body)));
     reader.scrollTop = kept;
   }
 

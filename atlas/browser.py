@@ -3,6 +3,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import threading
 import time
@@ -317,8 +318,8 @@ def snapped(name):
 
 
 class Link:
-    def __init__(self, url):
-        self.socket = WebSocket(url)
+    def __init__(self, url, patience=30):
+        self.socket = WebSocket(url, patience)
         self.socket.settimeout(None)
         self.count = 0
         self.lock = threading.Lock()
@@ -367,12 +368,12 @@ class Link:
             raise BrowserError(str(detail.get("message") if isinstance(detail, dict) else detail)[:300])
         return answer.get("result", {})
 
-    def expect(self, method, work, seconds=3):
+    def expect(self, method, work, seconds=3, session=None):
         self.events.clear()
         work()
         limit = time.time() + seconds
         while time.time() < limit:
-            found = next((item["params"] for item in list(self.events) if item["method"] == method), None)
+            found = next((item["params"] for item in list(self.events) if item["method"] == method and item.get("sessionId") == session), None)
             if found:
                 return found
             time.sleep(0.05)
@@ -632,6 +633,80 @@ class Cdp:
     ENTER, TAB, ESCAPE, DELETE = "\r", "\t", "\x1b", "\x08"
 
 
+class Tab:
+    def __init__(self, root, session):
+        self.root, self.session, self.live = root, session, True
+
+    @property
+    def open(self):
+        return self.live and self.root.open
+
+    def call(self, method, params=None, timeout=40):
+        return self.root.call(method, params, timeout, sessionId=self.session)
+
+    def expect(self, method, work, seconds=3):
+        return self.root.expect(method, work, seconds, self.session)
+
+    def close(self):
+        self.live = False
+        try:
+            self.root.call("Target.detachFromTarget", {"sessionId": self.session}, 5)
+        except BrowserError:
+            pass
+
+
+class Borrowed(Cdp):
+    def __init__(self, root):
+        self.root, self.link, self.tab = root, None, None
+
+    def targets(self):
+        found = self.root.call("Target.getTargets")["targetInfos"]
+        return [{**item, "id": item["targetId"]} for item in found if item["type"] == "page" and re.match(r"https?://|file:|data:|about:blank", item["url"])]
+
+    def newest(self):
+        targets = self.targets()
+        opened = [item for item in targets if item["id"] not in self.known and item.get("openerId") == self.tab]
+        self.known = {item["id"] for item in targets}
+        chosen = opened[-1] if opened and self.tab else next((item for item in targets if item["id"] == self.tab), None)
+        if not chosen:
+            raise BrowserError("The tab was closed. Use browser_open again")
+        self.attach(chosen)
+
+    known = frozenset()
+
+    def attach(self, chosen):
+        if chosen["id"] != self.tab or not self.link or not self.link.open:
+            if self.link:
+                self.link.close()
+            self.link = Tab(self.root, self.root.call("Target.attachToTarget", {"targetId": chosen["id"], "flatten": True})["sessionId"])
+            self.tab = chosen["id"]
+            self.link.call("Page.enable")
+            self.link.call("Page.bringToFront")
+
+    def fresh(self):
+        tab = self.root.call("Target.createTarget", {"url": "about:blank"})["targetId"]
+        self.known = {item["id"] for item in self.targets()}
+        self.attach({"id": tab})
+
+    def front(self):
+        targets = self.targets()
+        self.known = {item["id"] for item in targets}
+        shown = []
+        for item in targets[:60]:
+            try:
+                session = Tab(self.root, self.root.call("Target.attachToTarget", {"targetId": item["id"], "flatten": True}, 5)["sessionId"])
+                state = session.call("Runtime.evaluate", {"expression": "document.hasFocus() ? 2 : +!document.hidden", "returnByValue": True}, 3).get("result", {}).get("value")
+                session.close()
+            except BrowserError:
+                continue
+            shown.append((state or 0, item))
+        best = max(shown, key=lambda pair: pair[0], default=(0, None))
+        return best[1] if best[0] else None
+
+    def save_to(self, loads):
+        pass
+
+
 class Browser:
     def __init__(self, bot_id, audio=None):
         self.bot_id = bot_id
@@ -816,11 +891,125 @@ class Browser:
                 self.process.terminate()
 
 
+HOMES = {"google-chrome": "google-chrome", "chromium": "chromium", "brave": "BraveSoftware/Brave-Browser", "microsoft-edge": "microsoft-edge", "vivaldi": "vivaldi"}
+TITLES = {"google-chrome": "Chrome", "chromium": "Chromium", "brave": "Brave", "microsoft-edge": "Edge", "vivaldi": "Vivaldi"}
+
+
+def doors():
+    home, found = Path.home(), []
+    for name, folder in HOMES.items():
+        app = FLATPAK.get(name) or FLATPAK.get(f"{name}-browser")
+        for place in (home / ".config" / folder, home / "snap" / name / "current/.config" / folder, home / "snap" / name / "common" / folder, home / ".var/app" / app / "config" / folder):
+            try:
+                port, path = (place / "DevToolsActivePort").read_text().split("\n")[:2]
+                stamp = (place / "DevToolsActivePort").stat().st_mtime
+                socket.create_connection(("127.0.0.1", int(port)), 0.5).close()
+                found.append((stamp, name, f"ws://127.0.0.1:{int(port)}{path}"))
+            except (OSError, ValueError):
+                continue
+    return [(name, address) for _, name, address in sorted(found, reverse=True)]
+
+
+class Guest(Browser):
+    def __init__(self, bot_id, name, root):
+        self.bot_id, self.name, self.title = bot_id, name, TITLES[name]
+        self.loads = saving.Loads(downloads())
+        self.profile = profile_of(name, bot_id)
+        self.driver = Borrowed(root)
+
+    def alive(self):
+        return self.driver.root.open
+
+    def tabs(self):
+        return [(item["title"] or item["url"], item["url"]) for item in self.driver.targets()]
+
+    def open(self, wanted="", new=False):
+        chosen = None if new else self.known(wanted) if wanted else self.driver.front()
+        if chosen:
+            self.driver.known = {item["id"] for item in self.driver.targets()}
+            self.driver.attach(chosen)
+            self.driver.link.call("Page.bringToFront")
+        elif re.match(r"(https?://|file://)?[^\s/]+(\.[^\s/.]+|:\d+)(/|$|\?)|localhost|file://", wanted, re.I) or wanted == "about:blank":
+            self.driver.fresh()
+            super().open(wanted)
+        elif wanted:
+            raise BrowserError(f"No open tab matches '{wanted}', and it is not an address. Open tabs: " + "; ".join(title for title, _ in self.tabs()[:40]))
+        else:
+            self.driver.fresh()
+        time.sleep(0.4)
+
+    def known(self, wanted):
+        plain = lambda address: re.sub(r"^https?://(www\.)?|/$", "", address.strip().lower())
+        goal, targets = plain(wanted), self.driver.targets()
+        for fits in (lambda item: plain(item["url"]) == goal, lambda item: "/" not in goal and "." in goal and re.split(r"[/?#]", plain(item["url"]))[0].endswith(goal), lambda item: "://" not in wanted and "/" not in wanted and goal in item["title"].lower()):
+            found = next((item for item in targets if fits(item)), None)
+            if found:
+                return found
+        return None
+
+    def close(self):
+        if self.driver.link:
+            self.driver.link.close()
+
+
 class Browsers:
     def __init__(self):
         self.lock = threading.Lock()
         self.items = {}
         self.audio = {}
+        self.guests, self.roots, self.knocking = {}, {}, threading.Lock()
+
+    def borrow(self, bot_id, cancel, asks=None, patience=90):
+        with self.knocking:
+            now = self.guests.get(bot_id)
+            if now and now.alive():
+                return now
+            ready = doors()
+            for name, address in ready:
+                root = self.roots.get(address)
+                if not (root and root.open):
+                    root = self.knock(address, TITLES[name], cancel, asks, patience)
+                    self.roots[address] = root
+                self.guests[bot_id] = Guest(bot_id, name, root)
+                return self.guests[bot_id]
+        return None
+
+    def knock(self, address, title, cancel, asks, patience):
+        box = {}
+
+        def work():
+            try:
+                box["link"] = Link(address, patience)
+                if box.get("late"):
+                    box["link"].close()
+            except (OSError, Closed) as error:
+                box["error"] = error
+        thread = background(work, name="browser-knock")
+        until, soon = time.time() + patience, time.time() + 1.5
+        try:
+            while thread.is_alive() and time.time() < until:
+                cancel.wait(0.2)
+                if asks and time.time() > soon:
+                    asks, _ = None, asks(title)
+        finally:
+            box["late"] = "link" not in box
+        if "link" in box:
+            return box["link"]
+        if isinstance(box.get("error"), Closed):
+            raise BrowserError(f"Your user did not allow it in {title}. Do not try again unless they want it")
+        raise BrowserError(f"{title} asked whether ATLAS may use it, and nobody pressed Allow there. Only your user can press it. Ask them, then try again")
+
+    def page(self, bot_id):
+        guest = self.guests.get(bot_id)
+        if guest and guest.alive():
+            return guest
+        self.guests.pop(bot_id, None)
+        return self.items.get(bot_id)
+
+    def leave(self, bot_id):
+        guest = self.guests.pop(bot_id, None)
+        if guest and guest.alive():
+            guest.close()
 
     def get(self, bot_id, audio=None):
         with self.lock:
@@ -837,7 +1026,7 @@ class Browsers:
             return self.items[bot_id]
 
     def rest(self, bot_id):
-        page = self.items.get(bot_id)
+        page = self.page(bot_id)
         if not page or not page.marked or not page.alive():
             return
 
@@ -855,6 +1044,10 @@ class Browsers:
         return bool(current and current.alive())
 
     def close(self, bot_id=None):
+        for key in [bot_id] if bot_id else list(self.guests):
+            self.leave(key)
+        for root in [] if bot_id else list(self.roots.values()):
+            root.close()
         with self.lock:
             for key in [bot_id] if bot_id else list(self.items):
                 item = self.items.pop(key, None)

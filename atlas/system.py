@@ -136,8 +136,8 @@ def watch():
         from .tasks import tasks
         chat = store.get("chats", event["chat_id"]) or {}
         run = tasks.running(event["chat_id"])
-        if chat.get("kind") == "chat" and not (run and run.task_id):
-            notify(bots.get(chat["bot_id"])["name"], message["content"], chat["id"])
+        if chat.get("kind") in ("chat", "group") and not (run and run.task_id):
+            notify(bots.get(message.get("who") or chat["bot_id"])["name"], message["content"], chat["id"])
     bus.on("finished", finished)
     bus.on("failed", finished)
     bus.on("approval", asks)

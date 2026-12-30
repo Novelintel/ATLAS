@@ -18,7 +18,9 @@ The answer is written by your own model. A page of the guide has the button **Ta
 
 ## Where to find things
 
-- **Create a bot:** the + next to Bots
+- **Create a bot or a group:** the + next to Bots
+- **Settings of a group:** click its picture or name in the chat. It has the tabs Members, Second Brain and Daily briefing
+- **Daily briefing:** the profile of a bot, tab Profile, or the tab Daily briefing of a group
 - **Profile of a bot:** click its picture or name in the chat. It has the tabs Profile (name, model, effort, voice and speed), Persona, Second Brain, Apps, Accounts, Messaging (with calls on Discord and other messengers), Routines and Permissions
 - **Export or delete a bot:** the menu with the three dots at the top of its profile. Delete removes the bot with its chats, routines, accounts and Second Brain for good
 - **Rename, archive or delete a chat:** the menu of the chat in the list of chats
@@ -31,7 +33,7 @@ The answer is written by your own model. A page of the guide has the button **Ta
 - **Settings, Your files:** folders that bots may search
 - **Settings, Voice:** microphone, speakers, speech recognition, voice packs
 - **Settings, Quick access:** quick bar and wake word
-- **Settings, Safety:** Payments, See and control the desktop, live view, what Support may read, the browser for bots, how long changes can be undone
+- **Settings, Safety:** Payments, See and control the desktop, live view, what Support may read, your open browser, the browser for bots, resuming failed tasks, how long changes can be undone
 - **Settings, Notifications and start:** notifications, start after login, keep running without the window
 - **Settings, Internet:** what works offline, search page
 - **Settings, Optional features:** Lab, call microphone for other apps, pick up calls in an app, answer messages in an app
@@ -39,7 +41,17 @@ The answer is written by your own model. A page of the guide has the button **Ta
 
 ## What is new
 
-**1.10.0, this version**
+**1.11.0, this version**
+
+- **Groups:** several bots in one chat, with a shared Second Brain. Call one by its name, or let all of them answer one after another
+- **Daily briefing:** one bot or one group tells you what was done, what is planned and what needs you, written or aloud, also by itself at startup
+- **Daily summary:** every bot writes down what it did, sorted by day. Ask "What did you do yesterday?"
+- **Voice messages from a bot:** ask for one in ATLAS or in any linked messaging app
+- **Your open browser and apps:** a bot can work in the browser, tabs and windows you already have open, or open new ones
+- **Earlier chats:** a bot can look up what was written in its other chats and in its groups, not only its notes about them
+- **Tasks** has a switch for resuming failed tasks by itself, and shows when ATLAS has given up on one
+
+**1.10.0**
 
 - **New Second Brain designs:** Brain, Orbs, Tree and City, next to List, Graph and Nebula. Every light is a note. In City, cars, people and planes move around the notes. Choose the design at the top of a Second Brain, or under Settings, Appearance
 - **New notes fly to their place** while you watch. Rest the mouse on a note to read its start
@@ -78,6 +90,38 @@ The answer is written by your own model. A page of the guide has the button **Ta
 Press **+** next to Bots to create one. Click its picture or name in the chat to open the profile with persona, Second Brain, apps, accounts, messaging, routines and permissions.
 
 A new bot can be empty, or one of eight ready-made ones: everyday helper, study helper, file organizer, news scout, writing partner, coding partner, computer doctor and planner. They come with a persona, fitting permissions and a few ideas. You can change everything later.
+
+## Groups
+
+A group is one chat with several bots. Press **+** next to Bots, choose **Create a group**, give it a name, say what it is for, and pick your bots or create new ones there.
+
+- **Call one by its name,** for example "Susan, what did you find?", and only that bot answers. Without a name everybody answers, one after another, in the order under Members. Each one reads what the others said before, also in earlier messages
+- **They work one at a time,** so your computer never runs two models at once. With different models each change takes some seconds, because the next model has to be loaded
+- **Nothing is taken away from a bot.** It keeps its own model, voice, permissions, apps, accounts, messaging and routines, and its own chats. You set them in its profile as before. A routine that you plan in a group reports in the group
+- **The group has a Second Brain of its own.** Every bot of the group can read and change all notes in it. The title of a note starts with the name of the bot that wrote it, for example "Susan: Sources". Skills, tips and what they know about you have no name, because everybody writes there. The notes a bot has outside of the group stay with that bot
+- The shared Second Brain in the sidebar is something else. Groups can read it too and add general tips, but nothing private
+- **Stop** ends the turn of all of them. A message that you write in between is read by the next one
+
+**Change a group later:** click its picture or name in the chat.
+
+- **Add a bot to the group:** **Add a bot** under Members. A group has 2 to 12 bots, and a bot can be in several groups. Two bots in one group cannot have the same name
+- **Remove a bot from the group:** the **x** next to it. The bot itself stays
+- **Order of the answers:** the arrow next to a bot lets it answer earlier
+- **Delete a group:** the menu with the three dots at the top. Its chats and its Second Brain are gone, but the bots stay
+
+**In messengers** such as Discord or Telegram you write with a single bot, not with the whole group. There the bot can still read the notes and chats of its groups.
+
+A group cannot be called, because a call needs one voice that answers right away. In a group the next model often has to be loaded first. Call one of its bots instead.
+
+## Daily briefing
+
+A short report about what was done last, what is planned for today and which tasks need you. Only one bot or one group can have it. In a group every bot tells its own part, one after another.
+
+1. Open the profile of a bot, or the page of a group, and switch on **Daily briefing**
+2. Under **What else should be in it?** you can add wishes, for example the weather in Rome or new emails. The bot looks them up with its tools and apps
+3. Switch on **At startup** if it should come by itself, once a day, when ATLAS starts or when you first unlock the computer. With **Say it aloud** you hear it. Without it, ATLAS opens and writes it in the chat
+
+Without **At startup** you ask for it: "Give me the daily briefing", or "Read me the daily briefing" if you want to hear it. The button **Give it now** does the same. To get it right after you switch on the computer, ATLAS has to start with it: **Start after login** under Settings, Notifications and start. Saying it aloud needs a voice pack.
 
 ## Quick bar
 
@@ -124,6 +168,8 @@ Switch **Memory** off in a chat, and the bot still saves what is important, but 
 
 Switch it on again, and new notes are shared with the other chats of this bot. ATLAS asks whether the notes from before should be shared too. If you keep them separate, only this chat can still read them.
 
+**Daily summary:** a bot writes one short line for everything it finished into one note with this name, under Logs. The lines are sorted by day, so it does not mix up the days. Ask "Give me a summary of yesterday's work" or "What did you do on Monday?" A group has its own Daily summary in the Second Brain of the group, with the name of the bot in every line. The last 90 days with work are kept.
+
 A note can have a picture. Add one yourself with **New note**, or let the bot do it: if you send a picture of something that will come up again, such as an app, a logo or a device, it keeps it under Pictures. Bots can also cut out a part of a screenshot. Recognising needs a model that sees images. Saved pictures are made smaller, and hidden details such as the place where a photo was taken are removed.
 
 Every note belongs to a category, such as Knowledge, Skills or Lessons. Choose **Other** to make a category of your own, for example Work. The bot can use it from then on.
@@ -141,6 +187,15 @@ Point at a note to see how it starts, and click it to read it. Click the name of
 - **Filter:** by category, by the time a note was last read or edited, by who wrote it, and by pictures. It works together with the search
 
 This is the same for the Second Brain of a bot, the shared one and those in a lab. The menu **⋯** of a Second Brain has backup, restore, export and import. The nebula follows the idea of the Obsidian plugin [Nebula](https://github.com/7evyr/obsidian-nebula), and the brain, orbs, tree and city follow the look of [Neuralux](https://github.com/sri-kkay/neuralux). Both are written from scratch for ATLAS.
+
+### Earlier messages and other chats
+
+Can a bot read previous messages? Yes:
+
+- **In the same chat:** everything that was written there. If the chat gets longer than the model can hold, the bot saves the important parts and goes on in a new part
+- **In a group:** everything that you and the other bots wrote there
+- **Other chats:** it knows its notes about them, and it can look up the exact words when it needs them. It finds its own chats with you, also those from messengers and calls, and the chats of its groups. Ask for example "What did we say about the holiday last week?" This only happens when it is needed, so it makes nothing slower
+- **Not at all:** the private chats of other bots, and chats with **Memory** off. A bot in a chat with Memory off cannot look into your other chats either
 
 ## Documents
 
@@ -209,6 +264,18 @@ Exact window positions work on GNOME, KDE Plasma, Sway, Hyprland and in every X1
 If you stop the screen sharing with the button of your system, the bot stops too and asks before it goes on.
 
 Bots cannot open the notes of other bots with their file tools. Commands in the terminal can do anything that you can do on this computer. ATLAS stops commands that name its private folder, but a command that reaches it in a roundabout way would get through. If a bot should never see the notes of another one, set its Terminal permission to Ask or Off.
+
+### Your open browser and apps
+
+A bot has a browser of its own, separate from yours. If you say "my browser", "the tab I have open" or "the browser that is already running", it works in yours instead, with your tabs and sign-ins. It can go on in an open tab or open a new one. It does not close or change tabs you did not ask about.
+
+**Set it up once** for Chrome, Brave, Edge, Vivaldi and Chromium: open **chrome://inspect/#remote-debugging** in that browser and tick **Allow remote debugging for this browser instance**. The first time a bot wants in, the browser asks you, and you press **Allow**. After a restart of ATLAS or of the browser it asks again. The same steps stand under Settings, Safety, **Your open browser**.
+
+Without the tick the bot uses your open browser with mouse and keyboard. That needs **See and control the desktop** and is slower and less exact. In **Firefox** it always works this way, and there the bot can also read the text and buttons of the page.
+
+**Other apps:** if you ask for an app that is already open, the bot brings its window to the front and works in there. If it is closed, the bot starts it. Say "open a new window" if you want one more. This needs **See and control the desktop**. Without it a bot can only start apps.
+
+In your own browser, websites see you and not the bot. Give this only to bots you trust, and look at their **Desktop** permission.
 
 ## Undo
 
@@ -317,7 +384,8 @@ Normally you do not have to choose the ATLAS microphone and speaker in the app, 
 
 Once the bot is connected, every way works the same. It answers, does tasks on the computer, searches the web, plans routines and uses its Second Brain. What it may do is set under Permissions. The differences:
 
-- **Files:** over a direct connection or a website the bot sends you the file. In an app on the computer it writes where the file is. You can ask it to attach the file with mouse and keyboard
+- **Files:** over a direct connection or a website the bot sends you the file. In an app on the computer ATLAS pastes the file into the conversation. If the app does not take it, the bot writes where the file is
+- **Voice messages:** ask for one and the bot speaks it with its own voice. Telegram, Discord and Matrix show it as a real voice message, everywhere else it is a sound file
 - **Calling you:** on a website your phone rings. On Discord you get an invitation into the voice channel. From an app on the computer the bot has to press the call button itself
 - **Asking for permission:** in messages the bot asks you there, and you answer yes, always or no. If it picks up a call in an app on the computer, the question appears in ATLAS, or in the messenger in which you announced the call. Set what it needs to allowed before you leave
 
@@ -417,9 +485,20 @@ A bot can also use a messenger the way you do, for example to answer somebody el
 
 Check whether the service allows automated accounts. Some do not and may block them.
 
+### Voice messages from a bot
+
+Ask for it: "Send me a voice message about it", or "Send me the result as a voice message on Discord". The bot speaks the text with its own voice. It sends voice messages only if you ask for them, or as an answer to a voice message from you.
+
+- **In a chat in ATLAS** it appears with a player
+- **Telegram, Discord and Matrix** show it as a real voice message
+- **Other direct connections and websites,** such as WhatsApp, get it as a sound file that you can play in the chat
+- **Apps linked with Answer messages in an app** get it as a sound file too. ATLAS pastes it into the conversation. This only works if the app takes pasted files. If not, the bot tells you
+
+It needs a voice pack, see Voices.
+
 ### If a call or a message does not work
 
-- **The bot does not answer messages:** ATLAS has to run. Switch on **Always reachable** under Messaging in the profile. The **Inbox** in the sidebar shows for each app whether messages and calls are on
+- **The bot does not answer in Telegram, Discord, WhatsApp or another messenger:** ATLAS has to run. Without it no answer goes out in Telegram or anywhere else. Switch on **Always reachable** under Messaging in the profile. The **Inbox** in the sidebar shows for each app whether messages and calls are on
 - **The bot does not pick up in WhatsApp, Telegram or another website:** press **Calls** next to the app under Messaging, and check that your name stands there exactly as the app shows it. The bot has to be signed in there. While it works on another website, it does not see calls
 - **The bot does not come into the Discord channel:** press **Calls** next to Discord. Be alone in the channel, or write "call me here". The bot needs the permissions **Connect** and **Speak** there
 - **The bot does not pick up in an app on the computer:** the screen has to be unlocked and the computer awake. Check your name, and that the app is signed in with the account of the bot. Close Discord, Slack, Signal or Element once, so that ATLAS opens it
@@ -556,6 +635,8 @@ Web searches need no account: ATLAS asks DuckDuckGo, and Startpage when DuckDuck
 
 Before a bot does something that cannot be undone, ATLAS writes the step down. If the power fails or ATLAS crashes, the task continues later with that list: finished steps are not done again. If it is unclear whether a step was finished, the bot has to check first. Before it repeats a message, a payment or a final click, it asks you.
 
+**Failed tasks resume by themselves.** If something other than you ends a task, for example a crash, a lost connection or a full memory, it says **Failed** with the reason, and ATLAS presses Resume for you. It waits a little longer after every try and stops after seven tries without progress, or after two days. Then **Tasks** says so, and you can press Resume yourself. If you stop a task, it says **Stopped**, and ATLAS leaves it alone. The switch is on the page **Tasks** and under Settings, Safety, **Resume failed tasks**.
+
 This works for steps that ATLAS can see. A program that was started in the terminal can have effects of its own, which ATLAS cannot take back.
 
 ## Lab
@@ -619,6 +700,8 @@ For calls, connect Discord and press **Calls** next to it. Enter a voice channel
 - **Use the largest model that still runs fast.** Models shows the expected speed before you download. Large models of the MoE kind run well even if they are larger than your graphics memory
 - **Choose the effort below the message field.** Low answers quickly, High and Max are for difficult tasks. **No limit** leaves out every limit for steps, thinking and time, so only the model and its context count. It can take long, and Stop always works. The profile of a bot sets the effort for its new chats. For simple questions switch Thinking off
 - **Make several bots** for different things, such as school, work and home. Each one has its own memory, voice and permissions
+- **Put them into a group** if they should work on the same thing, for example one that finds sources and one that writes
+- **Start the day with a daily briefing** of what was done and what is planned
 - **Teach a task once** with **Teach** below the message field, and the bot remembers the steps
 - **Let work happen by itself** with a routine, for example "every Friday at 4, sort my downloads"
 - **Use the quick bar** to ask or dictate in every program without opening ATLAS

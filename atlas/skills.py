@@ -222,7 +222,7 @@ def clean(age=14 * 86400):
     base = paths.WORKSPACE / "skills"
     if not base.is_dir():
         return
-    places = [brain.shared()] + [brain.of_bot(bot["id"]) for bot in store.all("bots")] + [brain.own_of(chat) for chat in store.all("chats")]
+    places = [brain.shared()] + [brain.of_bot(bot["id"]) for bot in store.all("bots")] + [brain.of_team(team) for team in store.all("teams")] + [brain.own_of(chat) for chat in store.all("chats")]
     titles, used = set(), set()
     for place in places:
         for note in place.notes():

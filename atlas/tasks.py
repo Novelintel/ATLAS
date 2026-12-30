@@ -1,12 +1,13 @@
 import threading
 import time
 
-from . import agent, brain, steps, tools, undo
+from . import agent, brain, diary, steps, tools, undo
 from .browser import browsers
 from .bus import bus
 from .desktop import desktop
 from .engine import EngineError, Stopped
 from .errors import explain
+from .groups import groups
 from .log import background, log, trace
 from .permissions import approvals
 from .store import settings, store
@@ -42,6 +43,7 @@ class Tasks:
             if self.runs.get(old) is run:
                 del self.runs[old]
             self.runs[new] = run
+        groups.moved(old, new)
 
     def newest(self, chat_id):
         chat = store.get("chats", chat_id)
@@ -74,6 +76,8 @@ class Tasks:
         keeper = self.keepers.pop(chat_id, None)
         if keeper:
             keeper.cancel.set("new message")
+        if chat.get("kind") == "group":
+            return groups.say(chat, text, files, hidden, lately=self.lately(chat, brain.of_chat(chat), hidden))
         home = brain.of_chat(chat)
         row = agent.user_row(home, text, files, hidden, self.lately(chat, home, hidden), chat["bot_id"])
         if extra:
@@ -89,12 +93,15 @@ class Tasks:
                 return run, bool(waiting)
         while self.runs.get(chat_id):
             time.sleep(0.02)
+        return self.fresh(chat, bot, row, kind or chat.get("kind") or "chat", speak=speak, on_done=on_done), False
+
+    def fresh(self, chat, bot, row, kind, **more):
         earlier = []
-        for task in store.all("tasks", "chat_id=? and state='failed'", (chat_id,)):
+        for task in store.all("tasks", "chat_id=? and bot_id=? and state='failed'", (chat["id"], bot["id"])):
             earlier += steps.load(task["id"])
-            self.repair(chat_id)
+            self.repair(chat["id"])
             self.update(task["id"], state="stopped", by_user=True, reason="You went on in the chat")
-        return self.launch(chat, bot, row, kind or chat.get("kind") or "chat", speak=speak, on_done=on_done, earlier=earlier), False
+        return self.launch(chat, bot, row, kind, earlier=earlier, **more)
 
     def source(self, chat, kind=None):
         if kind == "call" or chat.get("kind") == "call":
@@ -109,8 +116,9 @@ class Tasks:
             return None
         return brain.lately(home)
 
-    def launch(self, chat, bot, row=None, kind="chat", task=None, speak=None, on_done=None, earlier=()):
+    def launch(self, chat, bot, row=None, kind="chat", task=None, speak=None, on_done=None, earlier=(), turn=None, aloud=False):
         run = agent.Run(chat, bot, kind, task, speak)
+        run.round, run.aloud = turn, aloud
         run.earlier = list(earlier)
         run.granted = self.grants.setdefault(chat["id"], set())
         with self.lock:
@@ -126,6 +134,7 @@ class Tasks:
         state, reason, answer = "completed", "", ""
         run.show("thinking", "")
         try:
+            groups.wait(run)
             answer = run.work()
         except Stopped as stop:
             state = "stopped"
@@ -135,6 +144,7 @@ class Tasks:
         except Exception as error:
             trace("run")
             state, reason = "failed", explain(error)
+        groups.done(run)
         browsers.rest(run.bot["id"])
         desktop.leave(run)
         live = run.live
@@ -153,6 +163,13 @@ class Tasks:
                 on_done(run, state, answer, reason)
             except Exception:
                 trace("run")
+        if run.aloud and state == "completed":
+            from .briefing import briefing
+            briefing.read(run, answer)
+        if run.round:
+            if groups.over(run, state, late):
+                return
+            late = []
         if late and state != "failed" and not self.closing:
             chat = store.get("chats", run.chat_id)
             for row in late[:-1]:
@@ -163,10 +180,13 @@ class Tasks:
             run.cancel = agent.Cancel()
             self.keepers[run.chat_id] = run
             try:
-                if len(answer) + run.used_tools * 100 > 40:
+                team = run.round.runs if run.round else [run]
+                if len(answer) + run.used_tools * 100 > 40 or len(team) > 1:
                     agent.reflect(run)
-                if run.skills:
-                    agent.improve(run)
+                for each in team:
+                    if each.skills:
+                        each.cancel = run.cancel
+                        agent.improve(each)
             except (Stopped, EngineError):
                 pass
             finally:
@@ -180,7 +200,7 @@ class Tasks:
             task = store.get("tasks", run.task_id) if run.task_id else None
             origin = (self.newest((task or {}).get("origin")) or {}).get("id")
             for place in {run.chat_id if chat else None, origin} - {None}:
-                row = store.add_message(place, {"role": "changes", "content": "", "turn": run.turn, "count": len(found)})
+                row = store.add_message(place, {"role": "changes", "content": "", "turn": run.turn, "count": len(found), **({"who": run.bot["id"]} if run.group else {})})
                 bus.emit("message", chat_id=place, message=row)
 
     def settle(self, run, state, reason, answer):
@@ -200,6 +220,10 @@ class Tasks:
         try:
             run.progress(True)
             run.brain.log({"completed": f"Completed: {task['title']}", "failed": f"Failed: {task['title']} ({reason})", "stopped": f"Stopped: {task['title']} ({reason})"}[state])
+            if state == "completed" and task.get("instructions"):
+                run.noted = diary.add(run.brain, task["title"])
+            elif state == "failed" and (tries >= len(BACKOFF) or not settings.get("auto_resume")):
+                diary.add(run.brain, f"Could not finish: {task['title']} ({reason})")
         except OSError:
             trace("task")
         if state == "completed":
@@ -209,16 +233,16 @@ class Tasks:
         origin = (self.newest(task.get("origin")) or {}).get("id")
         if origin and state in ("completed", "failed"):
             text = answer if state == "completed" else f"I could not finish it: {reason}"
-            row = store.add_message(origin, {"role": "assistant", "content": text, "about": task["title"], "task_id": task["id"], "files": [path for path in run.files][-12:]})
+            row = store.add_message(origin, {"role": "assistant", "content": text, "about": task["title"], "task_id": task["id"], "files": [path for path in run.files][-12:], **({"who": run.bot["id"]} if run.group else {})})
             bus.emit("message", chat_id=origin, message=row)
             bus.emit("report", chat_id=origin, task=task, text=text, state=state)
 
     def start(self, bot, title, instructions, until=0, origin=None, routine=None, channel=None, files=()):
         source = store.get("chats", origin) if origin else None
-        chat = self.new_chat(bot, title[:60], "task", titled=True, memory=source.get("memory", True) if source else True, watch=bool(source and source.get("watch")), folder=source.get("folder", "") if source else "", brain_id=(source.get("brain_id") or source["id"]) if source else None, model=source.get("model") if source else None, channel=channel)
+        chat = self.new_chat(bot, title[:60], "task", titled=True, memory=source.get("memory", True) if source else True, watch=bool(source and source.get("watch")), folder=source.get("folder", "") if source else "", brain_id=(source.get("brain_id") or source["id"]) if source else None, model=source.get("model") if source else None, channel=channel, **({"group": source["group"]} if source and source.get("group") else {}))
         task = self.create(bot, chat["id"], title, instructions, True, until, origin, routine)
         extra = f"\n\nWork on this until {time.strftime('%A %H:%M', time.localtime(until))}." if until else ""
-        self.launch(chat, bot, agent.user_row(brain.of_chat(chat), instructions + extra, files, lately="", who=bot["id"]), "task", task)
+        self.launch(chat, bot, agent.user_row(brain.of_chat(chat, bot["id"]), instructions + extra, files, lately="", who=bot["id"]), "task", task)
         return task
 
     def stop(self, chat_id=None, task_id=None, reason="stopped"):
@@ -242,7 +266,7 @@ class Tasks:
         chat, bot = store.get("chats", task["chat_id"]), store.get("bots", task["bot_id"])
         if not chat or not bot:
             raise ValueError("The chat of this task was deleted")
-        if self.runs.get(chat["id"]):
+        if self.runs.get(chat["id"]) or chat["id"] in groups.rounds:
             raise ValueError("This chat is busy at the moment")
         cause = task.get("reason") or "an interruption"
         known, earlier = steps.summary(task_id)
@@ -250,7 +274,7 @@ class Tasks:
         task = self.update(task_id, state="running", activity="picking up where it stopped", reason="", finished=0, tries=task.get("tries", 0) if automatic else 0)
         note = f"Your work was interrupted ({cause}). The steps above are already done. Check the current state shortly and continue until the task is finished: {task.get('instructions') or task['title']}" + (f"\n\n{known}" if known else "")
         store.add_message(chat["id"], {"role": "note", "content": "Resumed automatically" if automatic else "Resumed"})
-        self.launch(chat, bot, {"role": "user", "content": note, "hidden": True}, "task" if task.get("background") else chat.get("kind") or "chat", task, on_done=self.answerer(chat), earlier=earlier)
+        self.launch(chat, bot, {"role": "user", "content": note, "hidden": True}, "task" if task.get("background") else "chat" if chat.get("kind") == "group" else chat.get("kind") or "chat", task, on_done=self.answerer(chat), earlier=earlier)
         return task
 
     def answerer(self, chat):
@@ -294,7 +318,7 @@ class Tasks:
         for task in store.all("tasks", "state='failed'"):
             if task.get("by_user") or task.get("tries", 0) > len(BACKOFF) or task.get("retry_at", 0) > now or now - task["updated"] > 86400 * 2:
                 continue
-            if self.runs.get(task["chat_id"]):
+            if self.runs.get(task["chat_id"]) or task["chat_id"] in groups.rounds:
                 continue
             try:
                 self.resume(task["id"], automatic=True)

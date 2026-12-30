@@ -7,6 +7,7 @@ import socket
 import struct
 import threading
 import time
+from pathlib import Path
 
 from .log import log
 
@@ -139,6 +140,13 @@ class Connection:
 def text(body, start=0):
     size = struct.unpack_from("=I", body, start)[0]
     return body[start + 4:start + 3 + size].decode("utf-8", "replace")
+
+
+def offer(what):
+    if isinstance(what, str):
+        return dict.fromkeys(TEXTS, what.encode())
+    links = [Path(path).as_uri() for path in what]
+    return {"text/uri-list": "".join(f"{link}\r\n" for link in links).encode(), "x-special/gnome-copied-files": "\n".join(["copy", *links]).encode()}
 
 
 def drained(pipe, limit=200000, patience=3):
@@ -440,20 +448,20 @@ class Hands:
                 self.link.on.pop(old, None)
                 self.link.send(old, 1)
 
-    def paste(self, words):
+    def paste(self, what):
         if not self.device:
             return False
-        data, given = words.encode(), []
+        kinds, given = offer(what), []
 
         def asked(code, body):
             if code == 0 and self.link.files:
-                poured(self.link.files.pop(0), data)
+                poured(self.link.files.pop(0), kinds.get(text(body), b""))
                 given.append(time.time())
             elif code == 1:
                 self.link.send(source, 1)
         source = self.link.new(asked)
         self.link.send(self.clips, 0, source)
-        for kind in TEXTS:
+        for kind in kinds:
             self.link.send(source, 0, kind)
         self.link.send(self.device, 0, source)
         self.link.sync()

@@ -6,6 +6,7 @@ from .. import desktop as control
 from .. import sight, windows
 from ..desktop import desktop
 from ..live_view import live, possible
+from ..log import log
 from ..permissions import allowed, is_payment, require
 from ..store import settings
 from . import choice, number, tool
@@ -220,11 +221,35 @@ def window_act(run, action, window="", left=None, top=None, right=None, bottom=N
     return windows.arrange(action, window, left, top, right, bottom, x, y)
 
 
-@tool("open_app", "Start an installed application or list all applications.", {"name": "Name of the app, or 'list'", "target?": "File or address to open with it"}, "desktop", lambda a: f"opening {a.get('name', 'an app')}")
-def open_app(run, name, target=""):
+@guarded("desktop")
+def present(run, name):
+    app, found = windows.opened(name)
+    if not found:
+        return ""
+    item = next((entry for entry in found if entry["active"]), found[0])
+    try:
+        shown = f"{windows.show(item)} is in front now"
+    except control.DesktopError as error:
+        shown = f"Its window is {item['app']} - {item['title']}, but it did not come to the front: {error}"
+    more = f" It has {len(found)} windows: " + "; ".join(entry["title"] for entry in found[:12]) + ". Use window_act with focus for another one." if len(found) > 1 else ""
+    return f"{app} was already open, so you use it as it is. {shown}.{more} Only if your user wants one more window, use open_app with new.\n" + desktop.reader().describe(f"{item['app']} {item['title']}", 60)[:3500]
+
+
+@tool("open_app", "Use an installed application, or list all applications. If the app is already open, its open window comes to the front and you work in there, with everything your user has open in it. Otherwise the app is started.", {
+    "name": "Name of the app, or 'list'", "target?": "File or address to open with it", "new?": {"type": "boolean", "description": "true opens one more window, although the app is already open. Only if your user wants that"},
+}, "desktop", lambda a: f"opening {a.get('name', 'an app')}")
+def open_app(run, name, target="", new=False):
     if name.strip().lower() == "list":
         return ", ".join(item["name"] for item in control.applications())
     require(run, "desktop", f"Open {name}", target)
-    opened = control.launch(name, target, switched_on())
+    if switched_on() and not new and not target:
+        try:
+            shown = present(run, name)
+        except (control.DesktopError, OSError) as error:
+            log("desktop", f"open windows: {error}")
+            shown = ""
+        if shown:
+            return shown
+    opened = control.launch(name, target, switched_on(), new)
     time.sleep(2.5)
-    return f"{opened} is starting." + (" Use screen_look to continue" if switched_on() else "")
+    return f"{opened} {'opens it' if target else 'is starting'}." + (" Use screen_look to continue" if switched_on() else "")

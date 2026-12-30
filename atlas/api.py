@@ -6,11 +6,13 @@ from pathlib import Path
 from PIL import Image, ImageOps
 
 from . import VERSION, agent, bots, brain, catalog, connectors, found, hub, jobs, log as journal, mcp, network, paths, permissions, plugins, power, quick, routines, runtime, shortcut, skills, sound, starters, steps, studio, system, teach, undo, updates, voice as speech
+from .briefing import briefing
 from .bus import bus
 from .app_calls import pickup
 from .call import calls, lines
 from .channels import KINDS, channels
 from .engine import EFFORT, engine
+from .groups import groups
 from .hardware import hardware
 from .lab import lab
 from .library import library
@@ -62,7 +64,7 @@ def public_settings():
 @action("state")
 def state():
     return {
-        "version": VERSION, "newer": system.newer, "home": str(Path.home()), "data": str(paths.DATA), "settings": public_settings(), "bots": bots.listing(), "chats": chat_list(), "models": store.all("models"), "studio": studio.view(), "jobs": jobs.jobs.view(),
+        "version": VERSION, "newer": system.newer, "home": str(Path.home()), "data": str(paths.DATA), "settings": public_settings(), "bots": bots.listing(), "groups": groups.listing(), "chats": chat_list(), "models": store.all("models"), "studio": studio.view(), "jobs": jobs.jobs.view(),
         "engine": engine.view(), "runs": [run.view() for run in list(tasks.runs.values())], "approvals": approvals.view(), "tasks": task_list(), "routines": store.all("routines"), "channels": channels.view(),
         "voice": speech.status(), "voices": speech.voices(), "call": calls.view(), "rings": [item["view"] for item in list(calls.ringing.values())], "apps": [connectors.public(app) for app in catalog.APPS], "app_groups": catalog.GROUPS,
         "kinds": KINDS, "permissions": [{key: group[key] for key in ("id", "name", "about")} for group in permissions.GROUPS], "presets": {name: permissions.preset(name) for name in permissions.PRESETS},
@@ -91,6 +93,8 @@ def chat_new(bot_id, memory=True, model="", effort="", thinking=True, watch=Fals
         extra["model"] = model
     if effort in EFFORT:
         extra["effort"] = effort
+    if store.get("teams", bot_id):
+        return groups.new_chat(groups.get(bot_id), **{key: extra[key] for key in ("memory", "watch", "folder")})
     return tasks.new_chat(bots.get(bot_id), **extra)
 
 
@@ -107,7 +111,7 @@ def chat_send(chat_id, text="", files=()):
         raise ValueError("Write a message first")
     checked = [str(paths.inside(paths.UPLOADS, Path(name).name)) for name in files]
     chat = store.get("chats", chat_id)
-    if chat and not agent.model_for(bots.get(chat["bot_id"]), chat):
+    if chat and not store.all("models") or chat and chat.get("kind") != "group" and not agent.model_for(bots.get(chat["bot_id"]), chat):
         raise ValueError("Download a model first. You find them under Models")
     tasks.send(chat_id, text.strip(), checked)
     return {"ok": True}
@@ -128,6 +132,8 @@ def chat_update(chat_id, **changes):
         allowed["titled"] = True
     if "archived" in allowed:
         allowed["archived"] = 1 if allowed["archived"] else 0
+    if (store.get("chats", chat_id) or {}).get("kind") == "group":
+        allowed = {key: value for key, value in allowed.items() if key not in ("model", "effort", "thinking")}
     chat = store.change("chats", chat_id, **allowed)
     run = tasks.running(chat_id)
     if run and "folder" in allowed:
@@ -139,7 +145,7 @@ def chat_update(chat_id, **changes):
     if "memory" in allowed:
         for item in (run, tasks.keepers.get(chat_id)):
             if item:
-                item.brain = brain.of_chat(chat)
+                item.brain = brain.of_chat(chat, item.bot["id"])
     if allowed.get("model"):
         engine.warm(allowed["model"])
     bus.emit("chats")
@@ -166,7 +172,8 @@ def chat_fork(chat_id, message_id):
     if not chat or not row or row["chat_id"] != chat_id:
         raise ValueError("This message does not exist anymore")
     kept = {key: chat[key] for key in ("memory", "effort", "thinking", "model", "watch", "folder") if key in chat}
-    fresh = tasks.new_chat(bots.get(chat["bot_id"]), f"{chat['title'][:70]} (copy)", titled=True, **kept)
+    title = f"{chat['title'][:70]} (copy)"
+    fresh = groups.new_chat(groups.get(chat["bot_id"]), title=title, titled=True, **{key: value for key, value in kept.items() if key not in ("model", "effort")}) if chat.get("kind") == "group" else tasks.new_chat(bots.get(chat["bot_id"]), title, titled=True, **kept)
     for item in store.messages(chat_id):
         if item["seq"] <= row["seq"] and item["role"] != "changes":
             store.add_message(fresh["id"], {key: value for key, value in item.items() if key not in ("id", "chat_id", "seq")})
@@ -209,7 +216,7 @@ def message_read(message_id, text=""):
     if not row:
         return
     chat = store.get("chats", row["chat_id"])
-    bot = bots.get(chat["bot_id"])
+    bot = bots.get(row.get("who") or chat["bot_id"])
     voice.check()
     voice.read_aloud(row["content"], bot.get("voice") or settings.get("voice"), float(bot.get("voice_speed") or 1), message_id)
 
@@ -350,6 +357,42 @@ def channel_calls(bot_id, id, on, values=None):
 def channel_remove(bot_id, id):
     channels.close(id)
     bots.drop_part(bot_id, "channels", id)
+
+
+@action("browser.open")
+def browser_doors():
+    from .browser import TITLES, doors
+    return [TITLES[name] for name, _ in doors()]
+
+
+@action("briefing.set")
+def briefing_set(kind, id, on=True, startup=False, voice=False, wish=""):
+    return briefing.change(kind, id, bool(on), startup, voice, wish)
+
+
+@action("briefing.now")
+def briefing_now(aloud=False):
+    return briefing.start(bool(aloud))
+
+
+@action("groups")
+def groups_view():
+    return groups.listing()
+
+
+@action("group.create")
+def group_create(name, members, about=""):
+    return groups.create(name, members, about)
+
+
+@action("group.update")
+def group_update(group_id, **changes):
+    return groups.update(group_id, {key: value for key, value in changes.items() if key in ("name", "members", "about")})
+
+
+@action("group.delete")
+def group_delete(group_id):
+    groups.remove(group_id)
 
 
 @action("routine.save")

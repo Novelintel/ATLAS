@@ -171,7 +171,7 @@ class AppTests(Base):
         link, said = App(self.bot["id"], {"id": "s2", "kind": "app", "name": "Signal", "app": "Signal", "caller": "Alex Miller"}), []
         with mock.patch.object(chats, "send", lambda item, text: said.append(text)), mock.patch.object(system, "locked", lambda: True):
             link.deliver("Later.")
-        self.assertEqual((said, link.late, link.state), ([], ["Later."], "waiting"))
+        self.assertEqual((said, link.late, link.state), ([], [("Later.", [])], "waiting"))
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-export const S = { bots: [], chats: [], tasks: [], models: [], routines: [], approvals: [], runs: new Map(), jobs: new Map(), channels: {}, settings: {}, engine: {} };
+export const S = { bots: [], groups: [], chats: [], tasks: [], models: [], routines: [], approvals: [], runs: new Map(), jobs: new Map(), channels: {}, settings: {}, engine: {} };
 const listeners = new Map();
 
 export function on(kind, handler) {
@@ -90,6 +90,7 @@ export function fill(node, ...children) {
 }
 
 const PATHS = {
+  up: "M7 14l5-5 5 5", users: "M9 6a3 3 0 100 6 3 3 0 000-6zM3 19c.400-3.500 3-5 6-5s5.600 1.500 6 5M15.500 6.500a2.700 2.700 0 010 5.300M17 14.300c2.300.400 3.700 1.900 4 4.700", sun: "M12 8a4 4 0 100 8 4 4 0 000-8zM12 3v2M12 19v2M3 12h2M19 12h2M5.600 5.600L7 7M17 17l1.400 1.400M18.400 5.600L17 7M7 17l-1.400 1.400",
   undo: "M9 6L4.500 10.500 9 15M5 10.500h9a5 5 0 010 10h-3", branch: "M7 8a2 2 0 100-4 2 2 0 000 4zM7 20a2 2 0 100-4 2 2 0 000 4zM17 10a2 2 0 100-4 2 2 0 000 4zM7 8v8M17 10c0 4-10 2-10 6", teach: "M9 11V5.500a1.500 1.500 0 013 0V11M12 10.500V9a1.500 1.500 0 013 0v2M15 11a1.500 1.500 0 013 0v4a5.500 5.500 0 01-5.500 5.500c-2.500 0-3.700-1-5-3L5 14.500a1.500 1.500 0 012.500-1.700L9 14.500V11", bolt: "M13 3L5 14h6l-1 7 8-11h-6z", ear: "M7 10a5 5 0 0110 0c0 3.500-3.500 4-3.500 7a3 3 0 01-5.500 1.700M10 10.500a2 2 0 114 0c0 1.500-1.500 1.700-1.500 3",
   chat: "M4 5h16v11H9l-5 4z", tasks: "M4 6l1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17M12 6.5h8M12 12.5h8M12 18.5h8", brain: "M12 9.5a2.5 2.5 0 100 5 2.5 2.5 0 000-5zM3 12c0-2.8 4-5 9-5s9 2.200 9 5-4 5-9 5-9-2.200-9-5zM17.500 5.500v.01M6 18.500v.01",
   inbox: "M4 13l2.500-8h11L20 13v6H4zM4 13h5l1 2.500h4l1-2.500h5", hardware: "M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4", settings: "M4 7h9M17 7h3M4 17h3M11 17h9M15 4.800a2.200 2.200 0 100 4.400 2.200 2.200 0 000-4.400zM9 14.800a2.200 2.200 0 100 4.400 2.200 2.200 0 000-4.400z",
@@ -159,6 +160,10 @@ export function field(name, control, help) {
 }
 
 export function face(who, size = 34) {
+  if (who?.members) {
+    const crew = who.members.map(bot).filter(Boolean).slice(0, 4), part = Math.floor(size * (crew.length > 2 ? 0.47 : 0.64));
+    return h("span", { class: `crowd n${crew.length}`, style: `width:${size}px;height:${size}px`, "aria-hidden": "true" }, crew.length ? crew.map(item => face(item, part)) : icon("users"));
+  }
   const name = who?.name || "?";
   const node = h("span", { class: "face", style: `width:${size}px;height:${size}px;font-size:${Math.round(size * 0.44)}px;--c:var(--${who?.colour || "sand"})`, "aria-hidden": "true" });
   if (who?.avatar) node.append(h("img", { src: `/media?path=${encodeURIComponent(who.avatar)}`, alt: "" }));
@@ -282,6 +287,9 @@ export function ago(moment) {
 export const clock = moment => new Date(moment * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 export const when = moment => new Date(moment * 1000).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 export const bot = id => S.bots.find(item => item.id === id);
+export const groupOf = id => S.groups.find(item => item.id === id);
+export const someone = id => bot(id) || groupOf(id);
+export const homeOf = id => `/${groupOf(id) ? "group" : "bot"}/${id}`;
 export const canCall = item => !!S.kinds?.find(kind => (kind.as || kind.id) === item.kind)?.calls && !/messages\.google/.test(item.url || "");
 export const chatOf = id => S.chats.find(item => item.id === id);
 const modelOf = id => S.models.find(item => item.id === id);

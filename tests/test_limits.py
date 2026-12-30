@@ -3,6 +3,8 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 import base
 import stand_in
@@ -128,6 +130,19 @@ class LimitTests(base.Base):
         run.model = "nothing"
         self.assertEqual(tools.space(run, 9000, 40000, 0.3), 9000)
         store.delete("models", "id=?", ("wide",))
+
+
+class StartTests(unittest.TestCase):
+    def test_closing_while_a_model_loads(self):
+        one = type(engine)()
+        process = SimpleNamespace(poll=lambda: None, terminate=lambda: None, wait=lambda seconds=0: 0)
+        choice = {"context": 4096, "threads": 1, "threads_batch": 1, "cache": "q8_0", "auto": True, "vision_on_gpu": False}
+
+        def begin(*command, **more):
+            threading.Timer(0.3, one.shut).start()
+            return process
+        with mock.patch.object(motor, "spawn", begin), mock.patch.object(one, "prompt_cache", lambda: 0), self.assertRaises(motor.Stopped):
+            one.launch({"path": "/x", "name": "x", "size": 1}, choice, {"binary": "/x", "tag": "b1", "libraries": []}, None)
 
 
 class ThinkTests(unittest.TestCase):

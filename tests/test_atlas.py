@@ -71,6 +71,18 @@ class TaskTests(Base):
         tasks.tick()
         self.reach(task, "completed")
 
+    def test_resuming_can_be_switched_off_and_ends(self):
+        self.script({"status": 500, "text": "model crashed"})
+        task = tasks.start(self.bot, "Fails", "x")
+        self.reach(task, "failed")
+        for off, tries in ((True, 1), (False, 99)):
+            settings.set("auto_resume", not off)
+            store.change("tasks", task["id"], retry_at=0, tries=tries)
+            tasks.tick()
+            self.assertEqual(self.state(task), "failed")
+        tasks.resume(task["id"])
+        self.reach(task, "completed")
+
     def test_unexpected_end_is_marked_as_failed(self):
         task = tasks.create(self.bot, tasks.new_chat(self.bot)["id"], "Cut", "cut")
         tasks.recover()
