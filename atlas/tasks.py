@@ -75,7 +75,7 @@ class Tasks:
         if keeper:
             keeper.cancel.set("new message")
         home = brain.of_chat(chat)
-        row = agent.user_row(home, text, files, hidden, self.lately(chat, home, hidden))
+        row = agent.user_row(home, text, files, hidden, self.lately(chat, home, hidden), chat["bot_id"])
         if extra:
             row["extra"] += f"\n\n{extra}"
         if text and not hidden:
@@ -218,7 +218,7 @@ class Tasks:
         chat = self.new_chat(bot, title[:60], "task", titled=True, memory=source.get("memory", True) if source else True, watch=bool(source and source.get("watch")), folder=source.get("folder", "") if source else "", brain_id=(source.get("brain_id") or source["id"]) if source else None, model=source.get("model") if source else None, channel=channel)
         task = self.create(bot, chat["id"], title, instructions, True, until, origin, routine)
         extra = f"\n\nWork on this until {time.strftime('%A %H:%M', time.localtime(until))}." if until else ""
-        self.launch(chat, bot, agent.user_row(brain.of_chat(chat), instructions + extra, files, lately=""), "task", task)
+        self.launch(chat, bot, agent.user_row(brain.of_chat(chat), instructions + extra, files, lately="", who=bot["id"]), "task", task)
         return task
 
     def stop(self, chat_id=None, task_id=None, reason="stopped"):

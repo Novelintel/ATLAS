@@ -1,31 +1,5 @@
 import { colour } from "./core.js";
-import { TONES, mix, board, hash, related } from "./sky.js";
-
-function glow(tone, core, power = 1) {
-  const picture = document.createElement("canvas");
-  picture.width = picture.height = 64;
-  const pen = picture.getContext("2d"), light = pen.createRadialGradient(32, 32, 0, 32, 32, 32);
-  light.addColorStop(0, mix(core, 1));
-  light.addColorStop(0.14, mix(core, 0.95));
-  light.addColorStop(0.2, mix(tone, 0.55 * power));
-  light.addColorStop(0.5, mix(tone, 0.14 * power));
-  light.addColorStop(1, mix(tone, 0));
-  pen.fillStyle = light;
-  pen.fillRect(0, 0, 64, 64);
-  return picture;
-}
-
-function cloud(tone, strength) {
-  const picture = document.createElement("canvas");
-  picture.width = picture.height = 128;
-  const pen = picture.getContext("2d"), light = pen.createRadialGradient(64, 64, 0, 64, 64, 64);
-  light.addColorStop(0, mix(tone, strength));
-  light.addColorStop(0.45, mix(tone, strength * 0.45));
-  light.addColorStop(1, mix(tone, 0));
-  pen.fillStyle = light;
-  pen.fillRect(0, 0, 128, 128);
-  return picture;
-}
+import { mix, board, hash, related, glow, cloud, night } from "./sky.js";
 
 export function nebula(stage, pick, name) {
   let rings = [], links = [], matches = null, chosen = null, time = 0, focus = null, near = 0, stamp = "", known = new Map();
@@ -71,10 +45,10 @@ export function nebula(stage, pick, name) {
         pen.lineWidth = 1;
         for (let part = 0; part < 60; part++) {
           const one = at(part / 60 * 6.2832, ring.orbit, 0), two = at((part + 1) / 60 * 6.2832, ring.orbit, 0);
-          pen.strokeStyle = mix(tones[ring.tone], 0.1 + 0.2 * Math.max(0, Math.min(1, (0.9 - one[2]) / 1.8)));
+          pen.strokeStyle = mix(ring.tone, 0.1 + 0.2 * Math.max(0, Math.min(1, (0.9 - one[2]) / 1.8)));
           pen.beginPath(); pen.moveTo(one[0], one[1]); pen.lineTo(two[0], two[1]); pen.stroke();
         }
-        for (const star of ring.stars) spots.set(star.note.id, { star, ring, calm, at: at(star.angle + turning, ring.orbit + star.off, star.lift) });
+        for (const star of ring.stars) { const spot = at(star.angle + turning, ring.orbit + star.off, star.lift); spots.set(star.note.id, { star, ring, calm: calm * board.fly(star.note.id, spot), at: spot }); }
         const all = [0, 1, 2, 3, 4, 5, 6, 7].map(step => at(ring.sign + step * 0.785, ring.orbit, 0)).sort((one, two) => one[1] - two[1]);
         names.push({ ring, calm, spot: all[0] });
       }
@@ -121,7 +95,7 @@ export function nebula(stage, pick, name) {
         const box = [0, 18, -18, 36, -36].map(step => [spot[0] - half, spot[1] - 23 + step, spot[0] + half, spot[1] - 5 + step]).find(one => taken.every(other => one[0] > other[2] || one[2] < other[0] || one[1] > other[3] || one[3] < other[1]));
         if (!box) continue;
         taken.push(box);
-        pen.fillStyle = mix(tones[ring.tone], calm);
+        pen.fillStyle = mix(ring.tone, calm);
         pen.beginPath(); pen.arc(box[0] + 1, box[1] + 9, 2.4, 0, 7); pen.fill();
         pen.fillStyle = mix(bright ? tones.text : tones.soft, calm);
         pen.fillText(text, spot[0] + 5, box[1] + 13);
@@ -161,19 +135,19 @@ export function nebula(stage, pick, name) {
       }
     },
   });
-  const dark = self.tones.panel[0] < 128, halo = cloud(self.tones.accent, dark ? 0.3 : 0.28);
+  const dark = night(), halo = cloud(self.tones.accent, dark ? 0.3 : 0.28);
   self.tilt = -0.42;
-  return { kind: "nebula", stop: () => { self.live = false; }, set(data, found, note) {
+  return { kind: "nebula", board: self, stop: () => { self.live = false; }, set(data, found, note) {
     matches = found; chosen = note;
-    const next = data.notes.map(entry => entry.id + entry.updated).join();
+    const next = data.stamp;
     if (next === stamp) return;
     stamp = next;
     const used = data.sections.filter(section => data.notes.some(entry => entry.section === section));
     rings = used.map((section, place) => {
-      const notes = data.notes.filter(entry => entry.section === section).slice(0, 300), tone = TONES[data.sections.indexOf(section) % 8];
+      const notes = data.notes.filter(entry => entry.section === section).slice(0, 300), tone = data.hues[section].rgb, key = data.hues[section].hex;
       const lean = (place % 2 ? -1 : 1) * (0.06 + hash(`lean${section}`) * 0.34), node = hash(`node${section}`) * 6.283, orbit = 0.36 + 0.64 * (place + 0.5) / Math.max(1, used.length);
-      const saved = known.get(tone) || { glow: glow(self.tones[tone], self.tones[tone].map(value => dark ? Math.round(value + (255 - value) * 0.55) : value), dark ? 1 : 0.8), cloud: cloud(self.tones[tone], dark ? 0.085 : 0.1) };
-      known.set(tone, saved);
+      const saved = known.get(key) || { glow: glow(tone, tone.map(value => dark ? Math.round(value + (255 - value) * 0.55) : value), dark ? 1 : 0.8), cloud: cloud(tone, dark ? 0.085 : 0.1) };
+      known.set(key, saved);
       return {
         section, tone, orbit, ...saved, lean: [Math.cos(lean), Math.sin(lean)], node: [Math.cos(node), Math.sin(node)], sign: hash(`sign${section}`) * 6.283, speed: 0.07 / (0.6 + orbit) * (place % 2 ? -1 : 1),
         gas: Array.from({ length: 15 }, (_, index) => ({ angle: index / 15 * 6.283 + hash(`${section}g${index}`) * 0.4, off: (hash(`${section}o${index}`) - 0.5) * 0.09, lift: (hash(`${section}l${index}`) - 0.5) * 0.06, size: 0.11 + hash(`${section}s${index}`) * 0.12 })),

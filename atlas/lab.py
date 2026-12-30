@@ -745,12 +745,15 @@ class Lab:
             if alone and bot["id"] != key:
                 continue
             for note in self.store(bot["id"]).search(query, 4):
-                found.append((note["score"] * (1.3 if bot["id"] == key else 1), "Your note" if bot["id"] == key else f"Note of {bot['name']}", note))
-        parts = []
-        for score, source, note in sorted(found, key=lambda item: -item[0])[:8]:
+                found.append((note["score"] * (1.3 if bot["id"] == key else 1), "Your note" if bot["id"] == key else f"Note of {bot['name']}", note, bot["id"]))
+        parts, read = [], {}
+        for score, source, note, owner in sorted(found, key=lambda item: -item[0])[:8]:
             block = f"{source}, {note['section']}: {note['title']}\n{note['body'][:900]}"
             if score > 0.4 and sum(map(len, parts)) + len(block) <= budget:
                 parts.append(block)
+                read.setdefault(owner, []).append(note)
+        for owner, notes in read.items() if not alone else ():
+            self.store(owner).was_read(notes)
         return "\n\n".join(parts)
 
     def shelf(self, key):

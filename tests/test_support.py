@@ -4,10 +4,10 @@ import unittest
 
 import stand_in
 from base import PLACE, Base, begin
-from atlas import bots, brain, hub, paths, support_data
+from atlas import VERSION, bots, brain, hub, paths, support_data
 from atlas.library import library
 from atlas.store import settings, store
-from atlas.support import PLACES, Book, Support, cut
+from atlas.support import GLANCE, PLACES, Book, Support, cut
 from atlas.tasks import tasks
 
 
@@ -30,9 +30,28 @@ class BookTests(unittest.TestCase):
 
     def test_questions(self):
         for question, title in {"what settings have to be on for calls": "Settings for calls", "which settings do i need for messages on signal": "Settings for messages", "can a bot send me files in a message": "What a bot can do in calls and messages", "how can i connect my AI bot to my work site": "Work, school and other websites", "How do I call my bot from my phone?": "Automatic calls", "how to delete ATLAS": "Remove", "give me tips and tricks": "Tips and tricks", "is my data private": "Your data and your safety",
-                                "bot doesnt answer on telegram": "If something does not work well", "how to make it wake up when i say its name": "Wake word", "which model fits my computer": "Models", "run a task every morning": "Routines", "what can a bot see on my screen": "Websites and the desktop", "can it make pictures": "Studio", "how can a bot join my telegram call?": "Three ways to call outside ATLAS", "can my bot talk in a zoom call": "Three ways to call outside ATLAS", "is there an ATLAS app for iphone?": "From your phone", "can ATLAS order a pizza automatically every friday without asking me?": "Payments", "my bot is slow, what can i do?": "If something does not work well"}.items():
+                                "bot doesnt answer on telegram": "If a call or a message does not work", "how to make it wake up when i say its name": "Wake word", "which model fits my computer": "Models", "run a task every morning": "Routines", "what can a bot see on my screen": "Websites and the desktop", "can it make pictures": "Studio", "how can a bot join my telegram call?": "Which way to call for which app", "can my bot talk in a zoom call": "Which way to call for which app", "is there an ATLAS app for iphone?": "From your phone", "can ATLAS order a pizza automatically every friday without asking me?": "Payments", "my bot is slow, what can i do?": "If something does not work well",
+                                "pick up calls in app": "Pick up calls in an app", "what is new in ATLAS?": "What is new", "whats new": "What is new", "what changed in the latest version": "What is new", "new features": "What is new", "How do I connect Discord?": "Messaging", "how do i connect whatsapp": "Messaging", "the bot does not hear me in a call": "If a call or a message does not work"}.items():
             with self.subTest(question):
                 self.assertIn(title, [page["title"] for page in self.book.find(question)[0]])
+
+    def test_calls_and_messages_come_with_the_overview(self):
+        for question in ("How do calls work?", "Can the bot pick up calls?", "How can my bot call me?", "what messaging apps are supported", "How do I connect WhatsApp?", "can the bot call my friend", "Can the bot join a Zoom meeting?", "my bot doesn't answer on whatsapp", "tell me everything about calls and messages"):
+            with self.subTest(question):
+                pages = self.book.complete(self.book.find(question)[0], question)
+                self.assertIn(GLANCE, [page["title"] for page in pages[:2]])
+                self.assertEqual(len(pages), len({page["id"] for page in pages}))
+        for question in ("which model fits my computer", "how to delete ATLAS", "whats new"):
+            with self.subTest(question):
+                self.assertNotIn(GLANCE, [page["title"] for page in self.book.complete(self.book.find(question)[0], question)[:2]])
+
+    def test_the_overview_names_every_way(self):
+        text = self.book.titled(GLANCE)["text"]
+        for part in ("Direct connection", "Website", "Answer messages in an app", "Pick up calls in an app", "Use in another app", "The bot calls from an app", "Call microphone for other apps", "See and control the desktop", "See the screen", "Always reachable", "voice pack"):
+            self.assertIn(part, text)
+
+    def test_the_news_are_about_this_version(self):
+        self.assertIn(f"**{VERSION}, this version**", self.book.titled("What is new")["text"])
 
     def test_other_languages_are_unsure(self):
         self.assertLess(self.book.find("wie kann ich die Stimme ändern")[1], 0.6)
@@ -112,6 +131,11 @@ class SupportTests(Base):
         stand_in.script[:] = [{"text": "Unter Einstellungen."}]
         self.assertEqual(self.ask("wie kann ich die Stimme ändern")["pages"][0]["title"], "Voices")
         self.assertTrue(asked)
+        calls = self.support.book.titled("Calls")["id"]
+        self.support.choose = lambda *values: [self.support.book.page(calls)]
+        stand_in.script[:] = [{"text": "Ja."}]
+        self.ask("Kann der Bot Anrufe annehmen?")
+        self.assertIn("### Guide > " + GLANCE, stand_in.seen[-1]["messages"][0]["content"])
         self.support.choose = real
         stand_in.script[:] = [{"text": "Unter Einstellungen."}]
         self.assertEqual(self.ask("wie kann ich die Stimme ändern")["text"], "Unter Einstellungen.")

@@ -25,7 +25,7 @@ from .wake import install as install_wake, ready as wake_ready, wake
 
 ACTIONS = {}
 OPEN_SETTINGS = {
-    "theme", "accent", "density", "text_size", "motion", "user_name", "user_bio", "notify", "notify_sound", "keep_running", "payments", "auto_resume", "idle_unload", "context_limit", "temperature", "brain_view", "call_wait",
+    "theme", "accent", "density", "text_size", "motion", "user_name", "user_bio", "notify", "notify_sound", "keep_running", "payments", "auto_resume", "idle_unload", "context_limit", "temperature", "brain_view", "brain_side", "brain_colours", "call_wait",
     "speech_model", "voice", "voice_speed", "echo_cancel", "smooth_mouse", "human_typing", "live_view", "improve", "power_price", "share", "show_browsing", "sidebar", "setup_done", "default_model", "image_model", "video_model", "microphone", "speaker", "hf_token", "last_bot", "last_chat", "browser", "lab", "call_bridge", "wake", "wake_level", "quick_bot",
 }
 

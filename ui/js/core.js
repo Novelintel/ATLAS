@@ -101,6 +101,9 @@ const PATHS = {
   help: "M12 4a8 8 0 100 16 8 8 0 000-16zM9.700 10a2.300 2.300 0 113.400 2c-.700.400-1.100.900-1.100 1.700M12 16.300v.01",
   tool: "M14.500 6a4 4 0 01-5 5L5 15.500a2 2 0 003 3L12.500 14a4 4 0 005-5L15 11.500 12.500 9z", side: "M4 5h16v14H4zM9.500 5v14", info: "M12 4a8 8 0 100 16 8 8 0 000-16zM12 11v5M12 8v.01", warn: "M12 4l9 16H3zM12 10v4M12 17v.01", list: "M8 6h12M8 12h12M8 18h12M4 6v.01M4 12v.01M4 18v.01", graph: "M6 6a2 2 0 100 .01M18 8a2 2 0 100 .01M10 18a2 2 0 100 .01M7.500 7l8.500 1M7 8l2.500 8M16.500 9.500L11.500 16.500", bell: "M6 16V11a6 6 0 0112 0v5l1.500 2h-15zM10 20.500h4", power: "M12 4v8M7 7a7 7 0 1010 0", globe: "M12 4a8 8 0 100 16 8 8 0 000-16zM4 12h16M12 4c-5 5-5 11 0 16M12 4c5 5 5 11 0 16", key: "M8 11a4 4 0 100 8 4 4 0 000-8zM11 12.500L19 4.500M16 7.500l2.500 2.500",
   offline: "M3 9.500a14 14 0 014-2.600M10.500 6.100A14 14 0 0121 9.500M6.500 13a9 9 0 013.500-2M14.500 11.200a9 9 0 013 1.800M9.500 16.500a4 4 0 015 0M12 19.500v.01M4 4l16 16", online: "M3 9.500a14 14 0 0118 0M6.500 13a9 9 0 0111 0M9.500 16.500a4 4 0 015 0M12 19.500v.01", flask: "M9 3h6M10 3v6l-5 9a2 2 0 002 3h10a2 2 0 002-3l-5-9V3M7.500 15h9", orbits: "M12 10a2 2 0 100 4 2 2 0 000-4zM3.500 16.500C2 14 5 9 10.500 6S21 4.500 21.500 7.500 19 15 13.500 18 5 19 3.500 16.500zM19 17v.01M6 6v.01",
+  mind: "M9.500 4.500a2.800 2.800 0 00-2.800 2.700A3 3 0 004.500 10c0 .800.300 1.500.800 2a3.200 3.200 0 001.200 5.400A2.800 2.800 0 0012 18.500V6.500a2.300 2.300 0 00-2.500-2zM14.500 4.500a2.800 2.800 0 012.800 2.700A3 3 0 0119.500 10c0 .800-.300 1.500-.800 2a3.200 3.200 0 01-1.200 5.400A2.800 2.800 0 0112 18.500M9 9.500c-1 0-1.700.500-2 1.300M15 13.500c1 0 1.700-.400 2-1.200",
+  orbs: "M9 5a5.500 5.500 0 100 11A5.500 5.500 0 009 5zM17.500 12a3.500 3.500 0 100 7 3.500 3.500 0 000-7zM17.500 4.500a1.700 1.700 0 100 3.400 1.700 1.700 0 000-3.400zM6.500 9.500A2.800 2.800 0 018.800 7.700",
+  tree: "M12 21v-8M12 16.500l3.500-3M12 14.500L9 12M7.500 15A4 4 0 016 7.500 6 6 0 0117.500 7 4.200 4.200 0 0117 15", city: "M4 20V11h5v9M9 20V4h6v16M15 20V9h5v11M3 20h18M12 7.500v.01M12 11v.01M12 14.500v.01M17.500 12.500v.01M17.500 16v.01M6.500 14.500v.01", filter: "M4 6h16M7 12h10M10.500 18h3",
   puzzle: "M4 9h4a2 2 0 114 0h4v4a2 2 0 110 4v3H4z", chart: "M5 20V10M11 20V4M17 20v-7M3 20h18", sliders: "M4 7h9M17 7h3M4 17h3M11 17h9M15 4.800a2.200 2.200 0 100 4.400 2.200 2.200 0 000-4.400zM9 14.800a2.200 2.200 0 100 4.400 2.200 2.200 0 000-4.400z",
 };
 
@@ -170,8 +173,8 @@ export function appIcon(id, name = "", url = "") {
   let known = LOGOS.has(id) ? id : "";
   if (!known || known === "website" || known === "app") {
     const host = (url.match(/^(?:https?:\/\/)?(?:www\.)?([^/:?#]+)/) || [])[1] || "", first = host.split(".").at(-2) || "";
-    const title = name.toLowerCase().replace(/[^a-z]/g, "");
-    known = SITES[host] || [first, title].find(item => LOGOS.has(item)) || known;
+    const title = name.toLowerCase().replace(/[^a-z]/g, ""), word = name.toLowerCase().split(/[^a-z]+/)[0];
+    known = SITES[host] || [first, title, word].find(item => LOGOS.has(item)) || known;
   }
   return h("span", { class: `letter ${known ? "logo" : ""}`, "aria-hidden": "true" }, known ? h("img", { src: `/icons/${known}.svg`, alt: "" }) : (name || "?")[0].toUpperCase());
 }
@@ -279,6 +282,7 @@ export function ago(moment) {
 export const clock = moment => new Date(moment * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 export const when = moment => new Date(moment * 1000).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 export const bot = id => S.bots.find(item => item.id === id);
+export const canCall = item => !!S.kinds?.find(kind => (kind.as || kind.id) === item.kind)?.calls && !/messages\.google/.test(item.url || "");
 export const chatOf = id => S.chats.find(item => item.id === id);
 const modelOf = id => S.models.find(item => item.id === id);
 export const colour = name => getComputedStyle(document.documentElement).getPropertyValue(`--${name}`).trim();

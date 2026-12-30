@@ -89,6 +89,7 @@ def parse(text):
 
 class Brain:
     cache = {}
+    used = {}
     lock = threading.RLock()
 
     def __init__(self, key, folder, sections=PERSONAL, name=""):
@@ -128,7 +129,40 @@ class Brain:
         return found
 
     def view(self):
-        return [{**{key: value for key, value in note.items() if key != "terms"}, "picture": str(self.picture(note) or ""), "files": str(self.files(note) or "")} for note in self.notes()]
+        used = self.usage()
+        return [{**{key: value for key, value in note.items() if key != "terms"}, "picture": str(self.picture(note) or ""), "files": str(self.files(note) or ""), "read": 0, "reader": "", "writer": "", **used.get(note["id"], {})} for note in self.notes()]
+
+    def usage(self):
+        path = self.folder / "usage.json"
+        try:
+            stamp = path.stat().st_mtime_ns
+            kept = self.used.get(str(path))
+            if not kept or kept[0] != stamp:
+                found = json.loads(path.read_text("utf-8"))
+                kept = self.used[str(path)] = (stamp, {str(name): {key: item[key] for key, kind in (("read", (int, float)), ("reader", str), ("writer", str)) if isinstance(item.get(key), kind)} for name, item in found.items() if isinstance(item, dict)})
+            return kept[1]
+        except (OSError, ValueError, AttributeError):
+            return {}
+
+    def use(self, changes, gone=()):
+        with self.lock:
+            now = {name: dict(item) for name, item in self.usage().items() if name not in gone and (self.folder / name).is_file()}
+            for name, item in changes.items():
+                now[name] = {**now.get(name, {}), **item}
+            path = self.folder / "usage.json"
+            temporary = path.with_suffix(".new")
+            try:
+                temporary.write_text(json.dumps(now), "utf-8")
+                os.replace(temporary, path)
+            except OSError:
+                trace("usage")
+
+    def was_read(self, notes, who=""):
+        names = list(dict.fromkeys(note["id"] for note in notes))
+        if names:
+            now = round(time.time(), 1)
+            self.use({name: {"read": now, "reader": who} for name in names})
+            bus.emit("brain_read", brain=self.key, notes=names, time=now, reader=who)
 
     def picture(self, note):
         name = Path(note.get("image") or "").name
@@ -166,7 +200,7 @@ class Brain:
             return wanted
         return "Knowledge" if "Knowledge" in self.sections else self.sections[0]
 
-    def save(self, section, title, body, note_id=None, by="", quiet=False, new=False, image=None, files=None):
+    def save(self, section, title, body, note_id=None, by="", quiet=False, new=False, image=None, files=None, writer="", times=None):
         section = self.section(section, new)
         title = re.sub(r"\s+", " ", str(title)).strip()[:120] or "Note"
         body = str(body).strip()
@@ -191,13 +225,18 @@ class Brain:
             if target != old and target.exists():
                 target = paths.unique(target)
             target.parent.mkdir(parents=True, exist_ok=True)
+            created, now = times or (created, now)
             temporary = target.with_suffix(".tmp")
             files = held if files is None else files
             extra = (f"image: {shown}\n" if shown else "") + (f"files: {files}\n" if files else "")
             temporary.write_text(f"---\ntitle: {title}\nsection: {section}\ncreated: {created}\nupdated: {now}\nby: {by}\n{extra}---\n\n{body}\n", "utf-8")
             os.replace(temporary, target)
+            name, before = str(target.relative_to(self.folder)), str(old.relative_to(self.folder)) if old else ""
+            moved = self.usage().get(before, {}) if before and old != target else {}
             if old and old != target and old.is_file():
                 old.unlink()
+            if moved or writer or self.usage().get(name, {}).get("writer"):
+                self.use({name: {**moved, "writer": writer}}, (before,) if moved else ())
             if kept != shown:
                 self.drop_picture(kept)
             if held != files:
@@ -232,6 +271,8 @@ class Brain:
                 path.unlink()
                 self.drop_picture(note["image"])
                 self.drop_files(note["files"])
+                if note["id"] in self.usage():
+                    self.use({}, (note["id"],))
         bus.emit("brain", brain=self.key)
 
     def search(self, query, limit=8, sections=None, notes=None):
@@ -283,8 +324,8 @@ class Brain:
                 for path in self.folder.rglob("*.md"):
                     path.unlink()
                 shutil.rmtree(self.folder / "pictures", ignore_errors=True)
-            for section, title, body, image, files in prepared:
-                self.save(section, title, body, quiet=True, new=True, image=image, files=files)
+            for section, title, body, image, files, times in prepared:
+                self.save(section, title, body, quiet=True, new=True, image=image, files=files, times=times if replace else None)
         bus.emit("brain", brain=self.key)
         return len(prepared)
 
@@ -304,7 +345,7 @@ def read_pack(data, files=False):
                     raise ValueError("A note in this file is too large")
                 head, body = parse(box.read(name).decode("utf-8", "replace"))
                 inner = name.removeprefix("notes/")
-                prepared.append((head.get("section") or inner.split("/")[0], head.get("title") or Path(inner).stem, body, packed_picture(box, head), *([packed_files(box, head)] if files else [])))
+                prepared.append((head.get("section") or inner.split("/")[0], head.get("title") or Path(inner).stem, body, packed_picture(box, head), *([packed_files(box, head), packed_times(head)] if files else [])))
             return prepared
     except zipfile.BadZipFile as error:
         raise ValueError("This file is not a Second Brain") from error
@@ -320,6 +361,14 @@ def packed_picture(box, head, folder="pictures/"):
     except ValueError:
         return None
     return data
+
+
+def packed_times(head):
+    try:
+        created, updated = float(head.get("created") or 0), float(head.get("updated") or 0)
+    except ValueError:
+        return None
+    return (created, updated) if 0 < created <= updated <= time.time() + 60 else None
 
 
 def pack_files(box, folder):
@@ -452,17 +501,18 @@ def personal_reason(text):
     return ""
 
 
-def share(section, title, body):
+def share(section, title, body, who=""):
     reason = personal_reason(f"{title}\n{body}")
     if reason:
         raise ValueError(f"The shared Second Brain must stay impersonal, but this contains {reason}. Rewrite it in general words")
-    return shared().save(section, title, body)
+    return shared().save(section, title, body, writer=who)
 
 
-def recall_relevant(home, query, budget=4500):
-    parts, used = [], 0
-    own = sorted((note for layer in home.layers() for note in layer.search(query, 5, [name for name in layer.all_sections() if name not in ("About me", "About you", "Logs")])), key=lambda note: -note["score"])[:5]
-    for source, note, cap in [("", note, 1300) for note in own] + [("Shared ", note, 800) for note in shared().search(query, 2)]:
+def recall_relevant(home, query, budget=4500, who=""):
+    parts, used, read = [], 0, {}
+    own = sorted(((layer, note) for layer in home.layers() for note in layer.search(query, 5, [name for name in layer.all_sections() if name not in ("About me", "About you", "Logs")])), key=lambda item: -item[1]["score"])[:5]
+    common = shared()
+    for source, layer, note, cap in [("", layer, note, 1300) for layer, note in own] + [("Shared ", common, note, 800) for note in common.search(query, 2)]:
         if note["score"] < 0.6:
             continue
         text = "It may fit. If so, read it with use_skill before you start" if note["section"] == "Skills" else note["body"][:cap] + (" […]" if len(note["body"]) > cap else "")
@@ -470,6 +520,10 @@ def recall_relevant(home, query, budget=4500):
         if used + len(block) <= budget:
             used += len(block)
             parts.append(block)
+            if note["section"] != "Skills":
+                read.setdefault(layer.key, (layer, []))[1].append(note)
+    for layer, notes in read.values():
+        layer.was_read(notes, who)
     return "\n\n".join(parts)
 
 

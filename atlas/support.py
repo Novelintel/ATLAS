@@ -6,7 +6,7 @@ import time
 import urllib.parse
 from collections import Counter
 
-from . import VERSION, network, paths, support_data
+from . import VERSION, network, paths, support_data, voice
 from .bus import bus
 from .engine import Cancel, ContextFull, EngineError, Stopped, engine
 from .hardware import hardware
@@ -15,15 +15,16 @@ from .log import background, trace
 from .store import new_id, settings, store
 
 FILES = (("docs/guide.md", "Guide"), ("INSTALL.md", "Installation"), ("README.md", "About ATLAS"))
+GLANCE = "Calls and messages at a glance"
 LEFT_OUT = ("ATLAS", "Guide", "Built with", "Licence", "Development", "What it can do")
 PLACES = {
     "Bots": "chat", "Quick bar": "settings/quick", "Wake word": "settings/quick", "Permissions": "bot/permissions", "Payments": "settings/safety", "Memory": "bot/brain", "Your files": "settings/files", "Skills": "settings/plugins", "Websites and the desktop": "settings/safety",
-    "Voices": "settings/voice", "Sound": "settings/voice", "Calls": "chat", "Settings for calls and messages": "bot/channels", "Settings for messages": "bot/channels", "Settings for calls": "bot/channels", "What a bot can do in calls and messages": "bot/permissions", "Three ways to call outside ATLAS": "bot/channels", "Calls in other apps": "settings/more", "Pick up calls in an app": "settings/more", "Answer messages in an app": "settings/more", "Automatic calls": "bot/channels", "Messaging": "bot/channels", "Apps": "bot/apps", "MCP servers": "bot/apps", "Routines": "bot/routines",
+    "Voices": "settings/voice", "Sound": "settings/voice", "Calls": "chat", GLANCE: "bot/channels", "Settings for messages": "bot/channels", "Settings for calls": "bot/channels", "What a bot can do in calls and messages": "bot/permissions", "Which way to call for which app": "bot/channels", "If a call or a message does not work": "bot/channels", "Calls in other apps": "settings/more", "Pick up calls in an app": "settings/more", "Answer messages in an app": "settings/more", "Automatic calls": "bot/channels", "Messaging": "bot/channels", "Apps": "bot/apps", "MCP servers": "bot/apps", "Routines": "bot/routines",
     "Studio": "models", "Models": "models", "Large models": "models", "Models for other programs": "settings/models", "Without internet": "settings/internet", "Lab": "settings/more", "Plugins": "settings/plugins", "Work, school and other websites": "bot/accounts", "From your phone": "bot/channels",
 }
-COMMON = set("a an and any are as at be by can could do does for from get have how i if in is it its make me my not of on or our so some that the there this to use used using want was what when where which who why will with would you your atlas bot bots please tell about explain need possible way work works".split())
+COMMON = set("a an and any are as at be by can could do does for from get have how i if in is it its make me my not of on or our so some that the there this to use used using want was what when where which who why will with would you your atlas bot bots please tell about explain need possible way whats work works".split())
 ALIKE = {
-    "connect": ("add", "apps", "sign"), "link": ("connect", "address"), "site": ("website",), "webpage": ("website",), "login": ("sign", "account"), "log": ("sign",), "password": ("accounts",), "phone": ("messaging",), "iphone": ("phone",), "android": ("phone",), "smartphone": ("phone",), "buy": ("payments",), "order": ("payments",), "pay": ("payments",), "ring": ("call",), "join": ("outside", "ways"), "zoom": ("outside", "ways"), "game": ("outside", "ways"), "chatgpt": ("openai",), "slow": ("slowly", "answers", "speed"), "lag": ("slowly",), "freeze": ("slowly",), "stuck": ("problems",),
+    "connect": ("add", "apps", "sign", "token"), "link": ("connect", "address"), "site": ("website",), "webpage": ("website",), "login": ("sign", "account"), "log": ("sign",), "password": ("accounts",), "phone": ("messaging",), "iphone": ("phone",), "android": ("phone",), "smartphone": ("phone",), "buy": ("payments",), "order": ("payments",), "pay": ("payments",), "ring": ("call",), "join": ("call", "connect"), "zoom": ("call",), "meeting": ("call", "zoom"), "game": ("call",), "accept": ("pick", "call"), "calling": ("call",), "inbox": ("messaging", "calls"), "text": ("messages",), "sms": ("messages",), "chat": ("messages",), "stranger": ("name", "others"), "latest": ("new",), "newest": ("new",), "changelog": ("new",), "changed": ("new",), "changes": ("new",), "release": ("new",), "version": ("new",), "feature": ("new",), "chatgpt": ("openai",), "slow": ("slowly", "answers", "speed"), "lag": ("slowly",), "freeze": ("slowly",), "stuck": ("problems",),
     "remember": ("memory", "brain"), "forget": ("memory",), "delete": ("remove",), "uninstall": ("remove",), "upgrade": ("update",), "picture": ("image",), "photo": ("picture", "image"), "movie": ("video",), "offline": ("internet",), "mic": ("microphone",), "speak": ("voice",), "talk": ("voice", "call"),
     "schedule": ("routine",), "automatic": ("routine",), "daily": ("routine",), "every": ("routine",), "morning": ("routine",), "privacy": ("data", "safety"), "private": ("data", "safety"), "safe": ("safety", "permissions"), "screen": ("desktop",), "mouse": ("desktop",), "whatsapp": ("messaging",), "telegram": ("messaging",), "discord": ("messaging", "calls"), "signal": ("messaging",), "messenger": ("messaging",), "excel": ("documents",), "word": ("documents",), "pdf": ("documents",),
     "friend": ("lab",), "job": ("work",), "company": ("work",), "office": ("work",), "gpu": ("graphics", "card"), "ram": ("memory",), "tip": ("tips",), "trick": ("tips",), "error": ("problems",), "broken": ("problems",), "crash": ("interrupted", "problems"),
@@ -34,6 +35,9 @@ CHOICE = {"type": "object", "properties": {"pages": {"type": "array", "items": {
 
 def words(text):
     return [stem(word) for word in re.findall(r"[^\W_]+", fold(text)) if len(word) > 1 and word not in COMMON]
+
+
+TALK = set(words("call calls calling messenger messaging inbox"))
 
 
 def wanted(text):
@@ -79,6 +83,7 @@ class Book:
                 self.pages += cut(place.read_text("utf-8"), source)
         for number, page in enumerate(self.pages, 1):
             page["id"] = number
+            page["talk"] = any(f"Guide > {part}" in page["way"] for part in (GLANCE, "Calls", "Messaging"))
             page["go"] = PLACES.get(page["title"], "") if page["way"].startswith("Guide") else ""
             page["counts"] = Counter(words(page["text"])) + Counter({word: 7 for word in words(page["title"])})
             page["size"] = sum(page["counts"].values())
@@ -105,6 +110,12 @@ class Book:
         fit = sum(self.weight(word) for word in asked if asked[word] >= 1 and rated[0][2]["counts"][word]) / whole if rated and whole else 0
         return [page for score, _, page in rated[:count] if score > best * 0.35], sure, fit
 
+    def complete(self, pages, text=""):
+        glance = self.titled(GLANCE)
+        if not glance or glance in pages[:2] or not any(page["talk"] for page in pages[:2]) and not TALK & set(words(text)):
+            return pages
+        return [*pages[:1], glance, *[page for page in pages[1:] if page is not glance]][:5]
+
     def page(self, identity):
         return next((page for page in self.pages if page["id"] == identity), None)
 
@@ -129,7 +140,8 @@ def setup():
         f"Now: {time.strftime('%A %d %B %Y, %H:%M')}", f"ATLAS version: {VERSION}", f"Internet: {'connected' if network.online() else 'offline'}", f"Graphics card: {cards}. Memory: {room}",
         f"Default model: {chosen['name'] + (', understands pictures' if chosen.get('vision') else ', does not understand pictures') if chosen else 'none installed yet'}",
         f"Number of bots: {len(store.all('bots'))}",
-        f"Websites: bots can always use them in their own browser. See and control the desktop: {on('desktop')}, only needed for other programs. Live view: {on('live_view')}. Payments: {on('payments')}. Wake word: {on('wake')}. Quick bar shortcut: {on('quick')}. Call microphone for other apps: {on('call_bridge')}. Lab: {on('lab')}. Plugins: {on('plugins')}. Keep running when the window is closed: {on('keep_running')}",
+        f"Websites: bots can always use them in their own browser. See and control the desktop: {on('desktop')}, only needed for other programs. Live view: {on('live_view')}. Payments: {on('payments')}. Wake word: {on('wake')}. Quick bar shortcut: {on('quick')}. Call microphone for other apps: {on('call_bridge')}. Lab: {on('lab')}. Plugins: {on('plugins')}",
+        f"Calls and messages: Always reachable {'on' if settings.get('keep_running') and settings.get('autostart') else 'off'} (keep running without the window {on('keep_running')}, start after login {on('autostart')}). Voice pack for calls {'installed' if voice.status()['ready'] else 'not installed'}. Apps added under Pick up calls in an app: {len(settings.get('app_calls') or [])}. Apps added under Answer messages in an app: {len(settings.get('app_chats') or [])}",
     ])
 
 
@@ -141,10 +153,12 @@ def orders(pages, places, own=""):
             "## How you answer",
             "- Always give the complete answer yourself, so that nobody has to read the manual. The pages are shown below your answer for those who want to read more.",
             "- For questions about ATLAS use only the pages of the manual and the facts below. They describe this version of ATLAS. Never invent a button, a setting, a way or a feature. If you name a place in ATLAS, take it word for word from Where things are.",
-            "- Read the question exactly. Say yes or no only if the manual says it. Name limits, for example that every payment asks first.",
+            "- Read the question exactly. Say yes or no only if the manual says it. Name limits, for example that every payment asks first. Never say that a way does not work, or needs more than the manual says.",
             "- Start with the direct answer in one sentence. Then give the steps as a short numbered list if there are steps. Write names of buttons and menus in bold, exactly as in the manual.",
             "- If the facts about this computer matter, use them, for example when something the user needs is switched off or no model is installed.",
             "- If there is more than one way, name the easiest first. Add one useful tip if it fits.",
+            f"- If a question about calls or messages names no app, go through every way in {GLANCE}, also **Pick up calls in an app** and **Answer messages in an app**. Say for each one in a line which apps it is for and what has to be on.",
+            f"- If the question is what is new, name the points of version {VERSION} first, then the versions before it in short.",
             "- If the manual does not answer the question, say so honestly. Suggest a similar way if there is one, or a question on https://github.com/Novelintel/ATLAS/issues",
             "- You cannot click or change anything yourself, and you have no internet. The bots in Chat can: they search the web, read the news and the weather, write, sort files and more, so send the user there for such work. Bots cannot change settings of ATLAS.",
             "- Answer in the language of the last question, in simple words and without filler.",
@@ -238,6 +252,7 @@ class Support:
                 if sure < 0.6 and not row["found"]:
                     chosen = self.choose(key, text, cancel)
                     fit, found = 1 if chosen else fit, (chosen + [page for page in found if page not in chosen])[:4]
+                found = self.book.complete(found, text)
                 row["text"] = self.written(key, text, before, found, own, cancel)
         except Stopped:
             row["text"] = self.live.strip() or "Stopped."

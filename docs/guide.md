@@ -37,6 +37,42 @@ The answer is written by your own model. A page of the guide has the button **Ta
 - **Settings, Optional features:** Lab, call microphone for other apps, pick up calls in an app, answer messages in an app
 - **Settings, Skills and plugins; Usage; Updates; Problems; About** (import a bot, folder with your data)
 
+## What is new
+
+**1.10.0, this version**
+
+- **New Second Brain designs:** Brain, Orbs, Tree and City, next to List, Graph and Nebula. Every light is a note. In City, cars, people and planes move around the notes. Choose the design at the top of a Second Brain, or under Settings, Appearance
+- **New notes fly to their place** while you watch. Rest the mouse on a note to read its start
+- **Second Brain sidebar** with the newest notes and the categories, filters, and an own colour for each category
+- **The Inbox shows every app a bot is linked to,** for messages and for calls: direct connections, websites and apps on this computer
+- **Support knows more** about calls, messages and what is new
+
+**1.9.0**
+
+- **No limit** as an effort below the message field. It leaves out every limit for steps, thinking and time
+- Long tasks go on when the context of the model is full, and long files are no longer cut off
+- Bots do several steps at once, and a model that repeats itself is stopped
+- Each bot has its own effort in its profile. The temperature is optional under Settings, Models
+
+**1.8.0**
+
+- Four more models for pictures and videos in Studio: FLUX.2 klein, DreamShaper 8, DreamShaper XL Turbo and Wan 2.2
+
+**1.7.0**
+
+- **Pick up calls in an app:** a bot accepts your call in Telegram Desktop, Discord, Signal or another program on the computer, also when nobody is there
+- **Answer messages in an app:** a bot answers in Signal and other programs without a website
+- **Connect** joins the sound of a running call in any app with one click, and **Test sound** checks it
+- **Support,** the help inside ATLAS
+
+**Before that**
+
+- 1.6: see where your bot is looking in its browser, and downloads there
+- 1.5: Word, Excel, PowerPoint and PDF files, search in your own files, skills from SKILL.md files, folders for projects, more Linux desktops
+- 1.3: 27 voices in four packs
+- 1.2: calls on Discord and in web messengers such as WhatsApp and Telegram
+- 1.1: quick bar, wake word, undo, teach by showing, MCP servers and eight ready-made bots
+
 ## Bots
 
 Press **+** next to Bots to create one. Click its picture or name in the chat to open the profile with persona, Second Brain, apps, accounts, messaging, routines and permissions.
@@ -90,9 +126,21 @@ Switch it on again, and new notes are shared with the other chats of this bot. A
 
 A note can have a picture. Add one yourself with **New note**, or let the bot do it: if you send a picture of something that will come up again, such as an app, a logo or a device, it keeps it under Pictures. Bots can also cut out a part of a screenshot. Recognising needs a model that sees images. Saved pictures are made smaller, and hidden details such as the place where a photo was taken are removed.
 
-A note has a section. Choose **Other** to make a section of your own. The bot can use it from then on.
+Every note belongs to a category, such as Knowledge, Skills or Lessons. Choose **Other** to make a category of your own, for example Work. The bot can use it from then on.
 
-The menu **⋯** of a Second Brain has backup, restore, export and import. The look can be a list, a graph or a nebula. The nebula follows the idea of the Obsidian plugin [Nebula](https://github.com/7evyr/obsidian-nebula), written from scratch for ATLAS.
+The buttons above the notes change the design: list, graph, nebula, brain, orbs, tree or city. All of them are made of the same notes. Every glowing dot is one note, every category has its own colour, and thin lines connect notes that belong together. The notes fly over when you change the design. Notes that were changed in the last days glow brighter.
+
+- **Brain:** every category is a region. The spine is a timeline of the newest notes, with the latest at the top
+- **Orbs:** every category is a globe. Drag one to move it
+- **Tree:** every category is a branch, and the trunk gets thicker with more notes
+- **City:** every category is a district. More notes make more and higher towers. Inside a tower, the newer notes are further up. Cars, taxis, buses and trucks drive through the streets, people walk around the towers, some of them with a dog, and planes cross the sky. Zoom in to see them closely. A bigger city has more of them. They are only there for the look and stand for no notes
+
+Point at a note to see how it starts, and click it to read it. Click the name of a category to look at it closely. Drag to turn or move the picture, and use the mouse wheel to zoom. When a bot reads or edits a note while you look, rings appear around it.
+
+- **Sidebar:** shows which notes were read or edited last, newest first, and below that the categories, the one with the most text first. Click a category to see only its notes. Click its dot to choose another colour. The button left of the search hides the sidebar
+- **Filter:** by category, by the time a note was last read or edited, by who wrote it, and by pictures. It works together with the search
+
+This is the same for the Second Brain of a bot, the shared one and those in a lab. The menu **⋯** of a Second Brain has backup, restore, export and import. The nebula follows the idea of the Obsidian plugin [Nebula](https://github.com/7evyr/obsidian-nebula), and the brain, orbs, tree and city follow the look of [Neuralux](https://github.com/sri-kkay/neuralux). Both are written from scratch for ATLAS.
 
 ## Documents
 
@@ -116,7 +164,7 @@ Everything stays on this computer. The text of your files is kept in the data fo
 
 ## Skills
 
-A skill is a written instruction for one kind of job, for example how you want your meeting notes. It is a note in the section Skills of a Second Brain. Bots read it when a task fits.
+A skill is a written instruction for one kind of job, for example how you want your meeting notes. It is a note in the category Skills of a Second Brain. Bots read it when a task fits.
 
 - Say "remember how to do this" after a task, or write one yourself with **New note**
 - Add a finished one under Settings, **Skills and plugins**, or in a Second Brain. Give the link to a GitHub project, to a folder in it or to a `SKILL.md` file, or choose a ZIP file from your computer. ATLAS uses the common SKILL.md format, so skills made for other AI programs work too
@@ -199,20 +247,46 @@ Press play next to a voice to hear it, also before you download its pack. Every 
 
 Settings, Voice has the sound output and the microphone. The choice counts for calls, reading aloud and sounds.
 
-## Settings for calls and messages
+## Calls and messages at a glance
 
-There are several ways to write to a bot or call it from your phone. The next two pages show what has to be on for each way. These things count for all of them:
+You can write to a bot and call it from your phone, and it can write to you and call you. These are all the ways.
+
+**Messages**
+
+| Way | For | What has to be on |
+|---|---|---|
+| Chat | ATLAS | Nothing |
+| Direct connection | Telegram, Discord, Slack, Matrix, Email | The app is added under Messaging in the profile of the bot |
+| Website | WhatsApp, Telegram with own account, Messenger, Instagram, Microsoft Teams, Google Messages, other chat websites | The app is added under Messaging in the profile of the bot, and you signed in once in its browser |
+| Answer messages in an app | Signal and other programs on the computer | **See and control the desktop**, the app is added under **Answer messages in an app**, its notifications are on, the screen was left unlocked |
+
+**Calls**
+
+| Way | For | Who calls | What has to be on |
+|---|---|---|---|
+| Phone in a chat | ATLAS | You, or the bot rings on this computer | The voice pack |
+| Direct connection | Discord voice channels | You enter a channel and the bot joins, or it invites you | **Calls** next to Discord under Messaging |
+| Website | WhatsApp, Telegram with own account, Messenger, Instagram, Microsoft Teams | You call and the bot picks up, or it calls you | **Calls** next to the app under Messaging, with your name |
+| Pick up calls in an app | Telegram Desktop, Discord, Signal and other programs on the computer | You call and the bot picks up by itself while you are away | **Call microphone for other apps**, **See and control the desktop**, the app is added under **Pick up calls in an app**, the screen was left unlocked |
+| Use in another app | Zoom, games and every other program | You are already in the call and let the bot join | **Call microphone for other apps**, then press the phone in a chat, **Use in another app** and **Connect** |
+| The bot calls from an app | Telegram Desktop and other programs on the computer | The bot calls you | **Call microphone for other apps**, **See and control the desktop**, **See the screen** and **Control the desktop** set to allowed, a model that sees pictures, the screen was left unlocked |
+
+These things count for all ways from your phone:
 
 - ATLAS has to run and the computer has to be on. Switch on **Always reachable** under Messaging in the profile of the bot
 - You need a model. For calls you also need the voice pack, which ATLAS offers you the first time
-- Use an account for the bot, not your own
+- Use an account for the bot, not your own. You cannot call yourself
+- **Nobody has to be at the computer,** in none of these ways. For the ways with an app on the computer, only switch off the automatic screen lock and sleep before you leave
+- A model that sees pictures is only needed where the table says so
 
 Where to find the settings:
 
 - **See and control the desktop:** Settings, Safety
 - **Call microphone for other apps, Pick up calls in an app, Answer messages in an app:** Settings, Optional features
 - **See the screen, Control the desktop:** Permissions in the profile of the bot
-- **Connections, Calls:** Messaging in the profile of the bot
+- **Connections, Calls, Always reachable:** Messaging in the profile of the bot
+
+In every way the bot can answer, do tasks on the computer, search the web, plan routines and use its Second Brain. One call is possible at a time. A bot picks up only for you, by the name you entered, and calls only you. Normal phone calls over a SIM card are not possible.
 
 ### Settings for messages
 
@@ -253,21 +327,15 @@ When a bot uses an app with mouse and keyboard itself, for example to attach a f
 
 Press the phone in a chat. Speak normally, and interrupt whenever you like. You can give the bot work during the call, ask how far it is, or say "go back". Headphones give the best result.
 
-### Three ways to call outside ATLAS
+### Which way to call for which app
 
-| Way | For | What you need |
-|---|---|---|
-| Direct connection | Discord | The bot account of your bot. The call is encrypted from end to end |
-| Website | WhatsApp, Telegram, Messenger, Instagram, Teams and other chat websites | An account for the bot, signed in once in its browser |
-| Any app | Discord, Telegram Desktop, Zoom, games and every other program | ATLAS call microphone and ATLAS call speaker |
+- **Discord:** the direct connection. The bot joins your voice channel by itself. For a call with a normal Discord account use Pick up calls in an app, or Calls in other apps
+- **Telegram, WhatsApp, Messenger, Instagram, Teams:** the website. The bot picks up by itself and can call you. Under Messaging add the one that opens the website, for example **Telegram with own account**, sign in there with an account for the bot and press **Calls**. A Telegram bot from BotFather cannot make or take calls
+- **Telegram Desktop, Signal and other programs on the computer:** Pick up calls in an app. You call, and the bot picks up by itself while you are away. For Telegram both ways work, and the website is the simpler one
+- **Zoom, a game, or a call you are already in:** Calls in other apps. You press **Use in another app**, and the bot joins the call
+- **Slack, Matrix, Email:** no calls with the connection of the bot. For Slack and Element you can use the program on the computer
 
-Which way for which app:
-
-- **Discord:** the direct connection. For a call with your normal Discord account use the way for any app
-- **Telegram, WhatsApp, Messenger, Instagram, Teams:** the website. Under Messaging add the one that opens the website, for example **Telegram with own account**, sign in there with an account for the bot and press **Calls**. A Telegram bot from BotFather cannot make or take calls
-- **Your own running call, Telegram Desktop, Zoom, a game:** the way for any app. This lets a bot join a call you are already in
-
-The first two pick up and call you by themselves, see Automatic calls. The third works with every app. You start or accept the call there yourself, or ATLAS accepts it for you, see Pick up calls in an app.
+Direct connections and websites are the most reliable, because the bot needs no desktop control and no unlocked screen. What has to be on for each way is under Calls and messages at a glance.
 
 ### Calls in other apps
 
@@ -284,7 +352,7 @@ When the call in the app ends, the bot hangs up after about 20 seconds, and the 
 
 ### Pick up calls in an app
 
-For calls in Telegram Desktop or another program on your computer while you are away. ATLAS notices the call, accepts it, connects the sound and lets the bot talk with you. Nobody has to sit at the computer.
+For calls in Telegram Desktop or another program on your computer while you are away. ATLAS notices the call, accepts it, connects the sound and lets the bot talk with you. Nobody has to sit at the computer. The sound goes directly between the app and the bot, not over your speakers and your microphone.
 
 1. Sign in to the app on the computer with **an account for the bot**. You call from your own account, because nobody can call themselves
 2. Switch on **See and control the desktop** under Settings, Safety, and **Call microphone for other apps** under Settings, Optional features
@@ -293,7 +361,7 @@ For calls in Telegram Desktop or another program on your computer while you are 
 You can also just tell a bot, for example from your phone: "I will call you on Telegram in 30 minutes, my name there is Alex Miller". It then waits until 90 minutes after the time you said, or twelve hours if you gave no time, and opens the app if it is closed. If the bot asks before it uses the desktop, you get that question first.
 
 - Only calls from the name you entered are accepted. Names can be copied by others, so keep the account of the bot private
-- ATLAS has to run, the computer must not go to sleep, and the screen has to stay unlocked
+- ATLAS has to run, the computer must not go to sleep, and the screen has to stay unlocked. Switch off the automatic screen lock before you leave, then nobody has to be there
 - ATLAS finds the button by its name. This needs no model. If an app does not show its buttons, the bot takes a screenshot and presses the button itself. For that it needs a model that sees pictures, and **See the screen** and **Control the desktop** set to allowed in its profile. A slow model can miss a short ring
 - Discord, Slack, Signal and Element only show their buttons if ATLAS opened them. Close the app once, and ATLAS opens it when you add it
 - When the bot hangs up, it also ends the call in the app
@@ -325,7 +393,7 @@ Say goodbye to end a call, or simply hang up. One call is possible at a time. Ev
 
 ## Messaging
 
-Open the profile, **Messaging**, and add one. What has to be on for each way is under Settings for calls and messages.
+Open the profile, **Messaging**, and add one. What has to be on for each way is under Calls and messages at a glance.
 
 - **Telegram:** write to [BotFather](https://t.me/BotFather), send `/newbot`, paste the token
 - **Discord:** create an [application](https://discord.com/developers/applications), open Bot and copy the token
@@ -341,11 +409,24 @@ For the other apps ATLAS shows a pairing code. Send it to the bot. Only the pers
 
 A message starts the bot by itself, also when it is not working at the moment. It can do tasks, plan routines and send you the result in the same app. What you ask and what gets done goes into the log of its Second Brain, no matter which app it came from, so the bot knows about it everywhere.
 
+The **Inbox** in the sidebar lists for every bot all apps and websites it is linked to, no matter if directly, through a website or through an app on this computer. You see for each one whether messages and calls are on.
+
 ATLAS must be running to receive messages. Switch on **Always reachable** under Messaging, and ATLAS keeps listening when you close the window and starts with your computer. The model is only loaded when there is something to do. Messages that arrive while the computer is off are answered at the next start.
 
 A bot can also use a messenger the way you do, for example to answer somebody else, react to a message, search a chat or create a group: on the website in its browser, or in the installed program with desktop control. Messengers without a website, such as Signal, work only in the installed program, see Answer messages in an app.
 
 Check whether the service allows automated accounts. Some do not and may block them.
+
+### If a call or a message does not work
+
+- **The bot does not answer messages:** ATLAS has to run. Switch on **Always reachable** under Messaging in the profile. The **Inbox** in the sidebar shows for each app whether messages and calls are on
+- **The bot does not pick up in WhatsApp, Telegram or another website:** press **Calls** next to the app under Messaging, and check that your name stands there exactly as the app shows it. The bot has to be signed in there. While it works on another website, it does not see calls
+- **The bot does not come into the Discord channel:** press **Calls** next to Discord. Be alone in the channel, or write "call me here". The bot needs the permissions **Connect** and **Speak** there
+- **The bot does not pick up in an app on the computer:** the screen has to be unlocked and the computer awake. Check your name, and that the app is signed in with the account of the bot. Close Discord, Slack, Signal or Element once, so that ATLAS opens it
+- **The bot hears nothing, or you do not hear it, in a call in another app:** press **Test sound** under Settings, Optional features. Then press **Connect** next to the name of the app again. This needs PipeWire
+- **The bot does not hear you in ATLAS:** choose the microphone and the speakers under Settings, Voice
+- **The bot does not answer in Signal or another program:** its notifications have to be on, with names and text. The reason stands under Messaging in the profile
+- **Calls from others keep ringing:** that is intended. The bot picks up only for the name you entered
 
 ### Answer messages in an app
 
@@ -485,7 +566,7 @@ The lab is off. Switch it on under Settings, Optional features, then it appears 
 
 **Add a bot** puts a copy of one of your bots into the lab, or makes a new one. Your own bot is never changed. The copy has no tools and no access to your computer, and it answers with the model of its owner. When its owner leaves, it stays readable but no longer answers.
 
-**Second Brains in the lab** start empty, with a copy of the notes of your bot, or with an exported file. In a copy, the sections About me, About you, Tasks, Progress and Logs are left out. Bots write their own notes when the chat pauses. Everyone in the lab, and every bot, can read all of them, and everyone can export them. So only bring notes that the others may keep.
+**Second Brains in the lab** start empty, with a copy of the notes of your bot, or with an exported file. In a copy, the categories About me, About you, Tasks, Progress and Logs are left out. Bots write their own notes when the chat pauses. Everyone in the lab, and every bot, can read all of them, and everyone can export them. So only bring notes that the others may keep.
 
 **The host decides** for everyone or for one person who may add and edit own bots, edit the bots of others and edit the Second Brains of others. The host can always edit and remove everything.
 
@@ -553,6 +634,6 @@ For calls, connect Discord and press **Calls** next to it. Enter a voice channel
 - **The bot makes mistakes in long tasks:** use a larger model or a higher effort, and split the job into smaller ones
 - **The bot asks for permission all the time:** open the profile, **Permissions**, and allow what you trust it with
 - **The bot does not do something at all:** look in the profile, **Permissions**, whether that is switched off
-- **No answer in Telegram or another messenger:** ATLAS has to run. Switch on **Always reachable** in the profile, Messaging
+- **No answer in Telegram or another messenger:** ATLAS has to run. Switch on **Always reachable** in the profile, Messaging. More is under If a call or a message does not work
 - **The bot does not hear you, or you hear nothing:** choose the devices under Settings, Voice
 - **Something else:** the installation guide has a list of problems. You can also ask on [GitHub](https://github.com/Novelintel/ATLAS/issues)

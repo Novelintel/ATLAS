@@ -284,6 +284,8 @@ settings = JsonFile("settings.json", {
     "context_limit": 0,
     "temperature": None,
     "brain_view": "nebula",
+    "brain_side": True,
+    "brain_colours": {},
     "call_wait": 0.55,
     "speech_model": "",
     "voice": "clara",

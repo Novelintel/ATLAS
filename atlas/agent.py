@@ -427,7 +427,7 @@ class Run:
         text = f"Task: {task.get('instructions') or task['title']}\n\nState: {task['state']}\nSteps so far:\n{done or '- just started'}"
         if self.last_text:
             text += f"\n\nLast words: {self.last_text[:700]}"
-        kept = self.brain.save("Progress", task["title"], text, task.get("note"), by="atlas", quiet=True)
+        kept = self.brain.save("Progress", task["title"], text, task.get("note"), by="atlas")
         if kept != task.get("note"):
             store.change("tasks", self.task_id, note=kept)
 
@@ -577,7 +577,7 @@ def coming(now):
     return ", ".join(time.strftime("%a %d %b" if day.tm_year == time.localtime(now).tm_year else "%a %d %b %Y", day) for day in days)
 
 
-def user_row(home, text, files=(), hidden=False, lately=None):
+def user_row(home, text, files=(), hidden=False, lately=None, who=""):
     images, notes, names = [], [], []
     for path in files:
         path = Path(path)
@@ -603,7 +603,7 @@ def user_row(home, text, files=(), hidden=False, lately=None):
             notes.append(f"Attached file {path}:\n{part}" + ("\n[shortened, use read_file for the rest]" if len(content) > len(part) else ""))
         except (ValueError, OSError) as error:
             notes.append(f"Attached file {path}. {error}")
-    found = brain.recall_relevant(home, text) if text else ""
+    found = brain.recall_relevant(home, text, who=who) if text else ""
     extra = [f"[{time.strftime('%A, %d %B %Y, %H:%M')}{'' if lately is None else f'. Next days: {coming(time.time())}'}]"] + notes
     if lately:
         extra.append(f"[Your log of the last days, from every chat, app and task. Only for orientation]\n{lately}")
@@ -694,7 +694,7 @@ def reflect(run):
         if len(title) < 5 or len(text) < 20 or any(similar(f"{title} {text}", f"{note['title']} {note['body']}") for note in brain.shared().notes()):
             continue
         try:
-            brain.share("Tips", title, text)
+            brain.share("Tips", title, text, run.bot["id"])
         except ValueError:
             continue
     for item in (found.get("pictures") or []) if images else []:

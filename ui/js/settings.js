@@ -7,6 +7,7 @@ import { changesList } from "./undo.js";
 import { needVoice } from "./call.js";
 import { libraryPart } from "./library.js";
 import { addSkill } from "./skills.js";
+import { LOOKS } from "./brain.js";
 
 async function appDialog(calls) {
   if (calls && !await needVoice()) return;
@@ -48,7 +49,7 @@ export function settingsView(root, part = "you") {
       const cards = h("div", { class: "themes" }, themes.map(([id, name]) => h("button", { type: "button", class: `theme ${S.settings.theme === id ? "on" : ""}`, onclick: event => { for (const other of cards.children) other.classList.toggle("on", other === event.currentTarget); set({ theme: id }); } }, h("span", { class: "sample", "data-theme": id === "system" ? "paper" : id, "data-accent": S.settings.accent }, h("i"), h("i"), h("i"), h("i")), h("b", {}, name))));
       const tones = h("div", { class: "tones" }, S.colours.map(item => h("button", { type: "button", class: item === S.settings.accent ? "on" : "", style: `--c:var(--${item})`, title: item, "aria-label": `Colour ${item}`, onclick: event => { for (const other of tones.children) other.classList.toggle("on", other === event.currentTarget); set({ accent: item }); } })));
       const size = h("input", { type: "range", min: 13, max: 20, step: 1, value: S.settings.text_size, style: "width:180px", "aria-label": "Text size", onchange: () => set({ text_size: Number(size.value) }) });
-      fill(body, title("Appearance", "The Second Brain uses these colours too."), cards, h("section", {}, h("h3", { class: "group-name" }, "Accent"), tones), list(line("Text size", "", size), line("Spacing", "", segment([{ id: "compact", name: "Compact" }, { id: "comfortable", name: "Normal" }, { id: "roomy", name: "Roomy" }], S.settings.density, value => set({ density: value }))), flag("motion", "Animations", "Switch them off for a calmer interface."), line("Second Brain view", "How notes are shown. Bots always read the same plain text.", segment([{ id: "list", name: "List" }, { id: "graph", name: "Graph" }, { id: "nebula", name: "Nebula" }], S.settings.brain_view, value => set({ brain_view: value })))));
+      fill(body, title("Appearance", "The Second Brain uses these colours too."), cards, h("section", {}, h("h3", { class: "group-name" }, "Accent"), tones), list(line("Text size", "", size), line("Spacing", "", segment([{ id: "compact", name: "Compact" }, { id: "comfortable", name: "Normal" }, { id: "roomy", name: "Roomy" }], S.settings.density, value => set({ density: value }))), flag("motion", "Animations", "Switch them off for a calmer interface."), line("Second Brain view", "How notes are shown. Bots always read the same plain text.", select("brain_view", LOOKS.map(([id, name]) => [id, name])))));
     },
     models() {
       const token = h("input", { type: "password", style: "width:220px", placeholder: S.settings.hf_token ? "Saved" : "Optional", onchange: () => set({ hf_token: token.value.trim() }).then(() => toast("Saved")) });

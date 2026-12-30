@@ -1,4 +1,4 @@
-import { appIcon, S, on, api, run, h, fill, icon, button, iconButton, face, toast, dialog, field, ago, memory, bytes, cost, bot, chatOf, go } from "./core.js";
+import { appIcon, S, on, api, run, h, fill, icon, button, iconButton, face, toast, dialog, field, ago, memory, bytes, cost, clock, canCall, bot, chatOf, go } from "./core.js";
 import { brainView } from "./brain.js";
 import { reachable } from "./profile.js";
 
@@ -59,21 +59,43 @@ export function sharedView(root) {
 export function inboxView(root) {
   const inner = h("div", { class: "inner" });
   root.append(h("div", { class: "page" }, inner));
+  const chip = (mark, name, state, about, click) => h("button", { type: "button", class: `link-chip ${state}`, title: about, "aria-label": `${name}: ${about}`, onclick: click }, icon(mark), name, h("span", { class: "dot" }));
+  const line = ({ mark, name, way, about, state, click, chips = [] }) => h("div", { class: "item inbox-line" }, h("button", { type: "button", class: "inbox-main", onclick: click }, mark, h("span", { class: "grow" }, h("b", {}, name, way && h("small", { class: "tag" }, way)), h("span", { class: "small cut soft" }, about))), chips, !chips.length && state && h("span", { class: `dot ${state}` }));
+
+  function talks(who) {
+    const now = Date.now() / 1000, calls = (S.settings.app_calls || []).filter(item => item.bot_id === who.id && (!item.until || item.until > now)), used = new Set(), more = () => go("/settings/more"), here = () => go(`/bot/${who.id}/channels`);
+    const missing = !S.settings.desktop ? "Switch on “See and control the desktop” under Settings, Safety" : !S.settings.call_bridge ? "Switch on “Call microphone for other apps” under Settings, Optional features" : "";
+    const picks = list => { const end = list.every(item => item.until) ? `, until ${clock(Math.max(...list.map(item => item.until)))}` : ""; return chip("phone", "Calls", missing ? "warn" : "good", missing || `${who.name} picks up when ${[...new Set(list.map(item => item.caller))].join(" or ")} calls${end}`, more); };
+    const lines = (who.channels || []).map(item => {
+      const state = S.channels[item.id] || {}, app = item.kind === "app", chat = S.chats.find(entry => entry.channel === item.id && entry.kind === "channel" && !entry.next), tone = state.state === "online" ? "good" : state.state === "error" ? "bad" : "warn";
+      const own = app ? calls.filter(entry => entry.app.toLowerCase() === (item.app || item.name).toLowerCase()) : [];
+      own.forEach(entry => used.add(entry.id));
+      const about = state.problem || (item.owner ? `Messages with ${item.owner_name || "you"}` : "Waiting for the pairing code"), open = () => chat ? go(`/chat/${chat.id}`) : app ? more() : here();
+      const phone = app ? own.length ? picks(own) : chip("phone", "Calls", "off", "Off. Set it up under Settings, Optional features", more) : canCall(item) && chip("phone", "Calls", item.calls ? tone : "off", item.calls ? item.caller ? `${who.name} picks up when ${item.caller} calls` : `On. ${who.name} joins you in the voice channel${item.room ? ` ${item.room}` : ""}` : "Off. Switch them on in the profile under Messaging", here);
+      return line({ mark: appIcon(item.kind, item.name, item.url || ""), name: item.name, way: app ? "App on this computer" : item.kind === "website" ? "Website" : "Direct connection", about, click: open, chips: [chip("chat", "Messages", tone, about, open), phone].filter(Boolean) });
+    });
+    const rest = new Map();
+    for (const item of calls) if (!used.has(item.id)) rest.set(item.app.toLowerCase(), [...(rest.get(item.app.toLowerCase()) || []), item]);
+    for (const list of rest.values()) lines.push(line({ mark: appIcon("app", list[0].app), name: list[0].app, way: "App on this computer", about: missing || `Calls from ${[...new Set(list.map(item => item.caller))].join(", ")}`, click: more, chips: [chip("chat", "Messages", "off", "Off. Set it up under Settings, Optional features", more), picks(list)] }));
+    return lines;
+  }
+
   function draw() {
     const groups = S.bots.map(who => {
-      const lines = [
-        ...(who.channels || []).map(item => { const state = S.channels[item.id] || {}; const chat = S.chats.find(entry => entry.channel === item.id && entry.kind === "channel" && !entry.next); return line(appIcon(item.kind, item.name, item.url || ""), item.name, state.problem || (item.owner ? `Messages with ${item.owner_name || "you"}` : "Waiting for the pairing code"), state.state === "online" ? "good" : state.state === "error" ? "bad" : "warn", () => go(chat ? `/chat/${chat.id}` : `/bot/${who.id}/channels`)); }),
-        ...(who.apps || []).map(item => line(appIcon(item.app, item.name), item.name, item.who ? `Connected as ${item.who}` : "Connected app", "good", () => go(`/bot/${who.id}/apps`))),
-        ...(who.accounts || []).map(item => line(appIcon("", item.name, item.url || ""), item.name, `${item.user}${item.url ? `, ${item.url.replace(/^https?:\/\//, "")}` : ""}`, "", () => item.url ? run("account.open", { bot_id: who.id, url: item.url }) : go(`/bot/${who.id}/accounts`))),
+      const spoken = talks(who), linked = [
+        ...(who.apps || []).map(item => line({ mark: appIcon(item.app, item.name), name: item.name, about: item.who ? `Connected as ${item.who}` : "Connected app", state: "good", click: () => go(`/bot/${who.id}/apps`) })),
+        ...(who.accounts || []).map(item => line({ mark: appIcon("", item.name, item.url || ""), name: item.name, about: `${item.user}${item.url ? `, ${item.url.replace(/^https?:\/\//, "")}` : ""}`, click: () => item.url ? run("account.open", { bot_id: who.id, url: item.url }) : go(`/bot/${who.id}/accounts`) })),
       ];
-      return h("section", {}, h("button", { type: "button", class: "row group-bot", onclick: () => go(`/bot/${who.id}`) }, face(who, 28), h("h2", {}, who.name)), lines.length ? h("div", { class: "list" }, lines) : h("div", { class: "row soft small" }, "Nothing linked yet.", button("Link an app", { kind: "tiny plain", click: () => go(`/bot/${who.id}/apps`) })));
+      return h("section", {}, h("button", { type: "button", class: "row group-bot", onclick: () => go(`/bot/${who.id}`) }, face(who, 28), h("h2", {}, who.name)),
+        spoken.length > 0 && [linked.length > 0 && h("h3", { class: "group-name" }, "Messages and calls"), h("div", { class: "list" }, spoken)],
+        linked.length > 0 && [spoken.length > 0 && h("h3", { class: "group-name", style: "margin-top:16px" }, "Apps and accounts"), h("div", { class: "list" }, linked)],
+        !spoken.length && !linked.length && h("div", { class: "row soft small" }, "Nothing linked yet.", button("Link a messaging app", { kind: "tiny plain", click: () => go(`/bot/${who.id}/channels`) }), button("Link another app", { kind: "tiny plain", click: () => go(`/bot/${who.id}/apps`) })));
     });
-    fill(inner, h("div", { class: "head" }, h("div", { class: "grow" }, h("h1", {}, "Inbox"), h("p", {}, "Every app and website your bots are linked to."))), S.bots.some(who => who.channels?.length) && reachable(), S.bots.length ? groups : h("div", { class: "empty" }, icon("inbox"), "Create a bot first, then link its apps in the profile."));
+    fill(inner, h("div", { class: "head" }, h("div", { class: "grow" }, h("h1", {}, "Inbox"), h("p", {}, "Every app and website your bots are linked to, whether directly, through its website or through the app on this computer."))), S.bots.some(who => who.channels?.length) && reachable(), S.bots.length ? groups : h("div", { class: "empty" }, icon("inbox"), "Create a bot first, then link its apps in the profile."));
   }
-  const line = (mark, name, about, state, click) => h("button", { type: "button", class: "item", onclick: click }, mark, h("div", { class: "grow" }, h("b", {}, name), h("p", { class: "small cut" }, about)), state && h("span", { class: `dot ${state}` }), icon("next"));
   draw();
-  const stops = [on("bots", draw), on("channel", draw), on("chats", draw), on("settings", draw)];
-  return () => stops.forEach(stop => stop());
+  const timer = setInterval(draw, 60000), stops = ["bots", "channel", "chats", "settings", "app_calls", "bridge"].map(kind => on(kind, draw));
+  return () => { clearInterval(timer); stops.forEach(stop => stop()); };
 }
 
 function track(title) {

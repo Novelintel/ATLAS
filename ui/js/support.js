@@ -1,7 +1,7 @@
 import { S, on, api, run, h, fill, icon, button, iconButton, toggle, orbit, dialog, go } from "./core.js";
 import { markdown } from "./markdown.js";
 
-const IDEAS = ["How do I connect my bot to a website for work?", "Which model fits my computer?", "How can I talk to my bot from my phone?", "What can a bot see on my screen?", "Give me some tips and tricks"];
+const IDEAS = ["How do I connect my bot to a website for work?", "Which model fits my computer?", "How can I write to my bot or call it from my phone?", "What can a bot see on my screen?", "What is new in this version?", "Give me some tips and tricks"];
 let draft = "";
 
 function target(place) {

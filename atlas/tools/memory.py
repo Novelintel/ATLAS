@@ -50,7 +50,9 @@ def remember_picture(run, title, content, path="", left=0, top=0, right=1000, bo
 def recall(run, query):
     own, images = [], []
     for layer in run.brain.layers() + [brain.shared()]:
-        for note in layer.search(query, 6):
+        found = layer.search(query, 6)
+        layer.was_read(found[:4] if layer.key == "shared" else found, run.bot["id"])
+        for note in found:
             if layer.key != "shared":
                 own.append(note)
             if layer.picture(note) and sees(run) and len(images) < 3:
@@ -80,6 +82,7 @@ def use_skill(run, name):
         raise ValueError("There is no skill with this name. You have: " + ", ".join(note["title"] for _, note in skills.known(run.brain)[:60]))
     layer, note = found
     run.skills[note["title"]] = layer
+    layer.was_read([note], run.bot["id"])
     return skills.read(layer, note)[:24000]
 
 
@@ -108,7 +111,7 @@ def add_skill(run, source, name=""):
     "section": choice("Kind", "Skills", "Tips", "Lessons", "Knowledge"), "title": "Short title", "content": "Step by step and impersonal",
 }, None, lambda a: f"sharing the skill {a.get('title', '')}")
 def share_skill(run, section, title, content):
-    brain.share(section, title, content)
+    brain.share(section, title, content, run.bot["id"])
     return "Shared with all bots"
 
 
