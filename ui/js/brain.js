@@ -161,10 +161,10 @@ export function brainView(root, key, compactHead = false) {
   }
 
   function draw() {
-    const old = stage.querySelector(".note-list:not(.leaving)"), move = stood !== view && !document.documentElement.classList.contains("still"), place = name => LOOKS.findIndex(([id]) => id === name), way = stood && place(view) < place(stood) ? -1 : 1;
+    const old = stage.querySelector(".note-list:not(.leaving)"), move = stood !== view && !document.documentElement.classList.contains("still");
     stood = view;
     if (view === "list") {
-      const flight = move && drawing ? voyage({ way, time: 1.5, to: new Map() }) : null;
+      const flight = move && drawing ? voyage({ time: 1.6, to: new Map() }) : null;
       flight ? drawing.board.leave(flight) : drawing?.stop();
       drawing = null;
       const kept = old?.scrollTop || 0, rest = [], shown = matches ? matches.map(id => data.notes.find(note => note.id === id)).filter(Boolean) : data.notes;
@@ -185,7 +185,7 @@ export function brainView(root, key, compactHead = false) {
       return;
     }
     if (drawing?.kind !== view) {
-      const flight = move ? voyage(drawing || old ? { way } : { way, start: 0.3 }) : null;
+      const flight = move ? voyage(drawing || old ? {} : { start: 0.3 }) : null;
       if (flight && old) {
         for (const [id, spot] of seats(old)) flight.from.set(id, spot);
         old.classList.add("leaving");

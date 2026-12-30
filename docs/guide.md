@@ -43,7 +43,7 @@ The answer is written by your own model. A page of the guide has the button **Ta
 
 **1.11.1, this version**
 
-- **Second Brain moves better:** when you change the design, the notes spiral together like a galaxy and spread out again as the new design. It starts at once, without a pause
+- **Second Brain moves better:** when you change the design, every note flies its own way to its new place, a little different every time. It starts at once, without a pause
 - **Softer mouse:** zooming glides, and a design runs out gently when you let go while turning it
 
 **1.11.0**
@@ -179,7 +179,7 @@ A note can have a picture. Add one yourself with **New note**, or let the bot do
 
 Every note belongs to a category, such as Knowledge, Skills or Lessons. Choose **Other** to make a category of your own, for example Work. The bot can use it from then on.
 
-The buttons above the notes change the design: list, graph, nebula, brain, orbs, tree or city. All of them are made of the same notes. Every glowing dot is one note, every category has its own colour, and thin lines connect notes that belong together. When you change the design, the notes spiral together like a galaxy and spread out again in the new shape. To the list they fly into their rows. If you switch animations off under Settings, Appearance, the design changes at once. Notes that were changed in the last days glow brighter.
+The buttons above the notes change the design: list, graph, nebula, brain, orbs, tree or city. All of them are made of the same notes. Every glowing dot is one note, every category has its own colour, and thin lines connect notes that belong together. When you change the design, every note flies its own way to its new place, a little different every time. To the list they fly into their rows. If you switch animations off under Settings, Appearance, the design changes at once. Notes that were changed in the last days glow brighter.
 
 - **Brain:** every category is a region. The spine is a timeline of the newest notes, with the latest at the top
 - **Orbs:** every category is a globe. Drag one to move it

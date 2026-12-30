@@ -178,7 +178,7 @@ export function lights(stage, pick, kind, plan) {
       const text = [], listed = matches && matches.size < 25, crowd = few > 1 ? 0.35 + few * 0.65 : (120 / scene.stars.length) ** 0.24;
       for (const star of [...scene.stars].sort((one, two) => places.get(one.note.id)[2] - places.get(two.note.id)[2])) {
         const at = places.get(star.note.id), { glow, mist } = looks.get(star.section), hit = !matches || matches.has(star.note.id), active = chosen?.id === star.note.id, on = board.hover?.id === star.note.id;
-        const size = star.size * at[3] * board.thin * grain * crowd * (active || on ? 1.5 : 1) * (1 + 0.08 * Math.sin(time * 1.8 + star.phase)), calm = Math.min(1, level(star.section)) * at[4];
+        const size = star.size * at[3] * grain * crowd * (active || on ? 1.5 : 1) * (1 + 0.08 * Math.sin(time * 1.8 + star.phase)), calm = Math.min(1, level(star.section)) * at[4];
         if (calm < 0.01) continue;
         pen.globalAlpha = (hit ? Math.max(0.42, Math.min(1, 0.86 + at[2] * 0.4)) : 0.14) * calm;
         if (hit && star.fresh > 0.05) { pen.globalAlpha *= star.fresh; const halo = size * 2.4; pen.drawImage(mist, at[0] - halo, at[1] - halo, halo * 2, halo * 2); pen.globalAlpha = Math.min(1, (0.9 + at[2] * 0.3) * calm); }

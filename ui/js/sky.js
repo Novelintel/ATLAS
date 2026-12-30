@@ -108,19 +108,31 @@ export const soft = value => value <= 0 ? 0 : value >= 1 ? 1 : value * value * (
 const within = (shape, x, y) => { let inside = false; for (let one = 0, two = shape.length - 1; one < shape.length; two = one++) { const [ax, ay] = shape[one], [bx, by] = shape[two]; if (ay > y !== by > y && x < (bx - ax) * (y - ay) / (by - ay) + ax) inside = !inside; } return inside; };
 
 const ROUND = Math.PI * 2, SHIFT = 0.14, GONE = 0.42, TAIL = 6;
-const between = value => Math.max(0, Math.min(1, value)), swell = part => 0.72 * part * part * part * (part * (part * 6 - 15) + 10) + 0.28 * (1 - (1 - part) ** 3);
+const between = value => Math.max(0, Math.min(1, value));
 let flown = new Map();
 
-export function voyage({ way = 1, time = 1.75, start = 0, from = new Map(), to = null } = {}) {
+export function voyage({ time = 1.8, start = 0, from = new Map(), to = null } = {}) {
   let last = null;
+  const seed = Math.random() * 1e9, order = Math.floor(Math.random() * 3), side = Math.random() * ROUND, plans = new Map();
   return { from, to, start, clock: start,
     tick(now) { if (last !== null && now > last) this.clock = Math.min(1, this.clock + Math.min(0.05, (now - last) / 1000) / time); last = Math.max(last ?? now, now); },
-    whirl(at, clock, { wide, high }) {
-      const hug = Math.sin(Math.PI * clock) ** 2, flat = Math.max(0.5, Math.min(1, high / wide)), x = at[0] - wide / 2, y = (at[1] - high / 2) / flat;
-      const turn = way * (ROUND * swell(clock) + hug * 1.9 * (0.55 - Math.min(1.2, Math.hypot(x, y) / wide * 2))), cos = Math.cos(turn), sin = Math.sin(turn), near = 1 - 0.44 * hug;
-      at[0] = wide / 2 + (x * cos - y * sin) * near;
-      at[1] = high / 2 + (x * sin + y * cos) * near * flat;
-      return at;
+    plan(id, spot, { wide, high }) {
+      if (plans.has(id)) return plans.get(id);
+      const luck = stream(hash(id) * 4294967296 + seed), x = spot[0] / wide - 0.5, y = spot[1] / high - 0.5;
+      const turn = between([luck(), 0.5 + x * Math.cos(side) + y * Math.sin(side), Math.hypot(x, y) * 1.6][order]), late = turn * 0.55 + luck() * 0.45, away = luck() * ROUND, apart = high * (0.08 + 0.24 * luck());
+      const plan = { leave: SHIFT + late * 0.1, land: 0.73 + late * 0.12 + luck() * 0.13, bow: (luck() - 0.5) * 1.2, far: high * (0.03 + 0.12 * luck() ** 1.5), aim: luck() * ROUND, twist: (luck() - 0.5) * 9, off: [Math.cos(away) * apart, Math.sin(away) * apart] };
+      plans.set(id, plan);
+      return plan;
+    },
+    path({ leave, land, bow, far, aim, twist }, one, two, clock) {
+      const way = soft((clock - leave) / (land - leave)), arc = bow * way * (1 - way) * 2, x = two[0] - one[0], y = two[1] - one[1], angle = aim + twist * clock, drift = far * 6.75 * clock * (1 - clock) ** 2;
+      return [one[0] + x * way - y * arc + Math.cos(angle) * drift, one[1] + y * way + x * arc + Math.sin(angle) * drift];
+    },
+    sway(at, part) {
+      if (part < 0.005) return;
+      const [x, y] = at, much = 30 * part, turn = seed % 97;
+      at[0] = x + much * (Math.sin(y * 0.013 + turn) + 0.6 * Math.sin(y * 0.031 + x * 0.011 - turn));
+      at[1] = y + much * (Math.sin(x * 0.012 - turn * 2) + 0.6 * Math.sin(x * 0.027 - y * 0.013 + turn));
     } };
 }
 
@@ -136,7 +148,7 @@ export function board(stage, kind, work) {
   const pen = canvas.getContext("2d");
   const tones = Object.fromEntries(TONES.map(name => [name, rgb(name)]));
   Object.assign(tones, { text: rgb("text"), soft: rgb("soft"), line: rgb("line"), accent: rgb("accent"), faint: rgb("faint"), panel: rgb("panel"), side: rgb("side") });
-  const self = { kind, canvas, pen, tones, wide: 0, high: 0, mouse: null, hover: null, spots: [], zoom: 1, near: 1, turn: 0, tilt: 0.42, live: true, shown: 1, named: 1, thin: 1, coming: null, going: null, touched: performance.now(), cost: 0, label, flash: new Map(), still: document.documentElement.classList.contains("still") };
+  const self = { kind, canvas, pen, tones, wide: 0, high: 0, mouse: null, hover: null, spots: [], zoom: 1, near: 1, turn: 0, tilt: 0.42, live: true, shown: 1, named: 1, coming: null, going: null, touched: performance.now(), cost: 0, label, flash: new Map(), still: document.documentElement.classList.contains("still") };
   let last = performance.now(), held = null, moved = 0, origin = null, told = null, slide = null, trails = new Map();
   self.age = 0;
   const frame = now => {
@@ -159,9 +171,8 @@ export function board(stage, kind, work) {
   function travel(now) {
     const { coming, going } = self;
     coming?.tick(now); going?.tick(now);
-    self.shown = (coming ? soft((coming.clock - 0.48) / 0.44) : 1) * (going ? 1 - soft(going.clock / GONE) : 1);
+    self.shown = (coming ? soft((coming.clock - 0.42) / 0.5) : 1) * (going ? 1 - soft(going.clock / GONE) : 1);
     self.named = (coming ? soft((coming.clock - 0.8) / 0.2) : 1) * (going ? 1 - soft(going.clock / 0.12) : 1);
-    self.thin = 1 - 0.36 * Math.sin(Math.PI * (coming || going)?.clock || 0) ** 2;
     if (coming?.clock >= 1) self.coming = null;
   }
   function drift(past) {
@@ -172,10 +183,9 @@ export function board(stage, kind, work) {
     slide = Math.hypot(...slide) < 6 ? null : slide.map(speed => speed * calm);
   }
   const zoom = part => { self.near = Math.max(0.4, Math.min(5, self.near * part)); };
-  self.warp = at => { self.coming?.whirl(at, self.coming.clock, self); self.going?.whirl(at, self.going.clock, self); return at; };
-  function pass(flight, at, start, goal, lag, tone) {
-    const along = clock => { const part = between(clock * 1.09 - lag * 0.09), way = soft((part - SHIFT) / (0.95 - SHIFT)); return flight.whirl([start[0] + (goal[0] - start[0]) * way, start[1] + (goal[1] - start[1]) * way], part, self); };
-    const now = along(flight.clock);
+  self.warp = at => { const { coming, going } = self; coming?.sway(at, 1 - soft((coming.clock - 0.4) / 0.56)); going?.sway(at, soft(going.clock / GONE)); return at; };
+  function pass(flight, plan, at, start, goal, tone) {
+    const along = clock => flight.path(plan, start, goal, clock), now = along(flight.clock);
     if (tone) {
       const key = tone.join(), paths = trails.get(key) || { tone, steps: Array.from({ length: TAIL }, () => new Path2D()) };
       trails.set(key, paths);
@@ -184,23 +194,24 @@ export function board(stage, kind, work) {
     at[0] = now[0]; at[1] = now[1];
   }
   self.fly = (id, at, tone) => {
-    const { coming, going, wide, high } = self, place = spot => [spot[0] * wide, spot[1] * high], lag = coming || going ? hash(id) : 0;
+    const { coming, going, wide, high } = self, place = spot => [spot[0] * wide, spot[1] * high];
     let light = glide(id, at);
     if (coming) {
-      const from = coming.from.get(id), turn = lag * 44, far = high * (0.06 + 0.26 * hash(`${id}f`));
-      light *= from ? soft((coming.clock - coming.start) / 0.1) : soft((coming.clock - coming.start) / 0.3);
-      pass(coming, at, from ? place(from) : [wide / 2 + Math.cos(turn) * far, high / 2 + Math.sin(turn) * far], at, lag, light > 0.4 && tone);
+      const from = coming.from.get(id), start = from ? place(from) : [at[0], at[1]], goal = [at[0], at[1]], plan = coming.plan(id, start, self);
+      if (!from) { start[0] += plan.off[0]; start[1] += plan.off[1]; }
+      light *= soft((coming.clock - coming.start) / (from ? 0.1 : 0.35));
+      pass(coming, plan, at, start, goal, light > 0.4 && tone);
     }
     if (going) {
       const goal = going.to?.get(id), start = [at[0], at[1]];
       going.from.set(id, [at[0] / wide, at[1] / high]);
-      light *= !going.to ? 1 - soft((going.clock - 0.05) / 0.1) : goal ? 1 - soft((going.clock - 0.88) / 0.12) : 1 - soft((going.clock - 0.3) / 0.3);
-      pass(going, at, start, goal ? place(goal) : start, lag, going.to && light > 0.02 && tone);
+      light *= !going.to ? 1 - soft((going.clock - 0.05) / 0.1) : goal ? 1 - soft((going.clock - 0.88) / 0.12) : 1 - soft((going.clock - 0.1) / 0.4);
+      pass(going, going.plan(id, start, self), at, start, goal ? place(goal) : start, going.to && light > 0.02 && tone);
     }
     return light;
   };
   self.comets = () => {
-    for (const { tone, steps } of trails.values()) steps.forEach((path, step) => { const part = 1 - step / TAIL; pen.strokeStyle = mix(tone, 0.5 * part ** 1.4); pen.lineWidth = 0.5 + 2.1 * part; pen.stroke(path); });
+    for (const { tone, steps } of trails.values()) steps.forEach((path, step) => { const part = 1 - step / TAIL; pen.strokeStyle = mix(tone, 0.42 * part ** 1.4); pen.lineWidth = 0.5 + 2.1 * part; pen.stroke(path); });
     trails.clear();
   };
   const glide = (id, at) => {

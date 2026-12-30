@@ -79,7 +79,7 @@ export function nebula(stage, pick, name) {
         if (!sun && at[2] < 0) { heart(); sun = true; }
         if (calm < 0.01) continue;
         const hit = !matches || matches.has(star.note.id), active = chosen?.id === star.note.id, hovered = board.hover === star.note;
-        const size = star.size * at[3] * board.thin * Math.sqrt(unit / 300) * (active || hovered ? 1.5 : 1) * (1 + 0.08 * Math.sin(time * 1.8 + star.angle * 9)) * 5;
+        const size = star.size * at[3] * Math.sqrt(unit / 300) * (active || hovered ? 1.5 : 1) * (1 + 0.08 * Math.sin(time * 1.8 + star.angle * 9)) * 5;
         pen.globalAlpha = (hit ? Math.max(0.35, Math.min(1, 1.05 - at[2] * 0.42)) : 0.16) * calm;
         pen.drawImage(ring.glow, at[0] - size, at[1] - size, size * 2, size * 2);
         if (active || matches && hit) { pen.globalAlpha = 1; pen.strokeStyle = mix(tones.accent, 0.9); pen.lineWidth = 1.3; pen.beginPath(); pen.arc(at[0], at[1], size * 0.42 + 4, 0, 7); pen.stroke(); }
