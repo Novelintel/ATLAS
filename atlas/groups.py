@@ -3,13 +3,14 @@ import shutil
 import threading
 import time
 
-from . import agent, brain, paths
+from . import agent, brain
 from .bus import bus
 from .library import fold
 from .permissions import approvals
 from .store import new_id, settings, store
 
 HELLO = r"(?:(?:hey|hi|hello|ok|okay|so|and|now|please|hallo|hola|salut|ciao|also|und|bitte)\W+)*"
+JOIN = r"(?:and|und|y|et|e|or|oder|while|then)\b"
 
 
 class Round:
@@ -29,8 +30,13 @@ def spots(text, members, mark):
     return sorted(found)
 
 
+def follows(text, bot):
+    name = re.escape(" ".join(fold(bot["name"]).split()))
+    return re.search(rf"[.!?;:]\W+{HELLO}{name}(?!['’]s\b)\W+\w|(?:,|\b{JOIN})\s+{name}\s+(?!{JOIN})\w", text)
+
+
 def addressed(text, members):
-    text = " ".join(fold(text).split())
+    text = " ".join("; ".join(line for line in fold(text).splitlines() if line.strip()).split())
     marked = spots(text, members, "@")
     if marked:
         return [bot for _, _, bot in marked]
@@ -41,7 +47,10 @@ def addressed(text, members):
             break
         first.append(bot)
         reach = end
-    return first or [bot for _, _, bot in found] or [bot["id"] for bot in members]
+    if first:
+        later = [(match.start(), bot["id"]) for bot in members if bot["id"] not in first and (match := follows(text, bot))]
+        return first + [bot for _, bot in sorted(later)]
+    return [bot for _, _, bot in found] or [bot["id"] for bot in members]
 
 
 class Groups:
@@ -76,6 +85,8 @@ class Groups:
                 raise ValueError("Two bots in this group have the same name. Rename one first, so that you can call each by its name")
         if "about" in values:
             changes["about"] = str(values["about"]).strip()[:600]
+        if "parallel" in values:
+            changes["parallel"] = bool(values["parallel"])
         return changes
 
     def create(self, name, members, about=""):
@@ -189,7 +200,10 @@ class Groups:
             if not bot or not chat:
                 continue
             after = [other["name"] for other in (store.get("bots", bot_id) for bot_id in turn.queue) if other]
-            said = f"[{bot['name']}, now you answer. " + (f"After you: {', '.join(after)}.]" if after else "The others are not writing now.]")
+            said = f"[{bot['name']}, now you answer. " + (f"After you: {', '.join(after)}." if after else "The others are not writing now.")
+            if (store.get("teams", chat["group"]) or {}).get("parallel") and not turn.brief:
+                said += " You all work at the same time here. If there is something to do, first say in one short sentence which part you take, then start with your tools."
+            said += "]"
             own = brain.recall_relevant(brain.of_bot(bot["id"]), turn.text, 2500, bot["id"], common=False) if turn.text else ""
             if turn.brief:
                 said += "\n\n" + turn.brief(bot, brain.of_chat(chat, bot["id"]), not turn.runs)
@@ -218,6 +232,29 @@ class Groups:
                 turn.queue.clear()
             return bool(self.next(turn))
 
+    def hand_over(self, run, text):
+        from . import past
+        from .tasks import tasks
+        chat = store.get("chats", run.chat_id)
+        asked = next((row for row in reversed(store.messages(chat["id"])) if row["role"] == "user" and not row.get("hidden") and run.bot["id"] in row.get("to", [run.bot["id"]])), {})
+        if text:
+            run.add({"role": "assistant", "content": text})
+        wish = asked.get("content") or "Look at the attached files"
+        others = [bot["name"] for bot in self.members(self.get(run.group)) if bot["id"] != run.bot["id"] and bot["id"] in asked.get("to", [bot["id"]])]
+        about = f"[This was written in the group so far]\n{past.told(run, [chat], '', (), 0, 6000)}"
+        if others:
+            about += f"\n\n[{' and '.join(others)} got the same message and take the other parts at the same time. You are {run.bot['name']}: do only your own part and report only about it]"
+        task = tasks.start(run.bot, " ".join(wish.split())[:90], wish, origin=chat["id"], files=[item["path"] for item in asked.get("files") or []], about=about)
+        run.add({"role": "note", "content": f"{run.bot['name']} works on this in the background. The result comes here.", "link": task["chat_id"]})
+
+    def blocks(self, other, run):
+        if approvals.pending_for(other.chat_id):
+            return False
+        if not (store.get("teams", run.group) or {}).get("parallel"):
+            return True
+        kinds = [(store.get("models", each.model) or {}).get("kind") for each in (other, run)]
+        return other.model != run.model and "external" not in kinds
+
     def wait(self, run):
         if run.kind != "task" or not run.group:
             return
@@ -225,7 +262,7 @@ class Groups:
             line = self.lines.setdefault(run.group, [])
             line.append(run)
         told = False
-        while any(other is not run and not approvals.pending_for(other.chat_id) for other in line[:line.index(run)]):
+        while any(self.blocks(other, run) for other in line[:line.index(run)]):
             if not told:
                 told = True
                 run.show("thinking", "waiting for the other work of the group")
@@ -245,6 +282,8 @@ class Groups:
             who = row.get("who")
             if row["role"] == "user" and row.get("to") and run.bot["id"] not in row["to"]:
                 row = {**row, "content": f"[To {' and '.join(names.get(bot_id, 'someone') for bot_id in row['to'])}]\n{row.get('content') or ''}"}
+            elif row["role"] == "note" and who and row.get("link"):
+                row = {"role": "user", "hidden": True, "content": f"[ATLAS: {row['content']}]"}
             elif who and who != run.bot["id"]:
                 if row["role"] != "assistant" or not row.get("content") and not row.get("files"):
                     continue
@@ -262,7 +301,7 @@ class Groups:
         if run.kind != "task":
             lines.append(f"You answer one after another in one chat. What others wrote starts with their name in brackets. You are {run.bot['name']}: speak only for yourself, never write for the others and do not put your name in front. Do not repeat what somebody already said or did. Build on it, correct it or add your part. If you have nothing to add, say so in a few words. Your user calls the others by name, you cannot call them.")
         else:
-            lines.append("With read_chats you can read what was written in the group.")
+            lines.append("With read_chats you can read what was written in the group." + (" The others may work at the same time. Do only your own part, and look at a shared file again before you change it." if team.get("parallel") else ""))
         lines.append("The group shares one Second Brain. Everyone reads and edits all notes there. Your name is put in front of your notes by itself. Skills and lessons carry no name, because they belong to everyone.")
         return "\n".join(lines)
 

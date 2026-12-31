@@ -108,7 +108,7 @@ def sign(app, values, headers, url):
         headers[rest] = key
     elif kind == "basic":
         user, _, password = rest.rpartition(":")
-        name, plus, ending = user.partition("+")
+        name, _plus, ending = user.partition("+")
         user = values.get(name, name) + ending
         headers["Authorization"] = "Basic " + base64.b64encode(f"{user}:{values.get(password, '')}".encode()).decode()
     elif kind == "query":

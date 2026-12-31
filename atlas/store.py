@@ -273,6 +273,7 @@ settings = JsonFile("settings.json", {
     "density": "comfortable",
     "text_size": 15,
     "motion": True,
+    "welcome": True,
     "user_name": "",
     "user_bio": "",
     "user_avatar": "",

@@ -1,4 +1,3 @@
-import re
 import time
 from datetime import timedelta
 
@@ -19,7 +18,7 @@ def root(chat):
 
 def reach(run):
     here = store.get("chats", run.chat_id) or {"id": run.chat_id, "memory": False}
-    chats = [chat for chat in store.all("chats", "id!=?", (here["id"],), "updated desc")]
+    chats = store.all("chats", "id!=?", (here["id"],), "updated desc")
     if not here.get("memory", True):
         return [chat for chat in chats if root(chat) == root(here)][:CHATS]
     mine = {run.bot["id"]} | {team["id"] for team in store.all("teams") if run.bot["id"] in team["members"]}

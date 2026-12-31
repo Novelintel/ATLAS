@@ -133,6 +133,10 @@ def call(item, run, args):
     return item.run(run, **given)
 
 
+def steady(item):
+    return not item.when and not any(callable(field) for field in item.fields.values())
+
+
 def offered(run):
     from .. import permissions
     from ..store import store
@@ -144,7 +148,7 @@ def offered(run):
         if item.when and not item.when(run):
             continue
         found.append(item)
-    return found
+    return sorted(found, key=steady, reverse=True)
 
 
 def load():

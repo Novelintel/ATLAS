@@ -22,7 +22,7 @@ class ShareTests(Base):
         port = int(stand_in.start().rsplit(":", 1)[1])
         store.put("models", {"id": "one", "name": "Ornith 1.5 9B", "kind": "local", "path": "/x"})
         self.taken = []
-        for change in (mock.patch.object(module, "PORT", 0), mock.patch.object(engine, "port", port), mock.patch.object(engine, "key", "inner"), mock.patch.object(engine, "acquire", lambda model, cancel: self.taken.append(model)), mock.patch.object(engine, "release", lambda: self.taken.append("free"))):
+        for change in (mock.patch.object(module, "PORT", 0), mock.patch.object(engine, "port", port), mock.patch.object(engine, "key", "inner"), mock.patch.object(engine, "acquire", lambda model, cancel, patient=False: self.taken.append(model)), mock.patch.object(engine, "release", lambda patient=False: self.taken.append("free"))):
             change.start()
             self.addCleanup(change.stop)
         api.ACTIONS["settings.set"](share=True)

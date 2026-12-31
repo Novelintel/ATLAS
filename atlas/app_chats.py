@@ -7,7 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from . import desktop, paths, system, windows
-from .app_calls import of, pickup
+from .app_calls import Watcher, of, pickup
 from .call import names
 from .desktop import DesktopError
 from .library import fold
@@ -111,22 +111,14 @@ def squeezed(text):
     return re.sub(r"\W+", "", fold(text or ""))
 
 
-class AppChats:
+class AppChats(Watcher):
     def __init__(self):
+        super().__init__()
         self.notices = Notices()
         self.lock = threading.RLock()
-        self.eyes = None
-        self.over = False
 
     def missing(self):
         return "" if settings.get("desktop") else "Switch on “See and control the desktop” under Settings, Safety first, so that ATLAS can write the answers in the app"
-
-    def reader(self):
-        if self.over:
-            raise DesktopError("ATLAS is closing")
-        if not self.eyes:
-            self.eyes = desktop.Elements()
-        return self.eyes
 
     def running(self, app):
         for place in Path("/proc").glob("[0-9]*/comm"):
@@ -262,13 +254,6 @@ class AppChats:
         said = pickup.may_look(item) and pickup.ask(item, f"Messages in {item['app']}", f"[Write one message in {item['app']} on this computer, to {item['caller']}. Look at the screen, open the conversation with {item['caller']} and make sure that the name above it is right. If other text stands in the message field, remove it. Write exactly the text below, send it once, and check that it stands in the conversation. Then answer only: Sent. If you cannot do it, or are not sure that it is the right conversation, send nothing and answer only: Not sent.]\n\n{text}", 240)
         if not said or not re.match(r"\W*sent\b", said, re.I):
             raise ValueError(f"The answer could not be written in {item['app']}. The conversation with {item['caller']} was not found there")
-
-    def close(self):
-        self.over = True
-        eyes, self.eyes = self.eyes, None
-        if eyes:
-            eyes.over = True
-            eyes.close()
 
 
 chats = AppChats()

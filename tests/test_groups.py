@@ -6,8 +6,8 @@ from types import SimpleNamespace
 from unittest import mock
 
 import stand_in
-from base import Base, begin, quiet, wait
-from atlas import agent, api, bots, brain, briefing as morning, diary, routines, system
+from base import PLACE, Base, begin, quiet, wait
+from atlas import agent, api, bots, brain, briefing as morning, diary, routines, system, tools
 from atlas.briefing import briefing
 from atlas.groups import addressed, groups
 from atlas.store import marks, settings, store
@@ -26,6 +26,8 @@ class NameTests(unittest.TestCase):
         for text, wanted in (
             ("susan what did you find", "s"), ("What did you find, Susan?", "s"), ("Hey Tom, look at Susan's list", "t"), ("susan what did tom find", "s"), ("What did you all find?", "sta"), ("tomorrow at 9", "sta"),
             ("Tom and Susan, go on", "ts"), ("@tom ask susan later", "t"), ("ana maria please help", "a"), ("Is Susan's list good?", "sta"), ("", "sta"), ("Hallo Susan und Tom, los", "st"), ("ok, and now tom", "t"),
+            ("Susan writes about bees. Tom writes about whales.", "st"), ("Susan looks for sources and Tom writes the text", "st"), ("tom draw the pictures, susan make a list, ana maria check it", "tsa"), ("Susan: sources\n- Tom: the text", "st"),
+            ("Susan, ask Ana María, Tom and the others", "s"), ("Susan, look at the list. Tom's list is better", "s"), ("Susan, write to tom and ana maria", "s"),
         ):
             self.assertEqual("".join(addressed(text, self.crew)), wanted, text)
 
@@ -133,6 +135,75 @@ class GroupTests(Crew):
         self.assertEqual([name for name, _ in self.said()], ["Susan", "Tom"])
         self.assertIn("Tom: ", "\n".join(diary.read(self.home())[time.strftime("%Y-%m-%d")]))
         self.assertFalse(diary.read(brain.of_bot(self.tom["id"])).get(time.strftime("%Y-%m-%d")))
+
+    def test_background_work_at_the_same_time(self):
+        api.ACTIONS["group.update"](group_id=self.team["id"], parallel=True)
+        self.script({"text": "word " * 60, "slow": 0.02}, {"text": "word " * 60, "slow": 0.02}, *[{"text": "Done."}] * 4)
+        both = [tasks.start(bot, bot["name"], "Do it", origin=self.chat["id"]) for bot in (self.bot, self.tom)]
+        self.assertTrue(wait(lambda: all((run := tasks.running(task["chat_id"])) and run.live and run.live["text"] for task in both)))
+        for task in both:
+            self.reach(task, "completed")
+        self.assertEqual(sorted(name for name, _ in self.said()), ["Susan", "Tom"])
+        self.assertFalse(groups.lines[self.team["id"]])
+
+    def test_different_models_still_take_turns(self):
+        for key, kind in (("near-one", "local"), ("near-two", "local"), ("far", "external")):
+            store.put("models", {"id": key, "kind": kind, "name": key})
+            self.addCleanup(store.delete, "models", "id=?", (key,))
+        run = lambda model: SimpleNamespace(chat_id="x", group=self.team["id"], model=model)
+        self.assertTrue(groups.blocks(run("near-one"), run("near-one")))
+        groups.update(self.team["id"], {"parallel": True})
+        for one, two, blocked in (("near-one", "near-one", False), ("near-one", "near-two", True), ("near-one", "far", False), ("far", "near-two", False)):
+            self.assertEqual(groups.blocks(run(one), run(two)), blocked, (one, two))
+
+    def test_who_works_at_the_same_time_is_told_so(self):
+        for parallel in (False, True):
+            groups.update(self.team["id"], {"parallel": parallel})
+            self.script({"text": "I take the list."}, {"text": "I take the pictures."})
+            stand_in.seen.clear()
+            self.ask("Prepare the film")
+            asked = [json.dumps(item["messages"]) for item in stand_in.seen if "tools" in item]
+            self.assertEqual(["You all work at the same time here" in text for text in asked], [parallel] * 2)
+            self.assertEqual(self.said()[-2:], [("Susan", "I take the list."), ("Tom", "I take the pictures.")])
+
+    def test_work_moves_to_the_background(self):
+        groups.update(self.team["id"], {"parallel": True})
+        def reply(body):
+            text = json.dumps(body["messages"])
+            who = "Susan" if "You are Susan, a personal" in text else "Tom"
+            place = PLACE / f"{who}.txt"
+            if "tools" not in body or f"Report of {who}" in text:
+                return {"text": "Fine."}
+            if place.exists():
+                return {"text": f"Report of {who}"}
+            return {"text": "" if "## You are working on a background task" in text else f"{who} takes one.", "calls": [("write_file", {"path": str(place), "content": who})], "slow": 0.02}
+        self.script(*[reply] * 20)
+        most = []
+        tasks.send(self.chat["id"], "Write two parts")
+        self.assertTrue(wait(lambda: most.append(sum(run.kind == "task" for run in list(tasks.runs.values()))) or not tasks.runs and not groups.rounds))
+        self.assertEqual((PLACE / "Susan.txt").read_text() + (PLACE / "Tom.txt").read_text(), "SusanTom")
+        said = self.said()
+        self.assertEqual(sorted(said), sorted([("Susan", "Susan takes one."), ("Tom", "Tom takes one."), ("Susan", "Report of Susan"), ("Tom", "Report of Tom")]))
+        notes = [row for row in store.messages(self.chat["id"]) if row["role"] == "note"]
+        self.assertEqual([row["who"] for row in notes], [self.bot["id"], self.tom["id"]])
+        asked = store.messages(notes[0]["link"])[0]
+        self.assertEqual(asked["content"], "Write two parts")
+        self.assertIn("Tom got the same message", asked["extra"])
+        self.assertIn("Susan: Susan takes one.", asked["extra"].replace("You:", "Susan:"))
+        quiet()
+
+    def test_work_of_one_moves_too_and_keeps_the_chat_free(self):
+        groups.update(self.team["id"], {"parallel": True})
+        self.script({"calls": [("run_command", {"command": "echo one"})]}, {"text": "word " * 60, "slow": 0.02}, {"text": "Tom here."}, *[{"text": "Done."}] * 4)
+        tasks.send(self.chat["id"], "Susan, look around")
+        self.assertTrue(wait(lambda: not groups.rounds and any(run.kind == "task" and run.live and run.live["text"] for run in list(tasks.runs.values()))))
+        tasks.send(self.chat["id"], "Tom, are you there?")
+        self.assertTrue(wait(lambda: ("Tom", "Tom here.") in self.said()))
+        self.assertTrue(any(run.kind == "task" for run in list(tasks.runs.values())))
+        self.assertIn("[ATLAS: Susan works on this in the background", json.dumps([item for item in stand_in.seen if "tools" in item][-1]["messages"]))
+        self.assertTrue(wait(lambda: not tasks.runs))
+        self.assertEqual(self.said()[-1][0], "Susan")
+        quiet()
 
     def test_routines_report_to_the_group(self):
         item = routines.save(self.tom["id"], "Look", "Look around", {"kind": "daily", "time": "07:00"}, group=self.team["id"])
@@ -322,12 +393,12 @@ class BriefingTests(Crew):
         briefing.change("bot", self.bot["id"])
         chat = tasks.new_chat(self.bot)
         run = agent.Run(chat, self.bot)
-        self.assertIn("daily_briefing", [item["function"]["name"] for item in run.schemas()])
+        self.assertIn("daily_briefing", [item.name for item in tools.offered(run)])
         with mock.patch.object(work, "status", lambda: {"ready": True}):
             self.assertIn("read aloud", work.daily_briefing(run, True))
         self.assertTrue(run.aloud)
         other = agent.Run(tasks.new_chat(self.tom), self.tom)
-        self.assertNotIn("daily_briefing", [item["function"]["name"] for item in other.schemas()])
+        self.assertNotIn("daily_briefing", [item.name for item in tools.offered(other)])
 
 
 if __name__ == "__main__":

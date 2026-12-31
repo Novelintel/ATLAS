@@ -27,7 +27,7 @@ from .wake import install as install_wake, ready as wake_ready, wake
 
 ACTIONS = {}
 OPEN_SETTINGS = {
-    "theme", "accent", "density", "text_size", "motion", "user_name", "user_bio", "notify", "notify_sound", "keep_running", "payments", "auto_resume", "idle_unload", "context_limit", "temperature", "brain_view", "brain_side", "brain_colours", "call_wait",
+    "theme", "accent", "density", "text_size", "motion", "welcome", "user_name", "user_bio", "notify", "notify_sound", "keep_running", "payments", "auto_resume", "idle_unload", "context_limit", "temperature", "brain_view", "brain_side", "brain_colours", "call_wait",
     "speech_model", "voice", "voice_speed", "echo_cancel", "smooth_mouse", "human_typing", "live_view", "improve", "power_price", "share", "show_browsing", "sidebar", "setup_done", "default_model", "image_model", "video_model", "microphone", "speaker", "hf_token", "last_bot", "last_chat", "browser", "lab", "call_bridge", "wake", "wake_level", "quick_bot",
 }
 
@@ -59,6 +59,12 @@ def public_settings():
     values.pop("desktop_token", None)
     values["hf_token"] = bool(values.get("hf_token"))
     return values
+
+
+@action("welcome")
+def welcome():
+    first, system.greeted = not system.greeted, True
+    return first and bool(settings.get("welcome"))
 
 
 @action("state")
@@ -387,7 +393,7 @@ def group_create(name, members, about=""):
 
 @action("group.update")
 def group_update(group_id, **changes):
-    return groups.update(group_id, {key: value for key, value in changes.items() if key in ("name", "members", "about")})
+    return groups.update(group_id, {key: value for key, value in changes.items() if key in ("name", "members", "about", "parallel")})
 
 
 @action("group.delete")

@@ -28,7 +28,7 @@ The answer is written by your own model. A page of the guide has the button **Ta
 - **Call the bot:** the phone at the top of a chat
 - **Sidebar:** Chat, Tasks, Second Brain, Inbox, Models, Hardware, Support, Settings
 - **Settings, You:** your name and picture
-- **Settings, Appearance:** light or dark, colours, text size, animations
+- **Settings, Appearance:** light or dark, colours, text size, animations, welcome screen
 - **Settings, Models:** when the model is unloaded, largest context, temperature, models for other programs
 - **Settings, Your files:** folders that bots may search
 - **Settings, Voice:** microphone, speakers, speech recognition, voice packs
@@ -41,7 +41,15 @@ The answer is written by your own model. A page of the guide has the button **Ta
 
 ## What is new
 
-**1.11.1, this version**
+**1.12.0, this version**
+
+- **Welcome screen:** ATLAS greets you with your name when you open it, in your own colours. It does not come when the window only returns from the background. A click or any key skips it. You can switch it off in Settings, Appearance
+- **No more waiting behind tasks:** a chat, a message or a call gets its answer while two tasks work in the background with the same model. Pictures and videos no longer wait for a gap between tasks
+- **Groups can work at the same time:** switch it on under Members in the profile of the group. It needs more power
+- **Longer work in messengers:** with High and Max effort a bot goes on after many steps, like in a chat
+- **Faster start:** models read the part that is the same for every bot only once. New chats, other bots, groups and tasks begin their answer sooner
+
+**1.11.1**
 
 - **Second Brain moves better:** when you change the design, every note flies its own way to its new place, a little different every time. It starts at once, without a pause
 - **Softer mouse:** zooming glides, and a design runs out gently when you let go while turning it
@@ -102,6 +110,7 @@ A group is one chat with several bots. Press **+** next to Bots, choose **Create
 
 - **Call one by its name,** for example "Susan, what did you find?", and only that bot answers. Without a name everybody answers, one after another, in the order under Members. Each one reads what the others said before, also in earlier messages
 - **They work one at a time,** so your computer never runs two models at once. With different models each change takes some seconds, because the next model has to be loaded
+- **Work at the same time** under Members lets several bots of the group work at once. As soon as a bot needs its tools, for example for a file, a program or the web, its part moves to the background as a task of its own. The next bot starts right away, you can go on writing, and each result appears in the group. Open next to the message shows a bot at work, and there you can stop it. Simple questions are still answered one after another. It is off at the start, because it needs more power: the graphics card and the processor are busier, and other programs can get slower. Bots with different models still take turns
 - **Nothing is taken away from a bot.** It keeps its own model, voice, permissions, apps, accounts, messaging and routines, and its own chats. You set them in its profile as before. A routine that you plan in a group reports in the group
 - **The group has a Second Brain of its own.** Every bot of the group can read and change all notes in it. The title of a note starts with the name of the bot that wrote it, for example "Susan: Sources". Skills, tips and what they know about you have no name, because everybody writes there. The notes a bot has outside of the group stay with that bot
 - The shared Second Brain in the sidebar is something else. Groups can read it too and add general tips, but nothing private

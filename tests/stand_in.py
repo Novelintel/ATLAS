@@ -23,6 +23,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             step = {"text": json.dumps({"notes": notes, "title": "A title", "user_facts": [], "lessons": [], "tips": [], "skill": {"title": "", "steps": ""}})}
         else:
             step = script.pop(0) if script else {"text": "All done."}
+            step = step(question) if callable(step) else step
         if step.get("status"):
             self.send_response(step["status"])
             self.end_headers()

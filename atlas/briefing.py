@@ -2,7 +2,7 @@ import threading
 import time
 from datetime import date
 
-from . import agent, brain, diary, system
+from . import brain, diary, system
 from .bus import bus
 from .groups import groups
 from .log import background, log, trace

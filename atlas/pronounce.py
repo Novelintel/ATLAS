@@ -218,7 +218,7 @@ class Reader:
 
     def read(self, text, longest=300):
         parts = re.findall(r"[^\W\d_]+(?:'[^\W\d_]+)*|[.,;:!?…—–()\-]", written(text))
-        lines, line, gap = [], "", ""
+        lines, line = [], ""
         for place, part in enumerate(parts):
             if not part[0].isalpha():
                 mark = {"…": ".", "—": ",", "–": ",", "(": ",", ")": ","}.get(part, part)

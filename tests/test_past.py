@@ -4,7 +4,7 @@ from datetime import date, timedelta
 
 import stand_in
 from base import Base, begin, quiet, wait
-from atlas import bots, past
+from atlas import bots
 from atlas.agent import Run
 from atlas.groups import groups
 from atlas.store import store

@@ -1,6 +1,6 @@
 import { S, h, fill, rgb, colour, ago } from "./core.js";
 
-export const TONES = ["sand", "moss", "slate", "plum", "clay", "teal", "brick", "ink"];
+const TONES = ["sand", "moss", "slate", "plum", "clay", "teal", "brick", "ink"];
 export const HUES = { red: ["#e56a61", "#b93a32"], orange: ["#e8935a", "#b1561a"], amber: ["#e3b859", "#8d680f"], lime: ["#b3c76a", "#64771b"], green: ["#6fbf83", "#2f7d46"], teal: ["#55bdb0", "#16776c"], cyan: ["#62b6dd", "#1d7199"], blue: ["#6a95ec", "#2f5fc0"], violet: ["#a68aec", "#6a49c0"], magenta: ["#d67fd0", "#99378f"], rose: ["#ee8aa8", "#b73a62"], brown: ["#b89878", "#7b5836"], grey: ["#a9adb5", "#5d626b"] };
 const USUAL = { "about me": "red", "about you": "amber", skills: "green", knowledge: "violet", lessons: "orange", tasks: "teal", progress: "cyan", logs: "grey", pictures: "magenta", tips: "amber", work: "blue" };
 const FREE = ["rose", "lime", "brown", "blue", "cyan", "orange", "magenta", "green", "violet", "amber", "teal", "red"];
@@ -108,7 +108,7 @@ export const soft = value => value <= 0 ? 0 : value >= 1 ? 1 : value * value * (
 const within = (shape, x, y) => { let inside = false; for (let one = 0, two = shape.length - 1; one < shape.length; two = one++) { const [ax, ay] = shape[one], [bx, by] = shape[two]; if (ay > y !== by > y && x < (bx - ax) * (y - ay) / (by - ay) + ax) inside = !inside; } return inside; };
 
 const ROUND = Math.PI * 2, SHIFT = 0.14, GONE = 0.42, TAIL = 6;
-const between = value => Math.max(0, Math.min(1, value));
+export const between = value => Math.max(0, Math.min(1, value));
 let flown = new Map();
 
 export function voyage({ time = 1.8, start = 0, from = new Map(), to = null } = {}) {

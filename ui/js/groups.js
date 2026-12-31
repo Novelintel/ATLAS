@@ -1,5 +1,4 @@
-import { S, on, api, run, h, fill, icon, button, iconButton, toggle, face, toast, dialog, ask, menu, field, bot, groupOf, modelFor, go, set } from "./core.js";
-import { brainView } from "./brain.js";
+import { S, on, run, h, fill, icon, button, iconButton, toggle, face, dialog, ask, menu, field, bot, groupOf, modelFor, go, set } from "./core.js";
 import { needVoice } from "./call.js";
 import { createBot, notesOf } from "./profile.js";
 
@@ -14,7 +13,7 @@ export function addMenu(anchor) {
   menu(anchor, [{ name: "Create a bot", icon: "user", about: "One assistant with its own chats and Second Brain", run: () => createBot() }, { name: "Create a group", icon: "users", about: "Several bots in one chat, with a shared Second Brain", run: createGroup }]);
 }
 
-export function createGroup() {
+function createGroup() {
   const name = h("input", { type: "text", maxlength: 40, placeholder: "Film team, Household, Study group" }), about = h("textarea", { rows: 2, placeholder: "They plan and make my videos" });
   const chosen = new Set(), list = h("div", { class: "starters" });
   const draw = () => fill(list, S.bots.map(item => h("button", { type: "button", class: chosen.has(item.id) ? "on" : "", "aria-pressed": String(chosen.has(item.id)), onclick: () => { chosen.has(item.id) ? chosen.delete(item.id) : chosen.add(item.id); draw(); } }, face(item, 24), h("span", { class: "cut grow" }, item.name), chosen.has(item.id) && icon("check"))),
@@ -45,7 +44,7 @@ export function groupView(root, id, tab = "members", extra) {
   stops.push(on("groups", head), on("bots", head));
 
   function members() {
-    const name = h("input", { type: "text", maxlength: 40, value: groupOf(id).name, onchange: () => change({ name: name.value }) }), about = h("textarea", { rows: 2, placeholder: "What the group is for", onchange: () => change({ about: about.value }) }), list = h("div", { class: "stack", style: "gap:12px" });
+    const name = h("input", { type: "text", maxlength: 40, value: groupOf(id).name, onchange: () => change({ name: name.value }) }), about = h("textarea", { rows: 2, placeholder: "What the group is for", onchange: () => change({ about: about.value }) }), list = h("div", { class: "stack", style: "gap:12px" }), pace = h("div", { class: "list" });
     about.value = groupOf(id).about || "";
     const draw = () => {
       const crew = crewOf(groupOf(id)), ids = crew.map(item => item.id), rest = S.bots.filter(item => !ids.includes(item.id));
@@ -53,9 +52,14 @@ export function groupView(root, id, tab = "members", extra) {
       fill(list, h("div", { class: "list" }, crew.map((item, place) => h("div", { class: "item" }, face(item, 34), h("div", { class: "grow" }, h("b", {}, item.name), h("p", { class: "small cut" }, [modelFor(null, item)?.name || "No model yet", item.bio].filter(Boolean).join(", "))), place > 0 && iconButton("up", `Let ${item.name} answer earlier`, () => swap(place)), button("Profile", { kind: "tiny plain", click: () => go(`/bot/${item.id}`) }), iconButton("close", `Take ${item.name} out of the group`, () => change({ members: ids.filter(other => other !== item.id) }))))),
         h("div", {}, button("Add a bot", { icon: "plus", click: event => menu(event.currentTarget, [...rest.map(item => ({ name: item.name, about: item.bio, run: () => change({ members: [...ids, item.id] }) })), rest.length && "-", { name: "Create a new bot", icon: "plus", run: () => createBot(made => { placeBot(made); change({ members: [...ids, made.id] }); }) }]) })));
     };
-    draw();
-    stops.push(on("groups", draw), on("bots", draw));
-    fill(body, h("div", { class: "stack", style: "gap:22px" }, field("Name", name), field("What is the group for?", about, "Every bot in the group reads this."), h("section", {}, h("h3", { class: "group-name" }, "Members"), list), h("p", { class: "small soft" }, "Call a bot by its name and only that bot answers, for example \"Susan, what did you find?\". Without a name all of them answer in this order, one after another. Model, permissions, apps, messaging and routines are set in the profile of each bot.")));
+    const speed = () => {
+      const now = groupOf(id), own = new Set(crewOf(now).map(item => modelFor(null, item)).filter(model => model?.kind === "local").map(model => model.id)), mixed = own.size > 1 ? " Bots with different models still take turns, because only one model fits into the graphics memory at a time." : "";
+      fill(pace, h("div", { class: "item" }, h("div", { class: "grow" }, h("b", {}, "Work at the same time"), h("p", { class: "small" }, `Every bot does its work in the background, so several work at once and the chat stays free. This needs more power.${mixed}`)), toggle(!!now.parallel, async value => { if (value && !await ask("Work at the same time", `This needs more power. Your graphics card and processor are busier, the computer can get warmer and louder, and other programs can get slower. Each bot works a little slower than alone, but together they finish sooner.${mixed}`, "Switch on")) return undefined; return change({ parallel: value }); }, "Work at the same time")));
+    };
+    const show = () => { if (groupOf(id)) { draw(); speed(); } };
+    show();
+    stops.push(on("groups", show), on("bots", show), on("models", show));
+    fill(body, h("div", { class: "stack", style: "gap:22px" }, field("Name", name), field("What is the group for?", about, "Every bot in the group reads this."), h("section", {}, h("h3", { class: "group-name" }, "Members"), list), pace, h("p", { class: "small soft" }, "Call a bot by its name and only that bot answers, for example \"Susan, what did you find?\". Without a name all of them answer in this order, one after another. Model, permissions, apps, messaging and routines are set in the profile of each bot.")));
   }
 
   const views = { members, brain: () => notesOf(body, stops, `/group/${id}/brain`, `group:${id}`, id, groupOf(id).name, extra), briefing: () => { const card = briefingCard("group", id); stops.push(card.stop); fill(body, card.node); } };

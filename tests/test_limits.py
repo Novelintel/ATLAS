@@ -2,7 +2,6 @@ import json
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
@@ -42,6 +41,15 @@ class LimitTests(base.Base):
             rows, _ = self.talk(effort=effort)
             self.assertEqual(not any("many steps" in row["content"] for row in rows), reached)
             stand_in.script.clear()
+
+    def test_bots_in_messengers_go_on_too(self):
+        steps = [{"calls": [("run_command", {"command": f"echo {place}"})]} for place in range(6)]
+        with mock.patch.dict(agent.EFFORT["high"], steps=3), mock.patch.dict(agent.EFFORT["medium"], steps=3):
+            for effort, reached in (("medium", False), ("high", True)):
+                self.script(*steps, {"text": "Finished."})
+                rows, _ = self.talk(effort=effort, kind="channel")
+                self.assertEqual(not any("many steps" in row["content"] for row in rows), reached)
+                stand_in.script.clear()
 
     def test_tests_can_run_again_after_every_change(self):
         place = base.PLACE / "again.txt"
@@ -136,13 +144,78 @@ class StartTests(unittest.TestCase):
     def test_closing_while_a_model_loads(self):
         one = type(engine)()
         process = SimpleNamespace(poll=lambda: None, terminate=lambda: None, wait=lambda seconds=0: 0)
-        choice = {"context": 4096, "threads": 1, "threads_batch": 1, "cache": "q8_0", "auto": True, "vision_on_gpu": False}
+        choice = {"context": 4096, "threads": 1, "threads_batch": 1, "cache": "q8_0", "auto": True, "vision_on_gpu": False, "places": 3}
 
         def begin(*command, **more):
             threading.Timer(0.3, one.shut).start()
             return process
-        with mock.patch.object(motor, "spawn", begin), mock.patch.object(one, "prompt_cache", lambda: 0), self.assertRaises(motor.Stopped):
+        with mock.patch.object(motor, "spawn", begin), mock.patch.object(one, "prompt_cache", lambda free: 0), self.assertRaises(motor.Stopped):
             one.launch({"path": "/x", "name": "x", "size": 1}, choice, {"binary": "/x", "tag": "b1", "libraries": []}, None)
+
+
+class PlaceTests(unittest.TestCase):
+    def setUp(self):
+        self.engine = type(engine)()
+        self.engine.process, self.engine.model = SimpleNamespace(poll=lambda: None, terminate=lambda: None, wait=lambda seconds=0: 0), "one"
+        self.order = []
+
+    def begin(self, name, work):
+        def body():
+            work()
+            self.order.append(name)
+        thread = threading.Thread(target=body, daemon=True)
+        thread.start()
+        return thread
+
+    def test_tasks_leave_a_place_for_the_user(self):
+        one = self.engine
+        for _ in range(2):
+            one.acquire("one", motor.Cancel(), True)
+        third = self.begin("task", lambda: one.acquire("one", motor.Cancel(), True))
+        self.assertTrue(base.wait(lambda: len(one.queue) == 1))
+        self.begin("chat", lambda: one.acquire("one", motor.Cancel())).join(3)
+        self.assertEqual((self.order, one.active, one.patient), (["chat"], 3, 2))
+        one.release()
+        third.join(0.7)
+        self.assertTrue(third.is_alive())
+        one.release(True)
+        third.join(3)
+        self.assertEqual((self.order, one.active, one.patient), (["chat", "task"], 2, 2))
+        one.release(True)
+        one.release(True)
+        self.assertEqual((one.active, one.patient), (0, 0))
+
+    def test_a_picture_gets_its_turn_between_busy_tasks(self):
+        one = self.engine
+        one.acquire("one", motor.Cancel(), True)
+        with mock.patch.object(one, "shut"):
+            picture = self.begin("picture", lambda: one.borrow(motor.Cancel()))
+            self.assertTrue(base.wait(lambda: len(one.queue) == 1))
+            later = self.begin("task", lambda: one.acquire("one", motor.Cancel(), True))
+            self.assertTrue(base.wait(lambda: len(one.queue) == 2))
+            one.release(True)
+            picture.join(3)
+            self.assertEqual((self.order, one.loading), (["picture"], True))
+            one.give_back()
+            later.join(3)
+        self.assertEqual((self.order, one.active, len(one.queue)), (["picture", "task"], 1, 0))
+
+    def test_who_gives_up_waiting_blocks_nobody(self):
+        one, cancel = self.engine, motor.Cancel()
+        one.acquire("one", motor.Cancel())
+        with mock.patch.object(one, "shut"):
+            def give_up():
+                try:
+                    one.borrow(cancel)
+                except motor.Stopped:
+                    pass
+            waiting = self.begin("stopped", give_up)
+            self.assertTrue(base.wait(lambda: len(one.queue) == 1))
+            cancel.set()
+            waiting.join(3)
+        self.assertEqual((self.order, one.loading, len(one.queue)), (["stopped"], False, 0))
+        one.acquire("one", motor.Cancel())
+        self.assertEqual(one.active, 2)
 
 
 class ThinkTests(unittest.TestCase):
@@ -174,6 +247,55 @@ class ThinkTests(unittest.TestCase):
         finally:
             engine.port, engine.key = port, key
             server.shutdown()
+
+    def test_the_same_beginning_is_read_only_once(self):
+        asked = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                asked.append((self.path, body))
+                self.send_response(200)
+                self.end_headers()
+                if self.path == "/apply-template":
+                    self.wfile.write(json.dumps({"prompt": "".join(json.dumps(item) for item in body["tools"]) + body["messages"][0]["content"]}).encode())
+                elif self.path == "/completion":
+                    self.wfile.write(b"{}")
+                else:
+                    self.wfile.write(b'data: {"choices": [{"delta": {"content": "hi"}, "finish_reason": "stop"}]}\n\ndata: [DONE]\n\n')
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        same, own = {"name": "same " * 1200}, {"name": "own"}
+        new, going = [{"role": "system", "content": "Tom"}, {"role": "user", "content": "hi"}], [{"role": "system", "content": "Susan"}, {"role": "user", "content": "hi"}, {"role": "assistant", "content": "hi"}, {"role": "user", "content": "go on"}]
+        paths = lambda: [path for path, _ in asked]
+        full = ["/apply-template", "/apply-template", "/completion", "/v1/chat/completions"]
+        try:
+            with mock.patch.multiple(engine, port=server.server_address[1], key="x", process=object(), prepared=None):
+                for messages, tools_, shared, wanted in ((going, [same, own], 1, full), (going, [same, own], 1, full[3:]), (going[:2], [same, own], 1, full[3:]), (new, [same, own], 1, full), (new, [same, own], 1, full[3:]), (new, [own, same], 1, full[:2] + full[3:]), (new, None, 0, full[3:])):
+                    asked.clear()
+                    engine._chat({"id": "one", "kind": "local", "name": "one"}, messages, tools_, "low", False, motor.Cancel(), None, None, None, None, 0, "", None, None, shared)
+                    self.assertEqual(paths(), wanted)
+                    if "/completion" in wanted:
+                        self.assertEqual(asked[2][1]["prompt"], json.dumps(same))
+        finally:
+            server.shutdown()
+
+    def test_tools_that_never_change_come_first(self):
+        base.quiet()
+        bot = base.bots.create("Order", preset="full")
+        self.addCleanup(base.bots.remove, bot["id"])
+        chat = tasks.new_chat(bot)
+        lists = [tools.offered(agent.Run(chat, bot, kind)) for kind in ("chat", "task", "call")]
+        heads = [[item.name for item in items if tools.steady(item)] for items in lists]
+        self.assertEqual(heads[0], heads[1])
+        self.assertEqual(heads[0], heads[2])
+        for items, head in zip(lists, heads):
+            self.assertEqual([item.name for item in items][:len(head)], head)
+            self.assertGreater(len(head), 20)
 
 
 if __name__ == "__main__":

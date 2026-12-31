@@ -448,7 +448,7 @@ class Pages:
             areas = [(across, down, end - across, high)] if abs(last - down) < 1 and end > across else [(across, down, 60, high), (0, last, max(20, end), high)]
             rects = " ".join(f"{x + left:.1f} {shift + top:.1f} {wide:.1f} {tall:.1f}" for left, top, wide, tall in areas)
             address = to.replace("\\", "%5C").replace("'", "%27")
-            C.cairo_tag_begin(self.canvas.cr, b"Link", f"uri='{address}' rect=[{rects}]".encode("utf-8"))
+            C.cairo_tag_begin(self.canvas.cr, b"Link", f"uri='{address}' rect=[{rects}]".encode())
             C.cairo_tag_end(self.canvas.cr, b"Link")
 
     def draw(self, blocks):

@@ -26,6 +26,7 @@ EFFORT = {
     "max": {"think": 12288, "answer": 12288, "steps": 400, "level": "max"},
     "unlimited": {"think": 0, "answer": 0, "steps": 0, "level": "max"},
 }
+PATIENT = 2
 LEVELS = ("minimal", "low", "medium", "high", "xhigh", "max")
 
 
@@ -87,13 +88,14 @@ def free_port():
 class Engine:
     def __init__(self):
         self.gate = threading.Condition()
-        self.process = None
+        self.process = self.prepared = None
+        self.heads = set()
         self.model = None
         self.port = 0
         self.key = ""
         self.levels = LEVELS[1:4]
         self.plan = None
-        self.active = 0
+        self.active = self.patient = 0
         self.queue = deque()
         self.loading = False
         self.used = time.time()
@@ -110,7 +112,7 @@ class Engine:
     def alive(self):
         return self.process is not None and self.process.poll() is None
 
-    def acquire(self, key, cancel):
+    def acquire(self, key, cancel, patient=False):
         ticket = object()
         with self.gate:
             self.queue.append((ticket, key))
@@ -120,8 +122,9 @@ class Engine:
                     ready = self.alive() and self.model == key and not self.loading
                     ahead = [name for other, name in self.queue if other is not ticket]
                     first = self.queue[0][0] is ticket
-                    if ready and (first or all(name == key for name in ahead)):
+                    if ready and (first or all(name == key for name in ahead)) and not (patient and self.patient >= PATIENT):
                         self.active += 1
+                        self.patient += patient
                         return
                     if first and not self.active and not self.loading:
                         self.loading = True
@@ -137,6 +140,7 @@ class Engine:
                 self.loading = False
                 if self.alive() and self.model == key:
                     self.active += 1
+                    self.patient += patient
                     loaded = True
                 else:
                     loaded = False
@@ -144,9 +148,10 @@ class Engine:
         if not loaded:
             raise EngineError("The model could not be started")
 
-    def release(self):
+    def release(self, patient=False):
         with self.gate:
             self.active = max(0, self.active - 1)
+            self.patient = max(0, self.patient - patient)
             self.used = time.time()
             self.gate.notify_all()
 
@@ -193,15 +198,16 @@ class Engine:
         state, gpus = planner.available()
         return {
             "auto": True, "context": 8192, "cache": "q8_0", "threads": planner.threads(state), "threads_batch": state["cores"], "gpu_layers": 0, "expert_layers": 0,
-            "vision_on_gpu": False, "split": None, "layers": info["layers"], "gpu_names": [gpu["name"] for gpu in gpus], "full_gpu": False, "vram": 0, "ram": 0, "speed": 0, "lookup": 0, "shared": False,
+            "vision_on_gpu": False, "split": None, "layers": info["layers"], "gpu_names": [gpu["name"] for gpu in gpus], "full_gpu": False, "vram": 0, "ram": 0, "speed": 0, "lookup": 0, "shared": False, "places": planner.PLACES,
         }
 
     def launch(self, model, choice, engine, cancel):
         self.port, self.key = free_port(), secrets.token_urlsafe(24)
+        free = planner.hardware.memory()["free"]
         command = [
-            str(engine["binary"]), "-m", model["path"], "--host", "127.0.0.1", "--port", str(self.port), "-c", str(choice["context"]), "-np", "2", "--kv-unified",
+            str(engine["binary"]), "-m", model["path"], "--host", "127.0.0.1", "--port", str(self.port), "-c", str(choice["context"]), "-np", str(choice["places"]), "--kv-unified",
             "-t", str(choice["threads"]), "-tb", str(choice["threads_batch"]), "-fa", "auto", "-ctk", choice["cache"], "-ctv", choice["cache"],
-            "--jinja", "--no-ui", "--offline", "--alias", model["name"].replace(",", " "), "--cache-ram", str(self.prompt_cache()), "--ctx-checkpoints", "12",
+            "--jinja", "--no-ui", "--offline", "--alias", model["name"].replace(",", " "), "--cache-ram", str(self.prompt_cache(free)), "--ctx-checkpoints", str(12 if free > 8 * planner.GIB else 24 // choice["places"]),
         ]
         if choice.get("auto"):
             command += ["-fit", "on"]
@@ -257,15 +263,39 @@ class Engine:
         finally:
             connection.close()
 
+    def new_head(self, messages, tools):
+        started, head = self.prepared is not self.process, hash(json.dumps([messages[0], tools]))
+        if started:
+            self.prepared, self.heads = self.process, set()
+        known = head in self.heads
+        self.heads.add(head)
+        return started or not known and not any(row["role"] == "assistant" for row in messages)
+
+    def read_ahead(self, body, shared, cancel):
+        def ask(path, values):
+            connection = cancel.connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=900)
+            try:
+                connection.request("POST", path, json.dumps(values).encode(), {"Content-Type": "application/json", "Authorization": f"Bearer {self.key}"})
+                return json.loads(connection.getresponse().read())
+            finally:
+                connection.close()
+        options = {key: body[key] for key in ("chat_template_kwargs", "reasoning_effort") if key in body}
+        try:
+            texts = [ask("/apply-template", {**options, "tools": body["tools"][:count], "messages": [{"role": "system", "content": word}, {"role": "user", "content": word}]})["prompt"] for word, count in (("One", None), ("Two", shared))]
+            head = os.path.commonprefix(texts)
+            if len(head) > 4000:
+                ask("/completion", {"prompt": head, "n_predict": 0, "cache_prompt": True})
+        except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
+            pass
+
     def effort(self, wanted):
         if wanted not in LEVELS:
             return wanted
         place = LEVELS.index(wanted)
         return min(self.levels, key=lambda level: (abs(LEVELS.index(level) - place), -LEVELS.index(level)))
 
-    def prompt_cache(self):
-        free = planner.hardware.memory()["free"] / 1024 ** 2
-        return int(max(256, min(4096, free * 0.12)))
+    def prompt_cache(self, free):
+        return int(max(256, min(4096, free / planner.MIB * 0.12)))
 
     def reason(self):
         try:
@@ -307,11 +337,17 @@ class Engine:
         return True
 
     def borrow(self, cancel):
+        ticket = object()
         with self.gate:
-            while self.active or self.loading:
-                cancel.check()
-                self.gate.wait(0.5)
-            self.loading = True
+            self.queue.append((ticket, None))
+            try:
+                while self.active or self.loading or self.queue[0][0] is not ticket:
+                    cancel.check()
+                    self.gate.wait(0.5)
+                self.loading = True
+            finally:
+                self.queue = deque(item for item in self.queue if item[0] is not ticket)
+                self.gate.notify_all()
         self.shut()
 
     def give_back(self):
@@ -345,7 +381,7 @@ class Engine:
             return int(model.get("context") or 32768)
         return 16384
 
-    def chat(self, key, messages, tools=None, effort="medium", thinking=True, cancel=None, on_text=None, on_think=None, on_tool=None, schema=None, max_tokens=None, bot="", temperature=None, think=None):
+    def chat(self, key, messages, tools=None, effort="medium", thinking=True, cancel=None, on_text=None, on_think=None, on_tool=None, schema=None, max_tokens=None, bot="", temperature=None, think=None, patient=False, shared=0):
         cancel = cancel or Cancel()
         model = store.get("models", key)
         if not model:
@@ -353,9 +389,9 @@ class Engine:
         local = model["kind"] == "local"
         for attempt in range(3):
             if local:
-                self.acquire(key, cancel)
+                self.acquire(key, cancel, patient)
             try:
-                return self._chat(model, messages, tools, effort, thinking, cancel, on_text, on_think, on_tool, schema, max_tokens, bot, temperature, think)
+                return self._chat(model, messages, tools, effort, thinking, cancel, on_text, on_think, on_tool, schema, max_tokens, bot, temperature, think, shared)
             except (ConnectionError, http.client.HTTPException, OSError) as error:
                 cancel.check()
                 log("engine", f"connection lost: {error!r}")
@@ -365,10 +401,10 @@ class Engine:
                     log("engine", self.reason())
             finally:
                 if local:
-                    self.release()
+                    self.release(patient)
             cancel.wait(1 + attempt)
 
-    def _chat(self, model, messages, tools, effort, thinking, cancel, on_text, on_think, on_tool, schema, max_tokens, bot, temperature, think=None):
+    def _chat(self, model, messages, tools, effort, thinking, cancel, on_text, on_think, on_tool, schema, max_tokens, bot, temperature, think=None, shared=0):
         level = EFFORT.get(effort, EFFORT["medium"])
         thinking = thinking and model.get("thinking", True) and not schema
         body = {
@@ -418,6 +454,10 @@ class Engine:
         work = power.meter.start() if near else None
         try:
             cancel.check()
+            if local and shared and self.new_head(messages, tools):
+                self.read_ahead(body, shared, cancel)
+                cancel.connection = connection
+                cancel.check()
             connection.request("POST", parts.path + "/v1/chat/completions", json.dumps(body).encode(), head)
             response = connection.getresponse()
             if response.status != 200:

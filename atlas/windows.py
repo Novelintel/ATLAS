@@ -7,7 +7,8 @@ from pathlib import Path
 
 from . import desktop as control, paths, system
 from .compositors import current, hyprland, kwin, sway
-from .desktop import DesktopError, applications, desktop, matching
+from .desktop import DesktopError, applications, desktop
+from .screen_worker import matching
 
 NAMES = {"primary": "ctrl", "control": "ctrl", "super": "super", "shift": "shift", "alt": "alt", "mod1": "alt", "mod4": "super", "page_up": "pageup", "page_down": "pagedown", "return": "enter"}
 SHORTCUTS = {

@@ -233,16 +233,19 @@ class Tasks:
         origin = (self.newest(task.get("origin")) or {}).get("id")
         if origin and state in ("completed", "failed"):
             text = answer if state == "completed" else f"I could not finish it: {reason}"
-            row = store.add_message(origin, {"role": "assistant", "content": text, "about": task["title"], "task_id": task["id"], "files": [path for path in run.files][-12:], **({"who": run.bot["id"]} if run.group else {})})
+            row = store.add_message(origin, {"role": "assistant", "content": text, "about": task["title"], "task_id": task["id"], "files": run.files[-12:], **({"who": run.bot["id"]} if run.group else {})})
             bus.emit("message", chat_id=origin, message=row)
             bus.emit("report", chat_id=origin, task=task, text=text, state=state)
 
-    def start(self, bot, title, instructions, until=0, origin=None, routine=None, channel=None, files=()):
+    def start(self, bot, title, instructions, until=0, origin=None, routine=None, channel=None, files=(), about=""):
         source = store.get("chats", origin) if origin else None
         chat = self.new_chat(bot, title[:60], "task", titled=True, memory=source.get("memory", True) if source else True, watch=bool(source and source.get("watch")), folder=source.get("folder", "") if source else "", brain_id=(source.get("brain_id") or source["id"]) if source else None, model=source.get("model") if source else None, channel=channel, **({"group": source["group"]} if source and source.get("group") else {}))
         task = self.create(bot, chat["id"], title, instructions, True, until, origin, routine)
         extra = f"\n\nWork on this until {time.strftime('%A %H:%M', time.localtime(until))}." if until else ""
-        self.launch(chat, bot, agent.user_row(brain.of_chat(chat, bot["id"]), instructions + extra, files, lately="", who=bot["id"]), "task", task)
+        row = agent.user_row(brain.of_chat(chat, bot["id"]), instructions + extra, files, lately="", who=bot["id"])
+        if about:
+            row["extra"] += f"\n\n{about}"
+        self.launch(chat, bot, row, "task", task)
         return task
 
     def stop(self, chat_id=None, task_id=None, reason="stopped"):

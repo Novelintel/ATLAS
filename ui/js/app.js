@@ -10,6 +10,7 @@ import { settingsView } from "./settings.js";
 import { watchCalls } from "./call.js";
 import { labView } from "./lab.js";
 import { supportView } from "./support.js";
+import { greet } from "./welcome.js";
 
 const NAV = [["chat", "Chat", "chat"], ["tasks", "Tasks", "tasks"], ["brain", "Second Brain", "brain"], ["inbox", "Inbox", "inbox"], ["models", "Models", "models"], ["hardware", "Hardware", "hardware"], ["lab", "Lab", "lab"]];
 const main = document.getElementById("main"), side = document.getElementById("side");
@@ -140,4 +141,4 @@ addEventListener("hashchange", show);
 
 watchCalls();
 on("app_calls", event => { S.settings.app_calls = event.items; });
-fresh().then(() => { listen(); show(); notice().catch(() => {}); }).catch(error => fill(main, h("div", { class: "empty grow" }, icon("warn"), error.message)));
+Promise.all([fresh(), api("welcome").catch(() => false)]).then(([, first]) => { const seen = first ? greet() : Promise.resolve(); listen(); show(); seen.then(notice).catch(() => {}); }).catch(error => fill(main, h("div", { class: "empty grow" }, icon("warn"), error.message)));

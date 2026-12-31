@@ -14,6 +14,7 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 from . import code
+from .office.opened import local
 
 PAPERS = {".docx", ".docm", ".doc", ".odt", ".xlsx", ".xlsm", ".xls", ".ods", ".pptx", ".ppt", ".odp", ".pdf"}
 IMAGES = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tiff"}
@@ -96,10 +97,6 @@ def is_film(path):
     return Path(path).suffix.lower() in FILMS
 
 
-def _local(node):
-    return node.tag.rsplit("}", 1)[-1] if isinstance(node.tag, str) else ""
-
-
 def _read(box, name):
     if box.getinfo(name).file_size > 150 << 20:
         raise ValueError("This document is too large to read")
@@ -127,14 +124,14 @@ def _words(paragraph):
     def walk(node):
         nonlocal text
         for child in node:
-            kind = _local(child)
+            kind = local(child)
             if kind in ("del", "Fallback"):
                 continue
             if kind == "txbxContent":
                 inside.append(child)
             elif kind == "t":
                 text += child.text or ""
-            elif kind == "tab" and _local(node) == "r":
+            elif kind == "tab" and local(node) == "r":
                 text += "\t"
             elif kind in ("br", "cr"):
                 text += "\n"
@@ -150,20 +147,20 @@ def word(path):
         names, names_of = set(box.namelist()), {}
         if "word/styles.xml" in names:
             for style in _tree(box, "word/styles.xml"):
-                title = next((_get(node, "val") for node in style if _local(node) == "name"), "")
+                title = next((_get(node, "val") for node in style if local(node) == "name"), "")
                 names_of[_get(style, "styleId")] = title.lower()
         lines = []
 
         def show(holder):
             for node in holder:
-                kind = _local(node)
+                kind = local(node)
                 if kind == "p":
                     text, inside = _words(node)
-                    about = {_local(item): item for part in node if _local(part) == "pPr" for item in part}
+                    about = {local(item): item for part in node if local(part) == "pPr" for item in part}
                     style = names_of.get(_get(about["pStyle"], "val"), "") if "pStyle" in about else ""
                     level = re.fullmatch(r"heading (\d)", style)
                     if text.strip():
-                        listed = "numPr" in about and next((int(_get(item, "val") or 0) for item in about["numPr"] if _local(item) == "ilvl"), 0)
+                        listed = "numPr" in about and next((int(_get(item, "val") or 0) for item in about["numPr"] if local(item) == "ilvl"), 0)
                         mark = "# " if style == "title" else "#" * int(level.group(1)) + " " if level else "  " * listed + "- " if "numPr" in about else ""
                         text = mark + text
                     lines.append(text)
@@ -172,8 +169,8 @@ def word(path):
                 elif kind == "tbl":
                     rows = []
                     for row in node:
-                        if _local(row) == "tr":
-                            rows.append(["\n".join(_words(paragraph)[0] for paragraph in cell.iter() if _local(paragraph) == "p") for cell in row.iter() if _local(cell) == "tc" and cell in _cells(row)])
+                        if local(row) == "tr":
+                            rows.append(["\n".join(_words(paragraph)[0] for paragraph in cell.iter() if local(paragraph) == "p") for cell in row.iter() if local(cell) == "tc" and cell in _cells(row)])
                     for place, row in enumerate(rows):
                         lines.append(table_row(row))
                         if place == 0:
@@ -182,9 +179,9 @@ def word(path):
                 elif kind in ("sdt", "sdtContent", "ins", "smartTag", "customXml", "moveTo"):
                     show(node)
 
-        show(next(node for node in _tree(box, "word/document.xml") if _local(node) == "body"))
+        show(next(node for node in _tree(box, "word/document.xml") if local(node) == "body"))
         for title, start in (("Header", "word/header"), ("Footer", "word/footer"), ("Footnotes", "word/footnotes"), ("Comments", "word/comments")):
-            texts = [_words(node)[0] for name in sorted(names) if re.fullmatch(re.escape(start) + r"\d*\.xml", name) for node in _tree(box, name).iter() if _local(node) == "p"]
+            texts = [_words(node)[0] for name in sorted(names) if re.fullmatch(re.escape(start) + r"\d*\.xml", name) for node in _tree(box, name).iter() if local(node) == "p"]
             texts = [text for text in dict.fromkeys(texts) if text.strip() and not text.strip().isdigit()]
             if texts:
                 lines += ["", f"[{title}] " + " / ".join(texts)]
@@ -194,9 +191,9 @@ def word(path):
 def _cells(row):
     found = []
     for node in row:
-        if _local(node) == "tc":
+        if local(node) == "tc":
             found.append(node)
-        elif _local(node) in ("sdt", "sdtContent", "customXml"):
+        elif local(node) in ("sdt", "sdtContent", "customXml"):
             found += _cells(node)
     return found
 
@@ -238,18 +235,18 @@ def slides(path):
             return {item.get("Id"): posixpath.normpath(posixpath.join(folder, item.get("Target"))).lstrip("/") if not item.get("Target").startswith("/") else item.get("Target")[1:] for item in _tree(box, path) if item.get("Type", "").endswith("/" + kind)} if path in names else {}
 
         known = linked("ppt/presentation.xml", "slide")
-        order = [known.get(next((value for key, value in node.attrib.items() if key.endswith("}id")), "")) for node in _tree(box, "ppt/presentation.xml").iter() if _local(node) == "sldId" and any(key.endswith("}id") for key in node.attrib)]
+        order = [known.get(next((value for key, value in node.attrib.items() if key.endswith("}id")), "")) for node in _tree(box, "ppt/presentation.xml").iter() if local(node) == "sldId" and any(key.endswith("}id") for key in node.attrib)]
         output = []
         for place, source in enumerate([name for name in order if name in names], 1):
             title, body = "", []
             for shape in _tree(box, source).iter():
-                kind = _local(shape)
+                kind = local(shape)
                 if kind == "sp":
-                    holder = next((_get(node, "type") for node in shape.iter() if _local(node) == "ph"), "none")
+                    holder = next((_get(node, "type") for node in shape.iter() if local(node) == "ph"), "none")
                     rows = []
-                    for paragraph in (node for node in shape.iter() if _local(node) == "p"):
-                        text = "".join(node.text or "" if _local(node) == "t" else "\n" if _local(node) == "br" else "" for node in paragraph.iter())
-                        level = next((int(_get(node, "lvl") or 0) for node in paragraph if _local(node) == "pPr"), 0)
+                    for paragraph in (node for node in shape.iter() if local(node) == "p"):
+                        text = "".join(node.text or "" if local(node) == "t" else "\n" if local(node) == "br" else "" for node in paragraph.iter())
+                        level = next((int(_get(node, "lvl") or 0) for node in paragraph if local(node) == "pPr"), 0)
                         if text.strip():
                             rows.append("  " * level + ("- " if holder in ("", "obj", "body") else "") + text)
                     if holder in ("title", "ctrTitle") and not title:
@@ -257,16 +254,16 @@ def slides(path):
                     elif holder != "sldNum":
                         body += rows
                 elif kind == "tbl":
-                    for at, row in enumerate(node for node in shape if _local(node) == "tr"):
-                        cells = ["".join(node.text or "" for node in cell.iter() if _local(node) == "t") for cell in row if _local(cell) == "tc"]
+                    for at, row in enumerate(node for node in shape if local(node) == "tr"):
+                        cells = ["".join(node.text or "" for node in cell.iter() if local(node) == "t") for cell in row if local(cell) == "tc"]
                         body += [table_row(cells)] + (["|" + "---|" * len(cells)] if not at else [])
                 elif kind in ("pic", "chart"):
-                    about = next((_get(node, "descr") for node in shape.iter() if _local(node) == "cNvPr"), "")
+                    about = next((_get(node, "descr") for node in shape.iter() if local(node) == "cNvPr"), "")
                     body.append(f"[{'Picture' if kind == 'pic' else 'Chart'}{': ' + about if about else ''}]")
             output += [f"## Slide {place}{': ' + title if title else ''}", *body]
             for note in linked(source, "notesSlide").values():
                 if note in names:
-                    texts = ["".join(node.text or "" for node in paragraph.iter() if _local(node) == "t") for shape in _tree(box, note).iter() if _local(shape) == "sp" and any(_get(node, "type") == "body" for node in shape.iter() if _local(node) == "ph") for paragraph in shape.iter() if _local(paragraph) == "p"]
+                    texts = ["".join(node.text or "" for node in paragraph.iter() if local(node) == "t") for shape in _tree(box, note).iter() if local(shape) == "sp" and any(_get(node, "type") == "body" for node in shape.iter() if local(node) == "ph") for paragraph in shape.iter() if local(paragraph) == "p"]
                     if any(text.strip() for text in texts):
                         output.append("Notes: " + " ".join(text for text in texts if text.strip()))
             output.append("")
@@ -279,7 +276,7 @@ def opendocument(path):
 
         def show(holder):
             for node in holder:
-                kind = _local(node)
+                kind = local(node)
                 if kind == "h":
                     output.append("#" * min(6, int(_get(node, "outline-level") or 1)) + " " + "".join(node.itertext()))
                 elif kind == "p":
@@ -287,11 +284,11 @@ def opendocument(path):
                 elif kind == "table":
                     if _get(node, "name"):
                         output.append(f"## {_get(node, 'name')}")
-                    for row in (item for item in node.iter() if _local(item) == "table-row"):
+                    for row in (item for item in node.iter() if local(item) == "table-row"):
                         cells = []
                         for cell in row:
-                            if _local(cell) in ("table-cell", "covered-table-cell"):
-                                text = " ".join("".join(part.itertext()) for part in cell if _local(part) in ("p", "h"))
+                            if local(cell) in ("table-cell", "covered-table-cell"):
+                                text = " ".join("".join(part.itertext()) for part in cell if local(part) in ("p", "h"))
                                 cells += [text] * (min(200, int(_get(cell, "number-columns-repeated") or 1)) if text else 1 if _get(cell, "number-columns-repeated") in ("", "1") else min(20, int(_get(cell, "number-columns-repeated"))))
                         while cells and not cells[-1]:
                             cells.pop()
@@ -307,13 +304,13 @@ def opendocument(path):
 def book(path):
     with zipfile.ZipFile(path) as box:
         names = set(box.namelist())
-        start = next(_get(node, "full-path") for node in _tree(box, "META-INF/container.xml").iter() if _local(node) == "rootfile")
+        start = next(_get(node, "full-path") for node in _tree(box, "META-INF/container.xml").iter() if local(node) == "rootfile")
         about = _tree(box, start)
-        parts = {_get(node, "id"): posixpath.normpath(posixpath.join(posixpath.dirname(start), urllib.parse.unquote(_get(node, "href")))) for node in about.iter() if _local(node) == "item"}
-        title = next((node.text for node in about.iter() if _local(node) == "title" and node.text), "")
+        parts = {_get(node, "id"): posixpath.normpath(posixpath.join(posixpath.dirname(start), urllib.parse.unquote(_get(node, "href")))) for node in about.iter() if local(node) == "item"}
+        title = next((node.text for node in about.iter() if local(node) == "title" and node.text), "")
         output = [f"# {title}"] if title else []
         for node in about.iter():
-            name = parts.get(_get(node, "idref")) if _local(node) == "itemref" else None
+            name = parts.get(_get(node, "idref")) if local(node) == "itemref" else None
             if name in names:
                 output.append(web(_read(box, name))[1])
         return "\n\n".join(part for part in output if part)

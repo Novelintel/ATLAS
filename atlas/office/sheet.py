@@ -264,13 +264,10 @@ def write(path, text, title="", style=None, landscape=False):
                 formats[name, across, down] = "#,##0.00"
     package, styles = Package(), Looks(style)
     styles.get()
-    rows_of = {}
-    for (name, across, down) in cells:
-        rows_of.setdefault(name, {}).setdefault(down, []).append(across)
     entries, drawings = "", 0
     for place, sheet in enumerate(sheets, 1):
         name, source = sheet["title"], f"xl/worksheets/sheet{place}.xml"
-        filled, widths = rows_of.get(name, {}), {}
+        widths = {}
         body = []
         for down in range(1, sheet["end"]):
             table = next(((first, wide) for (owner, _), (first, high, wide) in spans.items() if owner == name and first <= down < first + high), None)

@@ -28,7 +28,7 @@ sys.path[:0] = [str(Path(__file__).resolve().parent)]
 import stand_in
 from base import HERE, PLACE, Base, begin, quiet, wait
 from PIL import Image
-from atlas import agent, api, bots, brain, call, catalog, channels, compositors, connectors, desktop, discord_voice, documents, events, found, hardware, hub, jobs, lab, live_view, log, main, mcp, net, network, page_calls, paths, permissions, planner, plugins, pronounce, quick, routines, runtime, shortcut, sound, starters, steps, system, teach, tools, undo, updates, voice, wake, wayland, windows
+from atlas import agent, api, bots, brain, call, catalog, channels, compositors, connectors, desktop, discord_voice, documents, events, found, hardware, hub, jobs, lab, live_view, log, main, mcp, net, network, page_calls, paths, permissions, planner, plugins, pronounce, quick, routines, runtime, screen_worker, shortcut, sound, starters, steps, system, teach, tools, undo, updates, voice, wake, wayland, windows
 from atlas import engine as module
 from atlas.bus import bus
 from atlas.permissions import approvals
@@ -723,7 +723,7 @@ class HandTests(Base):
         self.assertEqual([windows.readable(text) for text in ("<Super><Shift>Page_Up", "<Alt>F8", "<Primary><Super>d", "<Super>KP_4", "XF86Keyboard")], ["super+shift+pageup", "alt+f8", "ctrl+super+d", "", ""])
         self.assertIn("files - Music", windows.arrange("list"))
         for name in ("files - Music", "music", "Files", "files - Music (in front)"):
-            self.assertEqual([item["title"] for item in desktop.matching(self.hand.elements.windows(), name)], ["Music"])
+            self.assertEqual([item["title"] for item in screen_worker.matching(self.hand.elements.windows(), name)], ["Music"])
         self.assertRaises(ValueError, tools.call, tools.REGISTRY["window_act"], self.run_, {"action": "maximize"})
         for wrong in ({"window": "nothing like it"}, {"left": 500, "right": 400}, {}):
             self.assertRaises(desktop.DesktopError, windows.arrange, "place", **wrong)
@@ -1604,7 +1604,7 @@ class StartTests(Base):
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         tried, own = [], module.Engine()
-        choice = {"context": 32768, "threads": 6, "threads_batch": 6, "cache": "f16", "gpu_layers": 41, "expert_layers": 40, "pool": "drive", "margin": 600, "split": None, "vision_on_gpu": True}
+        choice = {"context": 32768, "threads": 6, "threads_batch": 6, "cache": "f16", "gpu_layers": 41, "expert_layers": 40, "pool": "drive", "margin": 600, "split": None, "vision_on_gpu": True, "places": 3}
         with unittest.mock.patch.object(module, "free_port", lambda: server.server_address[1]), unittest.mock.patch.object(module, "spawn", lambda command, **_: tried.append(" ".join(command)) or SimpleNamespace(poll=lambda: None)):
             start = lambda **more: own.launch({"name": "Big, one", "path": "/big.gguf", "size": 5}, {**choice, **more}, {"binary": "/llama-server", "tag": f"b{runtime.REPEATS}", "libraries": ["/lib"]}, None)
             start()
@@ -1614,6 +1614,7 @@ class StartTests(Base):
             self.assertEqual(own.levels, ("low", "medium", "high"))
             start(pool="")
         self.assertIn("--alias Big  one", tried[0])
+        self.assertIn("-np 3 --kv-unified", tried[0])
         self.assertEqual([line.count("--moe-cache-fit --fit-target 600") for line in tried], [1, 1, 0])
         self.assertEqual([line.count("--moe-cache-cpu-share 1") for line in tried], [1, 0, 0])
 
@@ -1765,8 +1766,35 @@ class ServerTests(unittest.TestCase):
             self.assertEqual(self.call(path)[0], 404)
 
     def test_interface_files_exist(self):
-        for path in ("/", "/style.css", "/views.css", "/js/app.js", "/assets/icon.svg"):
+        for path in ("/", "/style.css", "/views.css", "/js/app.js", "/js/welcome.js", "/assets/icon.svg"):
             self.assertEqual(self.call(path)[0], 200)
+
+    def test_pages_come_in_the_chosen_colours(self):
+        page = lambda: self.call("/")[1].decode().split(">", 2)[1]
+        before = {name: settings.get(name) for name in ("theme", "accent", "window_colours")}
+        try:
+            for theme, accent, back, wanted in (("graphite", "sand", None, ("graphite", "sand")), ("dune", "moss", None, ("dune", "moss")), ("system", "teal", ["#f8f8f6"], ("paper", "teal")), ("system", "teal", ["#1b1c1e"], ("graphite", "teal")), ("system", "teal", None, ("graphite", "teal")), ('"><script>', "<b>", None, ("graphite", "sand"))):
+                with self.subTest(theme=theme, back=back):
+                    for name, value in (("theme", theme), ("accent", accent), ("window_colours", back)):
+                        settings.set(name, value)
+                    self.assertIn(f'data-theme="{wanted[0]}" data-accent="{wanted[1]}"', page())
+        finally:
+            for name, value in before.items():
+                settings.set(name, value)
+
+    def test_the_welcome_comes_once(self):
+        welcome = lambda: json.loads(self.call("/api/welcome", {})[1])["result"]
+        try:
+            system.greeted = False
+            self.assertEqual([welcome(), welcome()], [True, False])
+            system.greeted = False
+            settings.set("welcome", False)
+            self.assertEqual(welcome(), False)
+            settings.set("welcome", True)
+            self.assertEqual(welcome(), False)
+        finally:
+            settings.set("welcome", True)
+            system.greeted = False
 
 
 class OtherTests(Base):
@@ -1972,8 +2000,19 @@ class PlannerTests(unittest.TestCase):
         for moe in (True, False):
             plan = self.plan([16], 16, moe)
             self.assertTrue(plan["full_gpu"] and plan["vision_on_gpu"] and not plan["pool"] and plan["context"] >= 32768)
+            self.assertEqual(plan["places"], 3)
         self.assertIn("completely", planner.describe(plan))
         self.assertIn("does not fit", planner.describe(None))
+
+    def test_a_third_place_never_makes_a_model_slower(self):
+        measure = lambda free: {"gpus": [{"name": "Card", "total": 24 * self.GIB, "free": int(free * self.GIB), "shared": False}], "memory": {"free": 32 * self.GIB}, "fast_cores": 6, "cores": 6}
+        model = {**self.model(False, 7), "sliding": 40 * 4096, "window": 1024}
+        seen = set()
+        for free in range(40, 200):
+            usual, chosen = planner.lay(model, 0, measure(free / 10), 2), planner.plan(model, 0, measure(free / 10))
+            self.assertEqual([usual[key] for key in ("context", "cache", "gpu_layers")], [chosen[key] for key in ("context", "cache", "gpu_layers")])
+            seen.add(chosen["places"])
+        self.assertEqual(seen, {2, 3})
 
     def test_a_large_expert_model_shares_the_card_and_the_memory(self):
         plan = self.plan([7.5], 14)

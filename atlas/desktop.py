@@ -16,7 +16,6 @@ import time
 from . import compositors, paths, runtime
 from .log import log, trace
 from .process import spawn
-from .screen_worker import matching
 from .store import new_id, settings
 from .wayland import Hands, drained, offer, poured, suits
 
@@ -181,7 +180,7 @@ class Portal:
         served, kinds = [], offer(what)
 
         def wanted(connection, name, place, interface_name, signal, parameters):
-            session, kind, serial = parameters.unpack()
+            _session, kind, serial = parameters.unpack()
             answer = self.bus.call_with_unix_fd_list_sync(self.NAME, self.PATH, "org.freedesktop.portal.Clipboard", "SelectionWrite", self.GLib.Variant("(ou)", (self.session, serial)), None, self.Gio.DBusCallFlags.NONE, 5000, None, None)
             done = poured(answer[1].get(answer[0].unpack()[0]), kinds.get(kind, b""))
             self.call("Clipboard", "SelectionWriteDone", "(oub)", (self.session, serial, done))

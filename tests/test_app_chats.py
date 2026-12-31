@@ -5,12 +5,11 @@ from types import SimpleNamespace
 from unittest import mock
 
 from base import Base, begin
-from atlas import app_chats, channels as wires, desktop, system
+from atlas import app_chats, desktop, system
 from atlas.app_chats import SEND, AppChats, Notices, by, chats, clean
 from atlas.channels import App, channels
 from atlas.screen_worker import SEARCH, Reader
 from atlas.store import settings, store
-from atlas.tasks import tasks
 
 
 def setUpModule():

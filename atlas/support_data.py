@@ -71,7 +71,7 @@ def chats(wanted, text):
         recent = [chat for chat in store.all("chats", order="updated desc", limit=200) if not crowd or any(chat["bot_id"] == bot["id"] for bot in crowd)][:4]
         lines.append(f"\nLatest messages with {' and '.join(bot['name'] for bot in crowd) or 'the bots'}:")
         for chat in recent:
-            said = [row for row in store.all("messages", "chat_id=? and role in ('user','assistant') and json_extract(data,'$.content')!='' and coalesce(json_extract(data,'$.hidden'),0)=0", (chat["id"],), order="seq desc", limit=4)][::-1]
+            said = store.all("messages", "chat_id=? and role in ('user','assistant') and json_extract(data,'$.content')!='' and coalesce(json_extract(data,'$.hidden'),0)=0", (chat["id"],), order="seq desc", limit=4)[::-1]
             lines += [f'- "{chat["title"]}", {day(row.get("created"))}, {"the user" if row["role"] == "user" else owner(row.get("who") or chat["bot_id"])}: {part(row["content"], wanted, 260)}' for row in said]
         late = [{"name": chat["title"], "icon": "chat", "go": f"chat/{chat['id']}"} for chat in recent[:2]] if crowd else []
     if forms:

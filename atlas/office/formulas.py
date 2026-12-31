@@ -417,7 +417,7 @@ class Book:
 
     def find(self, wanted, row, mode=0):
         if mode == 0:
-            test = fits(wanted if isinstance(wanted, str) and not re.match(r"[<>=]", wanted) else wanted) if not isinstance(wanted, str) or not re.match(r"[<>=]", wanted) else lambda value: value == wanted
+            test = fits(wanted) if not isinstance(wanted, str) or not re.match(r"[<>=]", wanted) else lambda value: value == wanted
             return next((place for place, value in enumerate(row) if test(value)), None)
         found = None
         for place, value in enumerate(row):
@@ -430,7 +430,7 @@ class Book:
         return found[0] if found else None
 
     def call(self, name, given):
-        see, number = self.see, lambda place, other=0: self.number(self.see(given[place])) if len(given) > place else other
+        see = self.see
         try:
             work = getattr(self, "do_" + name.replace(".", "_"), None)
             if work:
@@ -498,10 +498,10 @@ class Book:
             return True
 
     def do_AND(self, given):
-        return all([self.truth(value) for value in self.flat(given, True) if value is not None])
+        return all(self.truth(value) for value in self.flat(given, True) if value is not None)
 
     def do_OR(self, given):
-        return any([self.truth(value) for value in self.flat(given, True) if value is not None])
+        return any(self.truth(value) for value in self.flat(given, True) if value is not None)
 
     def do_XOR(self, given):
         return sum(self.truth(value) for value in self.flat(given, True)) % 2 == 1

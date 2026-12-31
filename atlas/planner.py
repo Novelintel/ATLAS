@@ -5,6 +5,7 @@ MIB = 1024 ** 2
 STEPS = (65536, 49152, 32768, 24576, 16384, 12288, 8192, 4096)
 CACHE = {"f16": 2.0, "q8_0": 1.0625}
 QUICK = 1e9
+PLACES = 3
 
 
 def available(measure=None):
@@ -35,7 +36,14 @@ def pace(core, experts, active, kept, room, drive):
     return 1 / (0.004 + (core + used - missed) / (190 * GIB) + (missed - far) / (10 * GIB) + far / max(drive, QUICK))
 
 
-def plan(info, vision=0, measure=None, limit=0, budget=None, tight=0, sight=False, pooled=True, drive=0):
+def plan(info, vision=0, measure=None, **wishes):
+    measure = measure or hardware.snapshot()
+    usual, wide = (lay(info, vision, measure, places, **wishes) for places in (PLACES - 1, PLACES))
+    same = usual and wide and all(usual[key] == wide[key] for key in ("context", "cache", "gpu_layers", "expert_layers", "vision_on_gpu", "pool"))
+    return wide if same else usual
+
+
+def lay(info, vision, measure, places, limit=0, budget=None, tight=0, sight=False, pooled=True, drive=0):
     state, gpus = available(measure)
     margin = (450 + 350 * tight) * MIB
     reserve = 2.0 * GIB
@@ -52,11 +60,11 @@ def plan(info, vision=0, measure=None, limit=0, budget=None, tight=0, sight=Fals
     body = info["size"] - info["lookup"] - info["entry"]
     base = {
         "threads": threads(state), "threads_batch": state["cores"], "split": share(budget), "lookup": info["lookup"],
-        "gpu_names": [gpu["name"] for gpu in gpus], "layers": info["layers"], "shared": bool(gpus and gpus[0]["shared"]),
+        "gpu_names": [gpu["name"] for gpu in gpus], "layers": info["layers"], "shared": bool(gpus and gpus[0]["shared"]), "places": places,
     }
 
     def cache(context, kind):
-        return (info["cells"] * context + info["sliding"] * min(context, info["window"] + 1024)) * CACHE[kind]
+        return (info["cells"] * context + info["sliding"] * min(context, info["window"] * (places - 1) + 1024)) * CACHE[kind]
 
     if vram > 1 * GIB:
         large = [step for step in steps if step >= 32768]

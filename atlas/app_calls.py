@@ -22,10 +22,30 @@ def of(app, rows):
     return [row for row in rows if wanted & names(row["app"])]
 
 
-class AppCalls:
+class Watcher:
     def __init__(self):
         self.eyes = None
-        self.watching = self.busy = self.over = False
+        self.over = False
+
+    def reader(self):
+        if self.over:
+            raise DesktopError("ATLAS is closing")
+        if not self.eyes:
+            self.eyes = desktop.Elements()
+        return self.eyes
+
+    def close(self):
+        self.over = True
+        eyes, self.eyes = self.eyes, None
+        if eyes:
+            eyes.over = True
+            eyes.close()
+
+
+class AppCalls(Watcher):
+    def __init__(self):
+        super().__init__()
+        self.watching = self.busy = False
         self.rest = self.told = 0
         self.loud, self.count, self.fresh = {}, {}, {}
 
@@ -68,13 +88,6 @@ class AppCalls:
 
     def remove(self, identity):
         self.keep([item for item in self.items() if item["id"] != identity])
-
-    def reader(self):
-        if self.over:
-            raise DesktopError("ATLAS is closing")
-        if not self.eyes:
-            self.eyes = desktop.Elements()
-        return self.eyes
 
     def open(self, app):
         if not of(app, self.reader().windows()):
@@ -224,13 +237,6 @@ class AppCalls:
         except (DesktopError, VoiceError, OSError, ValueError) as error:
             log("calls", f"hang up in {app}: {error}")
             return False
-
-    def close(self):
-        self.over = True
-        eyes, self.eyes = self.eyes, None
-        if eyes:
-            eyes.over = True
-            eyes.close()
 
 
 pickup = AppCalls()

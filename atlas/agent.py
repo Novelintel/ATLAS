@@ -131,6 +131,10 @@ def project(folder):
     return text
 
 
+class HandedOver(Exception):
+    pass
+
+
 class Run:
     def __init__(self, chat, bot, kind="chat", task=None, speak=None):
         self.chat_id = chat["id"]
@@ -183,6 +187,12 @@ class Run:
     @property
     def model(self):
         return model_for(store.get("bots", self.bot["id"]) or self.bot, store.get("chats", self.chat_id))
+
+    @property
+    def apart(self):
+        if not self.together or self.kind == "task" or self.task_id or self.round and self.round.brief:
+            return False
+        return bool((store.get("teams", self.group) or {}).get("parallel"))
 
     @property
     def watch(self):
@@ -324,15 +334,13 @@ class Run:
         from .groups import groups
         return groups.rows(self, rows)
 
-    def schemas(self):
-        return [item.schema(self) for item in tools.offered(self)]
-
     def think_step(self):
         rows = self.rows()
         limit = engine.limit(self.model)
         history = [{"role": "system", "content": system_prompt(self)}] + self.convert(rows, limit)
         history = live.add(self, history)
-        offered = self.schemas()
+        usable = tools.offered(self)
+        offered = [item.schema(self) for item in usable]
         weight = sum(len(message["content"]) if isinstance(message["content"], str) else 3600 for message in history) + len(json.dumps(offered))
         weight += sum(len(json.dumps(message.get("tool_calls", ""))) + len(message.get("reasoning_content") or "") for message in history)
         level = EFFORT[self.effort]
@@ -346,7 +354,7 @@ class Run:
         half = max(1024, (limit - used) // 2)
         think = min(level["think"] or half, half)
         budget = min(reserve, max(1024, int(limit * 0.4))) if self.kind == "call" else 0
-        result = engine.chat(self.model, history, offered, self.effort, thinking, self.cancel, self.on_text, self.on_think, self.on_tool, max_tokens=budget, bot=self.bot["id"], think=think)
+        result = engine.chat(self.model, history, offered, self.effort, thinking, self.cancel, self.on_text, self.on_think, self.on_tool, max_tokens=budget, bot=self.bot["id"], think=think, patient=self.kind == "task", shared=sum(map(tools.steady, usable)))
         self.flush(True)
         if result["prompt"] > 1000:
             real = min(5.0, max(1.0, weight / result["prompt"]))
@@ -355,6 +363,9 @@ class Run:
         return result
 
     def on_tool(self, slot):
+        item = tools.REGISTRY.get(slot.get("name"))
+        if item and item.group and self.apart:
+            raise HandedOver
         if self.state != "tool" and slot.get("name"):
             self.show("tool", f"preparing: {slot['name'].replace('_', ' ')}")
 
@@ -476,7 +487,7 @@ class Run:
         prompt = "The conversation below gets too long. Write a complete handover for yourself so that you can continue in a new chat without losing anything. Cover: the goal, what is already done with exact file paths, names and numbers, what you learned, open steps in order, and wishes of your user.\n\n" + "\n".join(reversed(lines))
         self.live = {"text": "", "think": "", "started": time.time()}
         try:
-            handover = engine.chat(self.model, [{"role": "system", "content": f"You are {self.bot['name']}. Write precise notes."}, {"role": "user", "content": prompt}], None, "low", False, self.cancel, self.on_think, self.on_think, max_tokens=max(1800, min(4000, engine.limit(self.model) // 8)), bot=self.bot["id"])["text"]
+            handover = engine.chat(self.model, [{"role": "system", "content": f"You are {self.bot['name']}. Write precise notes."}, {"role": "user", "content": prompt}], None, "low", False, self.cancel, self.on_think, self.on_think, max_tokens=max(1800, min(4000, engine.limit(self.model) // 8)), bot=self.bot["id"], patient=self.kind == "task")["text"]
         except ContextFull:
             handover = "\n".join(reversed(lines))[-6000:]
         self.flush(True)
@@ -540,6 +551,12 @@ class Run:
             except ContextFull:
                 self.roll_over()
                 continue
+            except HandedOver:
+                from .groups import groups
+                self.flush(True)
+                text, self.live = self.live["text"].strip(), None
+                groups.hand_over(self, text)
+                return text
             self.steps += 1
             text = result["text"].strip()
             self.cut = self.cut + 1 if result["finish"] in ("length", "circling") else 0
@@ -576,9 +593,9 @@ class Run:
                 if not more:
                     return self.last_text
                 self.add({"role": "user", "hidden": True, "content": more})
-            elif self.kind not in ("task",) and level["steps"] and self.steps >= level["steps"]:
+            elif self.kind != "task" and level["steps"] and self.steps >= level["steps"]:
                 self.steps = 0
-                if self.kind == "chat" and self.effort in ("high", "max"):
+                if self.kind != "call" and self.effort in ("high", "max"):
                     continue
                 self.add({"role": "user", "hidden": True, "content": "You used many steps. Stop here and tell your user what is done and what is left."})
 
@@ -726,7 +743,7 @@ def reflect(run):
     images = [path for path in (rows[start].get("images") or []) if Path(path).is_file() and not run.brain.known(path)][:3] if rows and tools.memory.sees(run) else []
     if images:
         prompt += "\n\npictures: the user sent the attached pictures, numbered from 1. Keep one only if it shows something that will come up again and that you should recognise, such as an app, its icon, a logo, a device, a place, a pet or a person the user named. In most cases, for example single photos, documents, homework or screenshots of one moment, leave the list empty. text says how to recognise it and what the user said about it. Never guess who a person is."
-    result = engine.chat(run.model, [{"role": "system", "content": "You keep the notes of an assistant. Be brief and exact."}, run.with_images(prompt, images, True) if images else {"role": "user", "content": prompt}], schema=with_done(with_pictures(KEEPER) if images else KEEPER, sorted(set(names.values()))), cancel=run.cancel, max_tokens=1000, bot=run.bot["id"], temperature=0.2)
+    result = engine.chat(run.model, [{"role": "system", "content": "You keep the notes of an assistant. Be brief and exact."}, run.with_images(prompt, images, True) if images else {"role": "user", "content": prompt}], schema=with_done(with_pictures(KEEPER) if images else KEEPER, sorted(set(names.values()))), cancel=run.cancel, max_tokens=1000, bot=run.bot["id"], temperature=0.2, patient=True)
     try:
         found = json.loads(result["text"])
     except ValueError:
@@ -777,4 +794,4 @@ def improve(run):
     rows = store.messages(run.chat_id)
     start = max((place for place, row in enumerate(rows) if row["role"] == "user" and not row.get("hidden")), default=0)
     ask = [{"role": "system", "content": "You improve written instructions. Be exact and brief."}]
-    skills.review(run, rows[start:], lambda prompt, schema: engine.chat(run.model, ask + [{"role": "user", "content": prompt}], schema=schema, cancel=run.cancel, max_tokens=2600, bot=run.bot["id"], temperature=0.2)["text"])
+    skills.review(run, rows[start:], lambda prompt, schema: engine.chat(run.model, ask + [{"role": "user", "content": prompt}], schema=schema, cancel=run.cancel, max_tokens=2600, bot=run.bot["id"], temperature=0.2, patient=True)["text"])

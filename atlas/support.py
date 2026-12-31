@@ -85,7 +85,7 @@ class Book:
             page["id"] = number
             page["talk"] = any(f"Guide > {part}" in page["way"] for part in (GLANCE, "Calls", "Messaging"))
             page["go"] = PLACES.get(page["title"], "") if page["way"].startswith("Guide") else ""
-            page["counts"] = Counter(words(page["text"])) + Counter({word: 7 for word in words(page["title"])})
+            page["counts"] = Counter(words(page["text"])) + Counter(dict.fromkeys(words(page["title"]), 7))
             page["size"] = sum(page["counts"].values())
         self.mean = sum(page["size"] for page in self.pages) / max(1, len(self.pages))
         self.known = Counter(word for page in self.pages for word in page["counts"])

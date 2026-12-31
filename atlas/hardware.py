@@ -86,7 +86,7 @@ class Nvidia:
             memory = _Memory()
             self.lib.nvmlDeviceGetMemoryInfo(handle, ctypes.byref(memory))
             rates = _Rates()
-            busy = rates.gpu if self.lib.nvmlDeviceGetUtilizationRates(handle, ctypes.byref(rates)) != 0 else rates.gpu
+            busy = rates.gpu if self.lib.nvmlDeviceGetUtilizationRates(handle, ctypes.byref(rates)) == 0 else 0
             heat = ctypes.c_uint()
             self.lib.nvmlDeviceGetTemperature(handle, 0, ctypes.byref(heat))
             power = ctypes.c_uint()

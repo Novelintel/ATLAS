@@ -122,6 +122,7 @@ class Application(Gtk.Application):
         sound.announce()
         self.window = Gtk.ApplicationWindow(application=self, title=NAME)
         self.window.set_icon_name(APP_ID)
+        self.window.get_style_context().add_class("atlas-window")
         icon = paths.ASSETS / "icon.svg"
         if icon.exists() and not Gtk.IconTheme.get_default().has_icon(APP_ID):
             try:
@@ -202,6 +203,7 @@ class Application(Gtk.Application):
 
     def colour(self, back, text, line):
         self.style.load_from_data(
+            f".atlas-window, .atlas-window:backdrop {{ background: {back}; }} "
             f".atlas-bar, .atlas-bar:backdrop {{ background: {back}; color: {text}; border: none; border-bottom: 1px solid {line}; box-shadow: none; min-height: 38px; }}"
             f".atlas-bar .title {{ color: {text}; font-weight: 600; opacity: .75; }} .atlas-bar button {{ color: {text}; background: none; border: none; box-shadow: none; text-shadow: none; -gtk-icon-shadow: none; }}"
             f".atlas-bar button:hover {{ background: {line}; }}".encode())
@@ -259,6 +261,8 @@ class Application(Gtk.Application):
         seen = any(window and window.get_visible() for window in (self.window, self.small and self.small.window))
         if self.leaving or seen or not main.newer() or not main.idle():
             return False
+        if system.greeted:
+            os.environ["ATLAS_GREETED"] = "1"
         self.next = options
         self.leave()
         return True

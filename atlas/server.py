@@ -14,9 +14,22 @@ from . import api, documents, paths
 from .bus import bus
 from .errors import explain
 from .log import log, trace
+from .store import settings
 
 SHOWN = documents.IMAGES | documents.SOUNDS | documents.FILMS
 POLICY = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+
+
+def plain(value, usual):
+    return value if re.fullmatch(r"[a-z]+", str(value)) else usual
+
+
+def look():
+    theme = plain(settings.get("theme"), "graphite")
+    if theme != "system":
+        return theme
+    back = str((settings.get("window_colours") or [""])[0])
+    return "paper" if re.fullmatch(r"#[0-9a-fA-F]{6}", back) and sum(bytes.fromhex(back[1:])) > 384 else "graphite"
 
 
 class Server(http.server.ThreadingHTTPServer):
@@ -108,7 +121,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not target.is_file():
             return self.answer(404)
         kind = {".js": "text/javascript", ".css": "text/css", ".html": "text/html", ".svg": "image/svg+xml"}.get(target.suffix) or mimetypes.guess_type(target.name)[0] or "application/octet-stream"
-        self.answer(200, target.read_bytes(), kind + ("; charset=utf-8" if kind.startswith("text") else ""), {"Content-Security-Policy": POLICY, "Cache-Control": "no-cache"})
+        body = target.read_bytes()
+        if target.suffix == ".html":
+            body = body.replace(b'data-theme="graphite" data-accent="sand"', f'data-theme="{look()}" data-accent="{plain(settings.get("accent"), "sand")}"'.encode(), 1)
+        self.answer(200, body, kind + ("; charset=utf-8" if kind.startswith("text") else ""), {"Content-Security-Policy": POLICY, "Cache-Control": "no-cache"})
 
     def media(self, target):
         if target.suffix.lower() not in SHOWN or not target.is_file():

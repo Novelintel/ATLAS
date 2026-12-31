@@ -15,6 +15,7 @@ window = None
 notice = {}
 newer = ""
 active = True
+greeted = bool(os.environ.pop("ATLAS_GREETED", ""))
 
 
 def calm(work):
