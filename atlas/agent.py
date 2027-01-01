@@ -13,6 +13,7 @@ from .errors import explain
 from .live_view import live
 from .log import trace
 from .store import new_id, settings, store
+from .teamwork import called
 from .voice import language
 
 INTENT = re.compile(r"\b(?:i will|i'll|let me|i am going to|i'm going to|next,? i|now i|ich werde|voy a|je vais)\b(?! (?:(?:also|just|then|always) )?(?:know|be|not|never|remember|remind|keep|wait|stop|stay|leave|notify|inform|report|get back|let you|tell you|call you|message you|need (?!to\b))\b)", re.I)
@@ -147,7 +148,8 @@ class Run:
         self.granted = set()
         self.group = chat.get("group") or ""
         self.together = chat.get("kind") == "group"
-        self.round, self.aloud = None, False
+        self.round, self.aloud, self.hold, self.handed, self.moved, self.before = None, False, False, False, False, 0
+        self.asks = []
         self.noted = ""
         self.brain = brain.of_chat(chat, bot["id"])
         self.folder = chat.get("folder") if chat.get("folder") and Path(chat["folder"]).is_dir() else ""
@@ -190,6 +192,11 @@ class Run:
 
     @property
     def apart(self):
+        if self.round and self.round.team:
+            team = store.get("teams", self.group) or {}
+            busy = any(item["bot"] == self.bot["id"] for item in self.round.work.values())
+            leads = team.get("members", [""])[:1] == [self.bot["id"]]
+            return bool(team.get("parallel")) and not busy and (not leads or bool(self.round.queue))
         if not self.together or self.kind == "task" or self.task_id or self.round and self.round.brief:
             return False
         return bool((store.get("teams", self.group) or {}).get("parallel"))
@@ -444,6 +451,8 @@ class Run:
     def become_task(self):
         if self.task_id or self.kind == "call":
             return
+        if self.round and self.round.team:
+            return self.round.begin(self)
         from .tasks import tasks
         rows = store.messages(self.chat_id)
         asked = next((row["content"] for row in reversed(rows) if row["role"] == "user" and not row.get("hidden")), "")
@@ -495,13 +504,14 @@ class Run:
         handover = handover.strip() or "\n".join(reversed(lines))[-6000:]
         title = (task or chat)["title"]
         self.brain.save("Progress", f"Handover {title}"[:110], handover, by="atlas")
-        fresh = {**{key: chat.get(key) for key in ("bot_id", "memory", "effort", "thinking", "model", "kind", "channel", "watch", "folder", "group")}, "title": re.sub(r" \(part \d+\)$", "", chat["title"] or "Chat") + f" (part {chat.get('part', 1) + 1})", "part": chat.get("part", 1) + 1, "archived": 0, "updated": time.time(), "from": chat["id"], "goal": goal[:3000], "brain_id": chat.get("brain_id") or chat["id"]}
+        fresh = {**{key: chat.get(key) for key in ("bot_id", "memory", "effort", "thinking", "model", "kind", "channel", "watch", "folder", "group", "shift", "until", "crew")}, "title": re.sub(r" \(part \d+\)$", "", chat["title"] or "Chat") + f" (part {chat.get('part', 1) + 1})", "part": chat.get("part", 1) + 1, "archived": 0, "updated": time.time(), "from": chat["id"], "goal": goal[:3000], "brain_id": chat.get("brain_id") or chat["id"]}
         store.put("chats", fresh)
         store.change("chats", chat["id"], next=fresh["id"])
         store.add_message(chat["id"], {"role": "note", "content": "The context was full. The conversation continues in a new chat with everything saved in the Second Brain.", "link": fresh["id"]})
         store.add_message(fresh["id"], {"role": "note", "content": "Continued from the previous chat with the Second Brain.", "link": chat["id"]})
+        said = f"Original request:\n{goal[:3000]}\n\nHandover notes:\n{handover}"
         old, self.chat_id = self.chat_id, fresh["id"]
-        store.add_message(fresh["id"], {"role": "user", "hidden": True, **({"who": self.bot["id"]} if self.together else {}), "content": f"This continues an earlier chat.\n\nOriginal request:\n{goal[:3000]}\n\nYour handover notes:\n{handover}\n\nContinue exactly where you stopped. Do not repeat finished steps."})
+        store.add_message(fresh["id"], {"role": "user", "hidden": True, **({"who": self.bot["id"], "notes": said} if self.together else {}), "content": f"This continues an earlier chat.\n\nOriginal request:\n{goal[:3000]}\n\nYour handover notes:\n{handover}\n\nContinue exactly where you stopped. Do not repeat finished steps."})
         self.update_task(chat_id=fresh["id"])
         from .tasks import tasks
         tasks.moved(old, fresh["id"], self)
@@ -523,6 +533,17 @@ class Run:
             failed = not self.use(call) or failed
             looked = looked or seeing
 
+    def calls(self, text):
+        team = store.get("teams", self.group) if self.group else None
+        if not team or not team.get("team"):
+            return False
+        from .groups import groups
+        return bool(called(text, groups.members(team), self.bot["id"]))
+
+    def with_asks(self, text):
+        asks, self.asks = self.asks, []
+        return "\n\n".join(filter(None, [text, *asks]))
+
     def go_on(self, result):
         if 0 < self.cut < 4:
             return "You repeated the same text over and over. Stop that and go on in a different way." if result["finish"] == "circling" else "Your answer was cut off, because it was too long. Go on exactly where it stopped."
@@ -530,7 +551,7 @@ class Run:
         if task and task.get("until") and time.time() < task["until"]:
             left = int((task["until"] - time.time()) / 60)
             return f"Your user wants you to keep working on this until {time.strftime('%H:%M', time.localtime(task['until']))}, about {left} more minutes. Check your work, improve it or go on with the next useful part. Use wait if you have to wait for something."
-        if self.checked or self.recent and self.recent[-1][0] in LASTING:
+        if self.checked or self.recent and self.recent[-1][0] in LASTING or self.calls(result["text"]):
             return ""
         if self.kind == "task" and (not self.used_tools or announces(result["text"])):
             self.checked = True
@@ -554,12 +575,14 @@ class Run:
             except HandedOver:
                 from .groups import groups
                 self.flush(True)
-                text, self.live = self.live["text"].strip(), None
+                text, self.live = self.with_asks(self.live["text"].strip()), None
                 groups.hand_over(self, text)
                 return text
             self.steps += 1
             text = result["text"].strip()
             self.cut = self.cut + 1 if result["finish"] in ("length", "circling") else 0
+            if not result["calls"] and not 0 < self.cut < 4:
+                text = result["text"] = self.with_asks(text)
             if text or result["calls"]:
                 row = {"role": "assistant", "content": text, "calls": result["calls"], "think": result["thought"].strip(), "seconds": result["seconds"], "speed": engine.speed, "produced": result["produced"], "energy": result["energy"], "model": (store.get("models", self.model) or {}).get("name", "")}
                 if not result["calls"] and self.files:
@@ -579,8 +602,8 @@ class Run:
                 self.live = None
                 empties += 1
                 if empties > 2:
-                    raise EngineError("The model gave an empty answer several times")
-                self.add({"role": "user", "hidden": True, "content": "Please answer now." if result["thought"] else "Continue."})
+                    raise EngineError("The model kept repeating itself" if result["finish"] == "circling" else "The model gave an empty answer several times")
+                self.add({"role": "user", "hidden": True, "content": (self.go_on(result) or "Continue.") if self.cut else "Please answer now." if result["thought"] else "Continue."})
                 continue
             self.work_off(result["calls"])
             self.progress()

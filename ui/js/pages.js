@@ -1,6 +1,26 @@
-import { appIcon, S, on, api, run, h, fill, icon, button, iconButton, toggle, set, face, toast, dialog, field, ago, memory, bytes, cost, clock, canCall, bot, chatOf, go } from "./core.js";
+import { appIcon, S, on, api, run, h, fill, icon, button, iconButton, toggle, set, face, toast, dialog, field, ago, memory, bytes, cost, clock, canCall, bot, chatOf, groupOf, go } from "./core.js";
 import { brainView } from "./brain.js";
 import { reachable } from "./profile.js";
+
+function sentence(task, name) {
+  if (task.state === "running") return h("p", {}, h("b", {}, name), ` is currently ${task.activity || "working"}`);
+  if (task.state === "waiting") return h("p", {}, h("b", {}, name), ` is ${task.activity || "waiting for you"}`);
+  if (task.state === "completed") return h("p", {}, h("b", {}, name), ` completed ${task.title}`);
+  if (task.state === "failed") return h("p", {}, h("b", {}, name), ` failed: ${task.title}`);
+  return h("p", {}, h("b", {}, name), ` stopped: ${task.title}`);
+}
+
+export function taskRow(task) {
+  const who = bot(task.bot_id), squad = groupOf(chatOf(task.chat_id)?.group), active = task.state === "running" || task.state === "waiting";
+  const failed = task.state === "failed", over = failed && (task.tries > 6 || Date.now() / 1000 - task.updated > 172800), again = failed && S.settings.auto_resume && !over && task.retry_at;
+  return h("div", { class: "item task" }, face(who, 34), h("div", { class: "grow" }, sentence(task, who?.name || "A bot"),
+    h("p", { class: "small" }, active ? `${squad ? `${squad.name}: ` : ""}${task.title}, started ${ago(task.started)}${task.until ? `, works until ${new Date(task.until * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : ""}` : ago(task.finished || task.updated)),
+    task.state === "failed" && h("p", { class: "small bad" }, `Reason: ${task.reason}`), again && h("p", { class: "small faint" }, task.retry_at * 1000 > Date.now() ? `ATLAS tries again in ${Math.max(1, Math.round((task.retry_at - Date.now() / 1000) / 60))} min` : "ATLAS tries again shortly"), over && h("p", { class: "small faint" }, "ATLAS tried it several times and stopped. Press Resume to try again"), task.state === "stopped" && task.reason && task.reason !== "You stopped it" && h("p", { class: "small faint" }, task.reason)),
+    h("span", { class: `tag ${task.state === "completed" ? "good" : task.state === "failed" ? "bad" : active ? "accent" : ""}` }, active && h("span", { class: "dot live" }), { running: "Working", waiting: "Needs your OK", completed: "Completed", failed: "Failed", stopped: "Stopped" }[task.state]),
+    active && button("Stop", { icon: "stop", kind: "tiny", click: () => run("task.stop", { id: task.id }) }),
+    (task.state === "failed" || task.state === "stopped") && button("Resume", { icon: "play", kind: "tiny main", click: () => run("task.resume", { id: task.id }) }),
+    chatOf(task.chat_id) && iconButton("chat", "Open chat", () => go(`/chat/${task.chat_id}`)), !active && iconButton("trash", "Remove from list", () => run("task.remove", { id: task.id })));
+}
 
 export function tasksView(root) {
   const inner = h("div", { class: "inner" });
@@ -11,30 +31,10 @@ export function tasksView(root) {
   switchRenew();
   inner.append(h("div", { class: "head" }, h("div", { class: "grow" }, h("h1", {}, "Tasks"), h("p", {}, "What your bots are doing, and what they have done.")), button("New task", { icon: "plus", kind: "main", click: newTask })), h("div", { class: "list" }, h("div", { class: "item" }, icon("refresh"), h("div", { class: "grow" }, h("b", {}, "Resume failed tasks by itself"), h("p", { class: "small" }, "ATLAS presses Resume for you when a task failed. Tasks that you stopped stay stopped.")), renew)), groups);
 
-  function sentence(task, name) {
-    if (task.state === "running") return h("p", {}, h("b", {}, name), ` is currently ${task.activity || "working"}`);
-    if (task.state === "waiting") return h("p", {}, h("b", {}, name), ` is ${task.activity || "waiting for you"}`);
-    if (task.state === "completed") return h("p", {}, h("b", {}, name), ` completed ${task.title}`);
-    if (task.state === "failed") return h("p", {}, h("b", {}, name), ` failed: ${task.title}`);
-    return h("p", {}, h("b", {}, name), ` stopped: ${task.title}`);
-  }
-
-  function row(task) {
-    const who = bot(task.bot_id), active = task.state === "running" || task.state === "waiting";
-    const failed = task.state === "failed", over = failed && (task.tries > 6 || Date.now() / 1000 - task.updated > 172800), again = failed && S.settings.auto_resume && !over && task.retry_at;
-    return h("div", { class: "item task" }, face(who, 34), h("div", { class: "grow" }, sentence(task, who?.name || "A bot"),
-      h("p", { class: "small" }, active ? `${task.title}, started ${ago(task.started)}${task.until ? `, works until ${new Date(task.until * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : ""}` : ago(task.finished || task.updated)),
-      task.state === "failed" && h("p", { class: "small bad" }, `Reason: ${task.reason}`), again && h("p", { class: "small faint" }, task.retry_at * 1000 > Date.now() ? `ATLAS tries again in ${Math.max(1, Math.round((task.retry_at - Date.now() / 1000) / 60))} min` : "ATLAS tries again shortly"), over && h("p", { class: "small faint" }, "ATLAS tried it several times and stopped. Press Resume to try again"), task.state === "stopped" && task.reason && task.reason !== "You stopped it" && h("p", { class: "small faint" }, task.reason)),
-      h("span", { class: `tag ${task.state === "completed" ? "good" : task.state === "failed" ? "bad" : active ? "accent" : ""}` }, active && h("span", { class: "dot live" }), { running: "Working", waiting: "Needs your OK", completed: "Completed", failed: "Failed", stopped: "Stopped" }[task.state]),
-      active && button("Stop", { icon: "stop", kind: "tiny", click: () => run("task.stop", { id: task.id }) }),
-      (task.state === "failed" || task.state === "stopped") && button("Resume", { icon: "play", kind: "tiny main", click: () => run("task.resume", { id: task.id }) }),
-      chatOf(task.chat_id) && iconButton("chat", "Open chat", () => go(`/chat/${task.chat_id}`)), !active && iconButton("trash", "Remove from list", () => run("task.remove", { id: task.id })));
-  }
-
   function draw() {
     const active = S.tasks.filter(task => task.state === "running" || task.state === "waiting"), failed = S.tasks.filter(task => task.state === "failed"), done = S.tasks.filter(task => task.state === "completed" || task.state === "stopped");
     if (!S.tasks.length) return fill(groups, h("div", { class: "empty" }, icon("tasks"), h("h2", {}, "No tasks yet"), h("p", {}, "Give a bot something to do in a chat, or start a task here. It keeps working in the background, also for hours.")));
-    fill(groups, [["Working now", active], ["Needs attention", failed], ["Finished", done.slice(0, shown)]].map(([name, list]) => list.length > 0 && h("section", {}, h("h3", { class: "group-name" }, name), h("div", { class: "list" }, list.map(row)))), done.length > shown && button("Show more", { kind: "plain", click: () => { shown += 60; draw(); } }));
+    fill(groups, [["Working now", active], ["Needs attention", failed], ["Finished", done.slice(0, shown)]].map(([name, list]) => list.length > 0 && h("section", {}, h("h3", { class: "group-name" }, name), h("div", { class: "list" }, list.map(taskRow)))), done.length > shown && button("Show more", { kind: "plain", click: () => { shown += 60; draw(); } }));
   }
 
   function newTask() {

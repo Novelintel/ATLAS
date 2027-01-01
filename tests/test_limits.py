@@ -8,7 +8,7 @@ from unittest import mock
 import base
 import stand_in
 from atlas import agent, engine as motor, tools
-from atlas.engine import circling, engine
+from atlas.engine import circling, engine, repeated
 from atlas.store import settings, store
 from atlas.tasks import tasks
 
@@ -87,6 +87,26 @@ class LimitTests(base.Base):
         rows, _ = self.talk()
         self.assertEqual(rows[-1]["content"], "Better.")
         self.assertLess(max(len(row["content"]) for row in rows), 5000)
+
+    def test_a_longer_loop_is_found_too(self):
+        part = " ".join(map(str, range(600))) + ". "
+        self.assertEqual(repeated("start " + part * 8), 12000 - len(part))
+        self.assertFalse(repeated("start " + part * 3))
+        self.script({"text": part * 12}, {"text": "Better."})
+        rows, _ = self.talk()
+        self.assertEqual(rows[-1]["content"], "Better.")
+        self.assertLess(max(len(row["content"]) for row in rows), 3 * len(part))
+
+    def test_circling_inside_a_call_is_stopped(self):
+        place = base.PLACE / "loop.txt"
+        self.script({"text": "I write it.", "calls": [("write_file", '{"path": "%s", "content": "%s' % (place, "a line of text\\n" * 1500))]}, {"text": "Better."})
+        rows, asked = self.talk()
+        self.assertEqual(rows[-1]["content"], "Better.")
+        self.assertFalse(place.exists() or [row for row in rows if row["role"] == "tool"])
+        self.assertIn("You repeated the same text", json.dumps(asked[1]["messages"]))
+        self.script(*[{"calls": [("write_file", '{"path": "%s", "content": "%s' % (place, "a line of text\\n" * 1500))]}] * 3)
+        rows, _ = self.talk()
+        self.assertIn("kept repeating itself", rows[-1]["content"])
 
     def test_several_steps_at_once(self):
         first, second = base.PLACE / "one.txt", base.PLACE / "two.txt"

@@ -11,9 +11,10 @@ from ..office.rework import END
 from ..paths import sensitive
 from ..permissions import require
 from . import choice, tool
-from .files import locate, present, reveal, short
+from .files import locate, present, reveal, short, write_file
 
 KINDS = {".docx": "Word", ".xlsx": "Excel", ".pptx": "PowerPoint", ".pdf": "PDF"}
+PLAIN = {".html", ".htm", ".css", ".js", ".ts", ".json", ".md", ".txt", ".py", ".sh", ".svg", ".xml", ".yaml", ".yml", ".toml", ".ini"}
 MAKE = {"docx": ".docx", "word": ".docx", "xlsx": ".xlsx", "excel": ".xlsx", "pptx": ".pptx", "powerpoint": ".pptx", "pdf": ".pdf"}
 INVENTED = re.compile(r"^[ \t]*!\[[^\]\n]*\]\(/?[\w -]+\)[ \t]*\n\s*(?=(?:```|:::|\[)?[ \t]*chart[\]:]?[ \t]*$)", re.M | re.I)
 
@@ -92,6 +93,8 @@ def swap(run, target, build):
 def create_document(run, path, content, title="", look="modern", colour="", landscape=False):
     target = locate(run, path)
     kind = target.suffix.lower()
+    if kind in PLAIN:
+        return write_file(run, path, content)
     if kind not in KINDS:
         raise ValueError("The path must end with .docx, .xlsx, .pptx or .pdf")
     if target.is_dir():

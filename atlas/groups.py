@@ -3,7 +3,7 @@ import shutil
 import threading
 import time
 
-from . import agent, brain
+from . import agent, brain, teamwork
 from .bus import bus
 from .library import fold
 from .permissions import approvals
@@ -14,6 +14,8 @@ JOIN = r"(?:and|und|y|et|e|or|oder|while|then)\b"
 
 
 class Round:
+    team = False
+
     def __init__(self, chat_id, queue, text):
         self.chat_id, self.queue, self.text = chat_id, queue, text
         self.rows, self.runs = [], []
@@ -35,7 +37,7 @@ def follows(text, bot):
     return re.search(rf"[.!?;:]\W+{HELLO}{name}(?!['’]s\b)\W+\w|(?:,|\b{JOIN})\s+{name}\s+(?!{JOIN})\w", text)
 
 
-def addressed(text, members):
+def named(text, members, strict=False):
     text = " ".join("; ".join(line for line in fold(text).splitlines() if line.strip()).split())
     marked = spots(text, members, "@")
     if marked:
@@ -50,7 +52,16 @@ def addressed(text, members):
     if first:
         later = [(match.start(), bot["id"]) for bot in members if bot["id"] not in first and (match := follows(text, bot))]
         return first + [bot for _, bot in sorted(later)]
-    return [bot for _, _, bot in found] or [bot["id"] for bot in members]
+    return [bot for start, end, bot in found if not strict or re.search(r",\s*$", text[:start]) and re.fullmatch(r"\W*", text[end:])]
+
+
+def addressed(text, members):
+    return named(text, members) or [bot["id"] for bot in members]
+
+
+def tasks_of(chat_id):
+    from .tasks import tasks
+    return tasks.running(chat_id)
 
 
 class Groups:
@@ -85,12 +96,15 @@ class Groups:
                 raise ValueError("Two bots in this group have the same name. Rename one first, so that you can call each by its name")
         if "about" in values:
             changes["about"] = str(values["about"]).strip()[:600]
-        if "parallel" in values:
-            changes["parallel"] = bool(values["parallel"])
+        for key in ("parallel", "team"):
+            if key in values:
+                changes[key] = bool(values[key])
+        if "roles" in values:
+            changes["roles"] = {key: " ".join(str(text).split())[:200] for key, text in dict(values["roles"]).items() if str(text).strip() and store.get("bots", key)}
         return changes
 
-    def create(self, name, members, about=""):
-        team = store.put("teams", {"id": new_id(), "about": "", **self.clean({"name": name, "members": members, "about": about})})
+    def create(self, name, members, about="", team=False):
+        team = store.put("teams", {"id": new_id(), "about": "", **self.clean({"name": name, "members": members, "about": about, "team": team})})
         home = brain.of_team(team)
         if settings.get("user_name"):
             home.save("About you", "Our user", f"- Name: {settings.get('user_name')}", quiet=True)
@@ -150,13 +164,15 @@ class Groups:
 
     def say(self, chat, text, files=(), hidden=False, lately=None):
         from .tasks import tasks
-        members = self.members(self.get(chat["group"]))
+        group = self.get(chat["group"])
+        members, crew = self.members(group), bool(group.get("team"))
         if not members:
             raise ValueError("This group has no bots anymore. Add some in its profile")
-        wanted = addressed(text, members)
+        found = [] if crew and teamwork.everybody(text) else named(text, members, crew)
+        wanted = found or ([members[0]["id"]] if crew and not teamwork.everybody(text) else [bot["id"] for bot in members])
         home = brain.of_chat(chat)
         row = agent.user_row(home, text, files, hidden, lately)
-        if len(wanted) < len(members):
+        if found and len(wanted) < len(members):
             row["to"] = wanted
         if text and not hidden:
             home.log(f"Message in the group: {' '.join(text.split())[:200]}")
@@ -166,10 +182,28 @@ class Groups:
                 if turn and run and not run.cancel.is_set():
                     waiting = approvals.pending_for(chat["id"])
                     turn.text = text
+                    if turn.team:
+                        turn.hear(run, row, wanted, text)
+                        self.timed(chat["id"], text, hidden)
+                        bus.emit("queued", chat_id=chat["id"], text=text)
+                        return run, bool(waiting)
                     turn.rows.append(row) if run.bot["id"] not in wanted else run.steer(row)
                     turn.queue += [bot_id for bot_id in wanted if bot_id != run.bot["id"] and bot_id not in turn.queue]
                     bus.emit("queued", chat_id=chat["id"], text=text)
                     return run, bool(waiting)
+                if not turn and not run and crew:
+                    turn = self.rounds[chat["id"]] = teamwork.Team(chat, text or "Look at the attached files")
+                    for task in store.all("tasks", "chat_id=? and state='failed'", (chat["id"],)):
+                        tasks.update(task["id"], state="stopped", by_user=True, reason="You went on in the chat")
+                        tasks.repair(chat["id"])
+                    self.write(chat["id"], [row])
+                    self.timed(chat["id"], text, hidden)
+                    for bot_id in wanted:
+                        turn.add(bot_id, "user")
+                    if teamwork.begun(store.get("chats", chat["id"])):
+                        turn.begin()
+                    turn.advance()
+                    return tasks.running(chat["id"]), False
                 if not turn and not run:
                     turn = self.rounds[chat["id"]] = Round(chat["id"], list(wanted), text)
                     self.write(chat["id"], [row])
@@ -192,6 +226,9 @@ class Groups:
             if turn:
                 turn.chat_id = new
                 self.rounds[new] = turn
+            if turn and turn.team:
+                store.change("chats", old, crew=None, shift=0, until=0)
+                turn.save()
 
     def next(self, turn):
         from .tasks import tasks
@@ -218,10 +255,16 @@ class Groups:
         self.rounds.pop(turn.chat_id, None)
         return None
 
-    def over(self, run, state, late):
+    def over(self, run, state, late, answer=""):
         from .tasks import tasks
         turn = run.round
         with self.lock:
+            if run.cancel.is_set() and state == "completed":
+                state = "stopped"
+                if turn.team and turn.task:
+                    tasks.update(turn.task, state="stopped", activity="", reason="You stopped it", by_user=True, finished=time.time())
+            if turn.team:
+                return turn.ended(run, state, late, answer)
             if state == "stopped" or tasks.closing:
                 turn.queue.clear()
             if late and state != "failed" and run.bot["id"] not in turn.queue:
@@ -232,7 +275,53 @@ class Groups:
                 turn.queue.clear()
             return bool(self.next(turn))
 
+    def shift(self, chat_id, minutes):
+        with self.lock:
+            turn = self.rounds.get(chat_id)
+            busy = bool(turn and turn.team)
+            store.change("chats", chat_id, shift=minutes, until=time.time() + minutes * 60 if minutes > 0 and busy else 0)
+            if busy:
+                turn.idle = turn.rest = 0
+                turn.over = False
+                if minutes:
+                    turn.begin(tasks_of(chat_id))
+
+    def timed(self, chat_id, text, hidden):
+        minutes = 0 if hidden else teamwork.working_time(text)
+        if minutes:
+            self.shift(chat_id, minutes)
+            bus.emit("chats")
+            until = "until you stop it" if minutes < 0 else f"until {time.strftime('%H:%M', time.localtime(time.time() + minutes * 60))}"
+            self.write(chat_id, [{"role": "note", "content": f"The team works {until}. You can change that with the clock button."}])
+
+    def back(self, chat, task, cause, known, earlier):
+        with self.lock:
+            turn = self.rounds[chat["id"]] = teamwork.Team.load(chat)
+            turn.resume(task, cause, known, earlier)
+
+    def reported(self, task, text, state):
+        from .tasks import tasks
+        chat = tasks.newest(task.get("origin"))
+        if not chat or chat.get("kind") != "group" or tasks.closing or state == "failed" and not tasks.given_up(task):
+            return
+        with self.lock:
+            turn, crew = self.rounds.get(chat["id"]), chat.get("crew") or {}
+            if turn and turn.team:
+                turn.reported(task, text, state)
+            elif crew and (store.get("tasks", crew.get("task") or "") or {}).get("state") in ("failed", "running"):
+                teamwork.Team.load(chat).reported(task, text, state)
+            elif not turn and state == "completed" and not tasks.running(chat["id"]):
+                group = store.get("teams", chat["group"]) or {}
+                if group.get("team") and teamwork.called(text, self.members(group), task["bot_id"]):
+                    turn = self.rounds[chat["id"]] = teamwork.Team(chat, task.get("instructions") or task["title"])
+                    turn.begin()
+                    turn.reported(task, text, state)
+                    turn.advance()
+
     def hand_over(self, run, text):
+        if run.round.team:
+            with self.lock:
+                return run.round.hand_over(run, text)
         from . import past
         from .tasks import tasks
         chat = store.get("chats", run.chat_id)
@@ -280,7 +369,9 @@ class Groups:
         found = []
         for row in rows:
             who = row.get("who")
-            if row["role"] == "user" and row.get("to") and run.bot["id"] not in row["to"]:
+            if row.get("notes") and who != run.bot["id"]:
+                row = {"role": "user", "hidden": True, "content": f"[Notes of {names.get(who, 'a former member')} about the earlier part of this chat]\n{row['notes']}"}
+            elif row["role"] == "user" and row.get("to") and run.bot["id"] not in row["to"]:
                 row = {**row, "content": f"[To {' and '.join(names.get(bot_id, 'someone') for bot_id in row['to'])}]\n{row.get('content') or ''}"}
             elif row["role"] == "note" and who and row.get("link"):
                 row = {"role": "user", "hidden": True, "content": f"[ATLAS: {row['content']}]"}
@@ -296,12 +387,18 @@ class Groups:
         team = store.get("teams", run.group)
         if not team:
             return ""
-        others = [bot["name"] + (f" ({bot['bio']})" if bot.get("bio") else "") for bot in self.members(team) if bot["id"] != run.bot["id"]]
-        lines = [f"## Your group\nYou are in the group \"{team['name']}\" with {', '.join(others) or 'nobody else'} and your user." + (f" What the group is for: {team['about']}" if team.get("about") else "")]
-        if run.kind != "task":
+        members, roles = self.members(team), team.get("roles") or {}
+        others = [bot["name"] + (f" ({about})" if (about := roles.get(bot["id"]) or bot.get("bio")) else "") for bot in members if bot["id"] != run.bot["id"]]
+        crew = run.round.team if run.round else run.kind == "task" and team.get("team")
+        lines = [f"## Your group\nYou are in the group \"{team['name']}\" with {', '.join(others) or 'nobody else'} and your user." + (f" What the group is for: {team['about']}" if team.get("about") else "") + (f" Your role in this group: {roles[run.bot['id']]}" if roles.get(run.bot["id"]) else "")]
+        if crew and run.kind != "task":
+            lines.append(teamwork.rules(team, members, run))
+        elif run.kind != "task":
             lines.append(f"You answer one after another in one chat. What others wrote starts with their name in brackets. You are {run.bot['name']}: speak only for yourself, never write for the others and do not put your name in front. Do not repeat what somebody already said or did. Build on it, correct it or add your part. If you have nothing to add, say so in a few words. Your user calls the others by name, you cannot call them.")
         else:
             lines.append("With read_chats you can read what was written in the group." + (" The others may work at the same time. Do only your own part, and look at a shared file again before you change it." if team.get("parallel") else ""))
+            if crew:
+                lines.append("You work as a team. Your report appears in the group. If a colleague has to do something next, write @ and the name in your report with the exact work. Use @ for nothing else. What a colleague asked you to do is meant by your user.")
         lines.append("The group shares one Second Brain. Everyone reads and edits all notes there. Your name is put in front of your notes by itself. Skills and lessons carry no name, because they belong to everyone.")
         return "\n".join(lines)
 

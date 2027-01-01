@@ -132,9 +132,11 @@ function chatMenu(anchor, item, current) {
   ]);
 }
 
+const SHIFTS = [[0, "Until it is done", "The team stops when the work is finished"], [60, "For an hour", "When the work is done, the team looks for the next useful step"], [480, "The whole night, 8 hours", "You get a report at the end"], [-1, "Until I stop them", "The team goes on as long as this computer runs, or until you press Stop"]];
+
 function conversation(root, who, chat) {
   const stops = [], team = !!who.members;
-  const wanted = { memory: true, watch: false, thinking: true, effort: who.effort || "medium", model: "", folder: "" };
+  const wanted = { memory: true, watch: false, thinking: true, effort: who.effort || "medium", model: "", folder: "", shift: 0 };
   const option = key => chat ? (chat[key] ?? wanted[key]) : wanted[key];
   const scroll = h("div", { class: "scroll" });
   const thread = h("div", { class: "thread" });
@@ -159,7 +161,7 @@ function conversation(root, who, chat) {
     h("button", { type: "button", class: "who row", title: `Open the profile of ${who.name}`, onclick: () => go(homeOf(who.id)) }, face(who, 38), h("span", { class: "grow cut" }, h("b", { class: "cut" }, who.name), title)),
     h("span", { class: "grow" }), h("span", { class: "row", ref: node => { header_tools = node; } }));
 
-  const input = h("textarea", { rows: 1, placeholder: team ? "Message all of them, or call one by name" : `Message ${who.name}`, "aria-label": `Message ${who.name}` });
+  const input = h("textarea", { rows: 1, placeholder: team ? who.team ? "Give the team a goal, or call one by name" : "Message all of them, or call one by name" : `Message ${who.name}`, "aria-label": `Message ${who.name}` });
   const files = h("div", { class: "files" });
   const send = h("button", { type: "button", class: "send", title: "Send", "aria-label": "Send" }, icon("send"));
   const micro = iconButton("mic", "Speak instead of typing", dictate);
@@ -192,6 +194,7 @@ function conversation(root, who, chat) {
       h("button", { type: "button", class: "chip", onclick: event => pickModel(event.currentTarget) }, icon("models"), h("span", { class: "cut" }, model?.name || "Choose a model"), icon("down")),
       h("button", { type: "button", class: "chip", onclick: event => menu(event.currentTarget, S.effort.map(item => ({ name: item.name, about: { low: "Fast answers", medium: "Good for most things", high: "Thinks longer and works through more steps", max: "For the hardest tasks", unlimited: "No limit for steps, thinking or time. Only the model and its context count" }[item.id], on: item.id === option("effort"), run: () => change({ effort: item.id }) }))) }, icon("sliders"), h("span", {}, option("effort") === "unlimited" ? "No limit" : `${S.effort.find(item => item.id === option("effort"))?.name || "Medium"} effort`), icon("down")),
       h("button", { type: "button", class: `chip ${option("thinking") ? "on" : ""}`, "aria-pressed": String(!!option("thinking")), onclick: () => change({ thinking: !option("thinking") }) }, icon("spark"), h("span", {}, option("thinking") ? "Thinking on" : "Thinking off"))],
+      team && who.team && h("button", { type: "button", class: `chip ${option("shift") ? "on" : ""}`, title: "How long the team works", onclick: event => menu(event.currentTarget, SHIFTS.map(([value, name, about]) => ({ name, about, on: option("shift") === value, run: () => change({ shift: value }) }))) }, icon("clock"), h("span", {}, option("until") ? `Until ${clock(option("until"))}` : SHIFTS.find(([value]) => value === option("shift"))?.[1] || `For ${option("shift")} minutes`), icon("down")),
       h("button", { type: "button", class: `chip ${option("watch") ? "on" : ""}`, "aria-pressed": String(!!option("watch")), title: option("watch") ? `${who.name} works visibly: folders and files open on your screen and every step can be followed` : `${who.name} takes the quickest way in the background. Switch this on to watch every step on your screen`, onclick: () => change({ watch: !option("watch") }) }, icon("eye"), h("span", {}, option("watch") ? "Showing steps" : "Show steps")),
       h("button", { type: "button", class: `chip ${option("folder") ? "on" : ""}`, title: option("folder") ? `${who.name} works in ${tidy(option("folder"))}` : `Choose a folder for this chat, for example a project. ${who.name} then works in there`, onclick: event => folderMenu(event.currentTarget) }, icon("folder"), h("span", { class: "cut" }, option("folder") ? option("folder").split("/").pop() || "/" : "Folder")),
       !team && h("button", { type: "button", class: "chip", title: `Show ${who.name} a task once, and it remembers the steps`, onclick: () => teachDialog(who.id) }, icon("teach"), h("span", {}, "Teach")),
@@ -343,7 +346,7 @@ function conversation(root, who, chat) {
   function open(own, by) {
     const speaker = !own && team && (bot(by) || (by ? { id: by, name: "A former member" } : turn?.speaker)) || who;
     if (!turn || turn.own !== own || turn.speaker.id !== speaker.id) {
-      const body = h("div", { class: "body" }, !own && team && h("b", { class: "speaker" }, speaker.name));
+      const body = h("div", { class: "body" }, !own && team && h("b", { class: "speaker" }, speaker.name, who.roles?.[speaker.id] && h("small", { class: "faint", title: who.roles[speaker.id] }, who.roles[speaker.id].split(/[:.,;(]/)[0].slice(0, 32))));
       turn = { own, body, speaker, node: h("article", { class: `turn ${own ? "own" : ""}` }, !own && face(speaker, 32), body) };
       thread.append(turn.node);
     }
@@ -523,8 +526,8 @@ function conversation(root, who, chat) {
   }
 
   function welcome() {
-    fill(thread, h("div", { class: "hello" }, face(who, 76), h("h1", {}, who.name), h("p", { class: "soft" }, who.about || who.bio || (team ? `${crewOf(who).map(item => item.name).join(", ")} answer one after another. Start with a name, and only that bot answers.` : "Ask something or give a task. Files, apps and the browser are all within reach.")),
-      h("div", { class: "ideas" }, (team ? ["What can each of you do for me?", `${crewOf(who)[0]?.name || "Susan"}, what did you find?`, "Give me a summary of yesterday's work"] : S.starters.find(item => item.id === who.starter)?.ideas || ["What can you do for me?", "Tidy up my Downloads folder and tell me your plan first", "Research a topic on the web and write a summary file"]).map(text => h("button", { type: "button", onclick: () => { input.value = text; grow(); input.focus(); } }, text)))));
+    fill(thread, h("div", { class: "hello" }, face(who, 76), h("h1", {}, who.name), h("p", { class: "soft" }, who.about || who.bio || (team ? `${crewOf(who).map(item => item.name).join(", ")} ${who.team ? "work as a team. Give them a goal, and the first bot hands out the work." : "answer one after another. Start with a name, and only that bot answers."}` : "Ask something or give a task. Files, apps and the browser are all within reach.")),
+      h("div", { class: "ideas" }, (team ? [who.team ? "@all what can each of you do for me?" : "What can each of you do for me?", `${crewOf(who)[0]?.name || "Susan"}, what did you find?`, "Give me a summary of yesterday's work"] : S.starters.find(item => item.id === who.starter)?.ideas || ["What can you do for me?", "Tidy up my Downloads folder and tell me your plan first", "Research a topic on the web and write a summary file"]).map(text => h("button", { type: "button", onclick: () => { input.value = text; grow(); input.focus(); } }, text)))));
   }
 
   const sight = chat && placeLine(chat.id);
@@ -600,8 +603,8 @@ function conversation(root, who, chat) {
   stops.push(
     on("mic", event => { if (!recording) return; const bars = levels.children; for (let place = 0; place < bars.length - 1; place++) bars[place].style.height = bars[place + 1].style.height; bars[bars.length - 1].style.height = `${8 + Math.min(1, event.level * 1.6) * 92}%`; }),
     on("aloud", event => { event.playing ? playing.add(event.key) : playing.delete(event.key); const node = root.querySelector(`[data-read="${CSS.escape(event.key)}"]`); if (node) { fill(node, icon(event.playing ? "stop" : "speaker")); node.classList.toggle("on", event.playing); } }),
-    on("bots", () => { who = someone(who.id) || who; }), on("groups", () => { who = someone(who.id) || who; tools(); }),
-    on("chats", () => { const next = chat && chatOf(chat.id); if (next) { const watched = chat.watch; chat = next; title.textContent = chat.title; passed(); if (!!watched !== !!chat.watch) tools(); } }),
+    on("bots", () => { who = someone(who.id) || who; }), on("groups", () => { who = someone(who.id) || who; if (team) input.placeholder = who.team ? "Give the team a goal, or call one by name" : "Message all of them, or call one by name"; tools(); }),
+    on("chats", () => { const next = chat && chatOf(chat.id); if (next) { const before = chat; chat = next; title.textContent = chat.title; passed(); if (!!before.watch !== !!chat.watch || before.shift !== chat.shift || before.until !== chat.until) tools(); } }),
     on("run", passed),
     on("models", tools), on("settings", tools),
     () => { if (recording) run("dictation.stop", { use: false }); drafts.set(key, { text: input.value, attached: attached.filter(item => item.done) }); });

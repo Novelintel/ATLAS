@@ -1,10 +1,12 @@
+import re
 import time
 
-from .. import diary, routines, steps
+from .. import diary, routines, steps, teamwork
 from ..briefing import briefing
 from ..bus import bus
 from ..channels import channels
 from ..events import KINDS
+from ..groups import groups
 from ..paths import sensitive
 from ..permissions import require
 from ..store import settings, store
@@ -22,15 +24,49 @@ def ago(moment):
     return "just now"
 
 
-@tool("start_task", "Start a longer job in the background while you keep talking with your user. The result is reported here automatically. Put everything needed into the instructions, also if you should call or message your user at the end.", {
-    "title": "Short title", "instructions": "Complete instructions", "minutes?": number("Only if your user wants you to keep working for a certain time", 1, 2880),
+@tool("start_task", "Start a longer job in the background while you keep talking with your user. Use it with minutes when they want you to keep working for some hours, the whole night or until a certain time. The result is reported here automatically. Put everything needed into the instructions, also if you should call or message your user at the end.", {
+    "title": "Short title", "instructions": "Complete instructions", "minutes?": number("How long to keep working. Only if your user wants you to work for a certain time or until a certain time: then count the minutes from now", 1, 2880),
 }, None, lambda a: f"starting the task {a.get('title', '')}", lambda run: run.kind != "task")
 def start_task(run, title, instructions, minutes=0):
     from ..tasks import tasks
     steps.check(run, "tasks", f"Start the task '{title}'", instructions)
     steps.begin(run, "tasks", f"Start the task '{title}'", instructions)
-    task = tasks.start(run.bot, title, instructions, until=time.time() + int(minutes) * 60 if minutes else 0, origin=run.chat_id, channel=run.channel)
+    team = bool(run.round and run.round.team)
+    with groups.lock:
+        task = tasks.start(run.bot, title, instructions, until=time.time() + int(minutes) * 60 if minutes else 0, origin=run.chat_id, channel=run.channel, part=team)
+        if team:
+            run.round.took(run, task)
     return f"The task is running in the background (id {task['id'][:6]}). You will get the report when it is done. Do not wait for it"
+
+
+@tool("keep_working", "Let the whole team keep working for a certain time, or until your user stops it. Use it only if your user asks for that, for example to work all night, for three hours or until they press Stop.", {
+    "minutes?": number("How long, in minutes. Leave it empty if the team should work until your user stops it", 1, 2880),
+}, None, lambda a: "planning how long the team works", lambda run: bool(run.round and run.round.team))
+def keep_working(run, minutes=0):
+    groups.shift(run.chat_id, int(minutes) or -1)
+    bus.emit("chats")
+    until = f"until {time.strftime('%H:%M', time.localtime(time.time() + int(minutes) * 60))}" if minutes else "until your user stops it"
+    return f"The team keeps working {until}. ATLAS asks you for the next step whenever nobody has work. Begin now: plan the first steps and give them out"
+
+
+def colleagues(run):
+    team = store.get("teams", run.group) if getattr(run, "group", None) else None
+    return groups.members(team) if team and team.get("team") else []
+
+
+@tool("ask_colleague", "Give a colleague of your team work, or ask them something. It does the same as @ and the name in your answer. They start as soon as you have finished your turn, and after that it is your turn again.", {
+    "name": lambda run: f"One of these: {', '.join(bot['name'] for bot in colleagues(run) if bot['id'] != run.bot['id'])}, or all", "message": "Everything they need to know: what to do, where the files are and where to save the result",
+}, None, lambda a: f"giving work to {str(a.get('name') or 'a colleague').lstrip('@')}", lambda run: run.kind != "call" and len(colleagues(run)) > 1)
+def ask_colleague(run, name, message):
+    members, name = colleagues(run), str(name).strip().lstrip("@")
+    found = teamwork.called(f"@{name}", members, run.bot["id"])
+    if not found:
+        raise ValueError(f"There is no colleague called {name}. Your colleagues: {', '.join(bot['name'] for bot in members if bot['id'] != run.bot['id'])}")
+    firsts = "|".join(re.escape(bot["name"].split()[0]) for bot in members)
+    text = re.sub(rf"@(?=(?:{firsts}|all|everyone|everybody|team)\b)", "", re.sub(r"\n\s*\n", "\n", str(message).strip()), flags=re.I)
+    called = "all" if len(found) > 1 else next(bot["name"] for bot in members if bot["id"] == found[0])
+    run.asks.append(f"@{called} {text}")
+    return f"{'They get' if called == 'all' else called + ' gets'} this when your turn is finished. Nobody begins before that, so do not wait for a result and do not look for one now: it will be your turn again. Give out more work if there is some. Otherwise finish now with one short sentence, and do not repeat the message"
 
 
 @tool("manage_task", "See or control your background tasks. Use steer to give a running task a correction such as 'go back one step'.", {"action": choice("What to do", "list", "steer", "stop", "resume"), "id?": "First characters of the task id. Leave empty for the newest", "message?": "Text for steer"}, None, lambda a: {"steer": "redirecting a task", "stop": "stopping a task"}.get(a.get("action"), "checking tasks"))
@@ -58,7 +94,7 @@ def manage_task(run, action, id="", message=""):
     return f"The task '{chosen['title']}' was not running and continues now with your message"
 
 
-@tool("schedule_routine", "Create a routine in your profile that you carry out automatically at certain times or when something happens. For example a new PDF in a folder, a low battery or a connected USB stick are events.", {
+@tool("schedule_routine", "Create a routine in your profile that you carry out automatically at certain times or when something happens. For example a new PDF in a folder, a low battery or a connected USB stick are events. To keep working on one job without a break, such as the whole night, use start_task with minutes instead.", {
     "title": "Short title", "instructions": "What to do each time, complete", "kind": choice("How often. daily is every day of the week. weekly is on the days given in days, also for Monday to Friday. event is whenever something happens", "once", "daily", "weekly", "monthly", "interval", "event"), "time?": "Time like 07:30 for daily, weekly and monthly",
     "days?": {"type": "array", "items": {"type": "string"}, "description": "For weekly: weekdays in English, such as saturday, or monday-friday"}, "day?": number("Day of the month", 1, 31), "minutes?": number("Minutes between runs for interval", 1), "at?": "For once, in the words of your user: friday 18:00, tomorrow 9:00, in 10 minutes, or a date like 2026-01-31 18:00",
     "event?": choice("For kind event: file means a new file arrives in folder, battery means it falls to level, drive means a USB stick is connected, online means the internet is back, start means ATLAS starts", *KINDS), "folder?": "Folder to watch for the event file", "name?": "File names for the event file, such as *.pdf. Empty for every file", "level?": number("Percent for the event battery", 5, 95),
@@ -79,11 +115,19 @@ def schedule_routine(run, title, instructions, kind, time="", days=None, day=1, 
     return f"The routine is saved in your profile: {item['text']}{', also on Saturday and Sunday' if plan['kind'] == 'daily' else ''}"
 
 
+def ran(item):
+    last = item.get("last_run")
+    if not last:
+        return "has not run yet"
+    state = (store.get("tasks", item.get("last_task") or "") or {}).get("state", "")
+    return f"last run {time.strftime('%A, %d %B %Y at %H:%M', time.localtime(last))}{f' ({state})' if state else ''}"
+
+
 @tool("manage_routines", "List, delete, pause or start your routines.", {"action": choice("What to do", "list", "delete", "pause", "start"), "title?": "Title of the routine"}, "routines", lambda a: "looking at routines")
 def manage_routines(run, action, title=""):
     mine = store.all("routines", "bot_id=?", (run.bot["id"],))
     if action == "list":
-        return "\n".join(f"{item['title']}: {item['text']}{'' if item['enabled'] else ' (paused)'}" for item in mine) or "No routines yet"
+        return "\n".join(f"{item['title']}: {item['text']}{'' if item['enabled'] else ' (paused)'}, {ran(item)}" for item in mine) or "No routines yet"
     chosen = next((item for item in mine if item["title"].lower() == title.lower()), None) or next((item for item in mine if title and title.lower() in item["title"].lower()), None)
     if not chosen:
         raise ValueError("No routine with this title")
@@ -230,5 +274,7 @@ def hang_up(run):
 
 @tool("wait", "Wait for some time, for example until a download is finished.", {"seconds": number("Seconds", 1, 3600)}, None, lambda a: f"waiting {a.get('seconds', '')} seconds")
 def wait(run, seconds):
+    if run.asks or run.calls(run.last_text):
+        raise ValueError("Your colleagues cannot begin while you wait. They start when your turn is finished, and then it is your turn again. So finish now with one short sentence")
     run.cancel.wait(min(3600, int(seconds)))
     return "Waited"

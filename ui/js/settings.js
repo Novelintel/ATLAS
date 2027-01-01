@@ -141,7 +141,7 @@ export function settingsView(root, part = "you") {
       const show = () => fill(always, reachable());
       show();
       stops.push(on("settings", show));
-      fill(body, title("Notifications and start"), always, list(flag("notify", "Notifications", "A message when a bot is done or needs you while ATLAS is minimised."), flag("notify_sound", "Sound"), flag("autostart", "Start after login", "ATLAS starts in the background so that routines and messages work."), flag("keep_running", "Keep running when the window is closed", "Open ATLAS again from the app menu.")));
+      fill(body, title("Notifications and start"), always, list(flag("notify", "Notifications", "A message when a bot is done or needs you while ATLAS is minimised."), flag("notify_sound", "Sound"), flag("autostart", "Start after login", "ATLAS starts in the background so that routines and messages work."), flag("start_today", "Begin with Today", "When ATLAS opens, it shows the Today page instead of your last chat."), flag("stay_awake", "Stay awake while bots work", "The computer does not go to sleep by itself as long as a bot is working. On battery it still does."), flag("keep_running", "Keep running when the window is closed", "Open ATLAS again from the app menu.")));
     },
     updates() {
       const box = h("div", { class: "stack", style: "gap:22px" });

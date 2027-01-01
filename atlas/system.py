@@ -112,9 +112,9 @@ def notify(title, text, chat_id=""):
 
 def watch():
     def finished(event):
-        if active:
-            return
         task = event["task"]
+        if active or task.get("part"):
+            return
         verb = "is done" if event["type"] == "finished" else "needs you: a task failed"
         notify(f"{event['bot']['name']} {verb}", f"{task['title']}. {event.get('text') or ''}", task["chat_id"])
 

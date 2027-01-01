@@ -280,6 +280,8 @@ settings = JsonFile("settings.json", {
     "notify": True,
     "notify_sound": True,
     "autostart": False,
+    "stay_awake": True,
+    "start_today": False,
     "keep_running": False,
     "payments": False,
     "auto_resume": True,

@@ -4,6 +4,7 @@ import { lessonCard } from "./teach.js";
 import { chatView, approvalCard } from "./chat.js";
 import { profileView } from "./profile.js";
 import { groupView } from "./groups.js";
+import { todayView } from "./today.js";
 import { tasksView, sharedView, inboxView, hardwareView } from "./pages.js";
 import { modelsView, setupView } from "./models.js";
 import { settingsView } from "./settings.js";
@@ -12,7 +13,7 @@ import { labView } from "./lab.js";
 import { supportView } from "./support.js";
 import { greet } from "./welcome.js";
 
-const NAV = [["chat", "Chat", "chat"], ["tasks", "Tasks", "tasks"], ["brain", "Second Brain", "brain"], ["inbox", "Inbox", "inbox"], ["models", "Models", "models"], ["hardware", "Hardware", "hardware"], ["lab", "Lab", "lab"]];
+const NAV = [["today", "Today", "today"], ["chat", "Chat", "chat"], ["tasks", "Tasks", "tasks"], ["brain", "Second Brain", "brain"], ["inbox", "Inbox", "inbox"], ["models", "Models", "models"], ["hardware", "Hardware", "hardware"], ["lab", "Lab", "lab"]];
 const main = document.getElementById("main"), side = document.getElementById("side");
 let leave = null, place = "";
 
@@ -35,7 +36,7 @@ async function restart() {
 }
 
 function show() {
-  place = decodeURIComponent(location.hash.slice(1)) || "/chat";
+  place = decodeURIComponent(location.hash.slice(1)) || (S.settings.start_today ? "/today" : "/chat");
   if (!S.settings.setup_done && place !== "/setup") return go("/setup");
   if (place.startsWith("/lab") && !S.settings.lab) return go("/settings/more");
   const [, kind, one, two, three] = place.split("/");
@@ -44,7 +45,7 @@ function show() {
   fill(main);
   main.className = `at-${kind}`;
   side.hidden = kind === "setup";
-  const views = { chat: () => chatView(main, "chat", one), new: () => chatView(main, "new", one), bot: () => profileView(main, one, two, three), group: () => groupView(main, one, two, three), tasks: () => tasksView(main), brain: () => sharedView(main), inbox: () => inboxView(main), models: () => modelsView(main), hardware: () => hardwareView(main), settings: () => settingsView(main, one), setup: () => setupView(main), lab: () => labView(main, one), support: () => supportView(main) };
+  const views = { today: () => todayView(main), chat: () => chatView(main, "chat", one), new: () => chatView(main, "new", one), bot: () => profileView(main, one, two, three), group: () => groupView(main, one, two, three), tasks: () => tasksView(main), brain: () => sharedView(main), inbox: () => inboxView(main), models: () => modelsView(main), hardware: () => hardwareView(main), settings: () => settingsView(main, one), setup: () => setupView(main), lab: () => labView(main, one), support: () => supportView(main) };
   try { leave = (views[kind] || views.chat)(); } catch (error) { console.error(error); fill(main, h("div", { class: "empty grow" }, icon("warn"), `This page could not be shown: ${error.message}`)); leave = null; }
   navigation();
   corner();
@@ -53,7 +54,7 @@ function show() {
 const cards = new Map();
 function corner() {
   const open = place.startsWith("/chat/") ? place.split("/")[2] : "";
-  const wanted = S.approvals.filter(item => item.chat_id !== open);
+  const wanted = place === "/today" ? [] : S.approvals.filter(item => item.chat_id !== open);
   for (const [id, node] of cards) if (!wanted.some(item => item.id === id)) { node.remove(); cards.delete(id); }
   for (const item of wanted) if (!cards.has(item.id)) { const node = h("div", { class: "corner" }, approvalCard(item, true)); cards.set(item.id, node); document.getElementById("toasts").prepend(node); }
 }
@@ -103,7 +104,7 @@ function receive(event) {
   if (type === "approval_closed") { S.approvals = S.approvals.filter(item => item.id !== event.id); corner(); navigation(); return fire("approvals"); }
   if (type === "toast") toast(event.text, event.kind);
   if (type === "goto") chatOf(event.chat_id) ? go(`/chat/${event.chat_id}`) : api("chats").then(found => { S.chats = found; go(`/chat/${event.chat_id}`); }).catch(() => {});
-  if (type === "finished" && !place.endsWith(event.task.chat_id) && event.task.background) toast(`${event.bot.name} completed ${event.task.title}`, "", { name: "Open", run: () => go(`/chat/${event.task.chat_id}`) });
+  if (type === "finished" && !place.endsWith(event.task.chat_id) && event.task.background && !event.task.part) toast(`${event.bot.name} completed ${event.task.title}`, "", { name: "Open", run: () => go(`/chat/${event.task.chat_id}`) });
   if (type === "closing") dialog("Bots are still working", h("p", { class: "soft" }, "If you quit now, their progress is saved and you can press Resume in the Tasks panel later. Or let them go on in the background."), [{ name: "Quit", kind: "danger", run: () => { api("window.close", { keep: false }).catch(() => {}); } }, { name: "Keep working", kind: "main", run: () => run("window.close", { keep: true }) }]);
   fire(type, event);
 }

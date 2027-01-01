@@ -181,6 +181,12 @@ class ValueTests(Base):
         self.assertEqual(mine()[0]["enabled"], 1)
         use("manage_routines", action="Pause", title="news")
         self.assertEqual(mine()[0]["enabled"], 0)
+        self.assertRegex(use("manage_routines", action="list"), "has not run yet$")
+        task = store.put("tasks", {"bot_id": self.bot["id"], "state": "done", "title": "News"})
+        store.change("routines", mine()[0]["id"], last_run=datetime(2026, 12, 31, 23, 30).timestamp(), last_task=task["id"])
+        self.assertRegex(use("manage_routines", action="list"), r"last run Thursday, 31 December 2026 at 23:30 \(done\)$")
+        store.delete("tasks", "id=?", (task["id"],))
+        self.assertRegex(use("manage_routines", action="list"), "at 23:30$")
         self.assertRaises(ValueError, use, "update_profile", field="colour", text="x")
         self.assertNotIn("colour", store.get("bots", self.bot["id"])["persona"])
         given = {}

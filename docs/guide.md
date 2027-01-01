@@ -26,7 +26,7 @@ The answer is written by your own model. A page of the guide has the button **Ta
 - **Rename, archive or delete a chat:** the menu of the chat in the list of chats
 - **Below the message field:** model, effort, Thinking, Show steps, Folder and Teach
 - **Call the bot:** the phone at the top of a chat
-- **Sidebar:** Chat, Tasks, Second Brain, Inbox, Models, Hardware, Support, Settings
+- **Sidebar:** Today, Chat, Tasks, Second Brain, Inbox, Models, Hardware, Support, Settings
 - **Settings, You:** your name and picture
 - **Settings, Appearance:** light or dark, colours, text size, animations, welcome screen
 - **Settings, Models:** when the model is unloaded, largest context, temperature, models for other programs
@@ -34,14 +34,23 @@ The answer is written by your own model. A page of the guide has the button **Ta
 - **Settings, Voice:** microphone, speakers, speech recognition, voice packs
 - **Settings, Quick access:** quick bar and wake word
 - **Settings, Safety:** Payments, See and control the desktop, live view, what Support may read, your open browser, the browser for bots, resuming failed tasks, how long changes can be undone
-- **Settings, Notifications and start:** notifications, start after login, keep running without the window
+- **Settings, Notifications and start:** notifications, start after login, begin with Today, stay awake while bots work, keep running without the window
 - **Settings, Internet:** what works offline, search page
 - **Settings, Optional features:** Lab, call microphone for other apps, pick up calls in an app, answer messages in an app
 - **Settings, Skills and plugins; Usage; Updates; Problems; About** (import a bot, folder with your data)
 
 ## What is new
 
-**1.12.0, this version**
+**1.13.0, this version**
+
+- **Today:** your day on one page, with everything that is planned, running, done or waiting for your OK. It is the first entry in the sidebar
+- **Groups can work as a team:** the bots call each other with @ and the name, give each other work and check it, without you in between. Give each bot a role, and choose how long they work, also until you press Stop. Switch it on under Members in the profile of the group
+- **Stay awake:** the computer does not go to sleep by itself while a bot is working. You can switch it off in Settings, Notifications and start
+- **Less lost work:** ATLAS notices sooner when a model repeats itself while it writes a file, and a web page or text that a bot makes with the document tool is simply saved
+- When the chat of a group gets too long and goes on in a new part, every bot of the group knows what happened before
+- Bots can see when a routine last ran, so they no longer guess
+
+**1.12.0**
 
 - **Welcome screen:** ATLAS greets you with your name when you open it, in your own colours. It does not come when the window only returns from the background. A click or any key skips it. You can switch it off in Settings, Appearance
 - **No more waiting behind tasks:** a chat, a message or a call gets its answer while two tasks work in the background with the same model. Pictures and videos no longer wait for a gap between tasks
@@ -98,6 +107,22 @@ The answer is written by your own model. A page of the guide has the button **Ta
 - 1.2: calls on Discord and in web messengers such as WhatsApp and Telegram
 - 1.1: quick bar, wake word, undo, teach by showing, MCP servers and eight ready-made bots
 
+## Today
+
+The first page in the sidebar shows your day on one screen:
+
+- **The field at the top** starts a new chat. Click the picture on the left to choose who gets it, and the microphone to speak instead of typing
+- **Daily briefing** starts the briefing, or brings you to the place where you switch it on. **Plan my day** and **Wrap up the day** send a ready-made message
+- **Needs you:** open questions, which you can decide right there, and what failed since yesterday
+- **Working now:** everybody who is busy, with Stop
+- **Done today:** what was finished. Click a line to open its chat
+- **Planned for today:** your routines with their time. What is over has a check mark
+- **At the top right:** how busy the processor, the memory and the graphics card are. Click it for more
+
+**Appointments:** connect Google Calendar in the profile of a bot under **Apps**, and the appointments of your main calendar appear in the plan too. ATLAS reads them directly from Google while the page is open, and does not save them. A click opens the appointment in your browser.
+
+ATLAS opens with your last chat. If you like to see Today first, switch on **Begin with Today** under Settings, Notifications and start.
+
 ## Bots
 
 Press **+** next to Bots to create one. Click its picture or name in the chat to open the profile with persona, Second Brain, apps, accounts, messaging, routines and permissions.
@@ -111,6 +136,8 @@ A group is one chat with several bots. Press **+** next to Bots, choose **Create
 - **Call one by its name,** for example "Susan, what did you find?", and only that bot answers. Without a name everybody answers, one after another, in the order under Members. Each one reads what the others said before, also in earlier messages
 - **They work one at a time,** so your computer never runs two models at once. With different models each change takes some seconds, because the next model has to be loaded
 - **Work at the same time** under Members lets several bots of the group work at once. As soon as a bot needs its tools, for example for a file, a program or the web, its part moves to the background as a task of its own. The next bot starts right away, you can go on writing, and each result appears in the group. Open next to the message shows a bot at work, and there you can stop it. Simple questions are still answered one after another. It is off at the start, because it needs more power: the graphics card and the processor are busier, and other programs can get slower. Bots with different models still take turns
+- **Work as a team** under Members lets the bots talk to each other and give each other work, see Work as a team below
+- **Roles:** write next to each bot under Members what it does in this group, for example "plans and hands out the work" or "writes the texts". Every bot of the group knows the roles
 - **Nothing is taken away from a bot.** It keeps its own model, voice, permissions, apps, accounts, messaging and routines, and its own chats. You set them in its profile as before. A routine that you plan in a group reports in the group
 - **The group has a Second Brain of its own.** Every bot of the group can read and change all notes in it. The title of a note starts with the name of the bot that wrote it, for example "Susan: Sources". Skills, tips and what they know about you have no name, because everybody writes there. The notes a bot has outside of the group stay with that bot
 - The shared Second Brain in the sidebar is something else. Groups can read it too and add general tips, but nothing private
@@ -122,6 +149,29 @@ A group is one chat with several bots. Press **+** next to Bots, choose **Create
 - **Remove a bot from the group:** the **x** next to it. The bot itself stays
 - **Order of the answers:** the arrow next to a bot lets it answer earlier
 - **Delete a group:** the menu with the three dots at the top. Its chats and its Second Brain are gone, but the bots stay
+
+### Work as a team
+
+With this option a group works like a small company. Switch on **Work as a team** under Members in the profile of the group, or when you create the group. It is off at the start.
+
+- **The first bot leads.** A message without a name goes to it. It makes a plan, hands out the work, checks what comes back and tells you when everything is done. Use the arrow under Members to put another bot first
+- **Bots call each other with @ and the name,** for example "@Tom write the text". @all reaches everybody. When the called bots are done, it is the turn of the one who called them again
+- **You can join in at any time.** Call a bot by its name, write to the lead without a name, or write @all. Your message is read after the current step
+- **How long they work** is the button with the clock below the message field:
+  - **Until it is done:** they stop when the work is finished
+  - **For an hour** or **The whole night, 8 hours:** when the work is done, they look for the next useful step. At the end you get a report
+  - **Until I stop them:** they go on as long as the computer runs and ATLAS is open. If there is nothing to do, they take longer and longer breaks, up to 30 minutes, so that they do not waste power
+- You can also just write it: "Work on my website until 7 in the morning" or "Keep improving it until I stop you". ATLAS sets the clock then and shows that in the chat. If you do not see that line, use the button
+- **Stop** ends the work of the whole team, also the work in the background. In Tasks the team is one entry, and **Resume** there lets them go on where they stopped
+- **After a problem,** such as a crash, the team goes on by itself, if Resume failed tasks by itself is on
+- If the bots only talk for a while and nobody does anything, ATLAS brings it to an end
+- Together with **Work at the same time** the called bots work at once. This needs more power
+
+Good to know:
+
+- **Permissions:** each bot keeps its own. A bot that has to ask you waits until you answer, so for a long night allow what the team really needs, and nothing more. A bot with many permissions can do things for one with few, if that one asks for it
+- **One clear goal** works best, with the place where the results should go. Small models lose the thread sooner. Give every bot one clear role, and 2 to 4 bots are better than many
+- A long night uses power the whole time. The computer stays awake while they work, but not on battery
 
 **In messengers** such as Discord or Telegram you write with a single bot, not with the whole group. There the bot can still read the notes and chats of its groups.
 
@@ -712,7 +762,7 @@ For calls, connect Discord and press **Calls** next to it. Enter a voice channel
 
 - **Say the goal and the result you want,** for example "Compare these three offers and make a table as a PDF". One clear job at a time works best with small models
 - **Use the largest model that still runs fast.** Models shows the expected speed before you download. Large models of the MoE kind run well even if they are larger than your graphics memory
-- **Choose the effort below the message field.** Low answers quickly, High and Max are for difficult tasks. **No limit** leaves out every limit for steps, thinking and time, so only the model and its context count. It can take long, and Stop always works. The profile of a bot sets the effort for its new chats. For simple questions switch Thinking off
+- **Choose the effort below the message field.** Low answers quickly, High and Max are for difficult tasks. **No limit** leaves out every limit for steps, thinking and time, so only the model and its context count. It can take long, and Stop always works. It does not make a bot go on when the bot thinks that it is done. If it should work for hours or a whole night, say how long, for example "Work on this until 7 in the morning", or start it under Tasks and choose **How long**. The profile of a bot sets the effort for its new chats. For simple questions switch Thinking off
 - **Make several bots** for different things, such as school, work and home. Each one has its own memory, voice and permissions
 - **Put them into a group** if they should work on the same thing, for example one that finds sources and one that writes
 - **Start the day with a daily briefing** of what was done and what is planned

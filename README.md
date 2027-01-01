@@ -21,12 +21,15 @@ No account. No subscription. No ATLAS server. Once a model is downloaded, it wor
 - **Work:** write documents, sort files, browse the web, code and use the programs on your desktop, also in the background or on a schedule
 - **Talk:** chat, call it by voice, or write to it from your phone through messengers such as Telegram and Discord
 - **Remember:** every bot has a Second Brain, made of notes that you can read and change
-- **Team up:** put several bots into a group, each with its own job
+- **Keep the overview:** the page Today shows what is planned, who is working and what needs your OK
+- **Team up:** put several bots into a group, give each one a role, and let them plan, share the work and check each other, also all night
 - **Learn:** show it a task once, or give it a skill
 - **Create:** pictures and short videos, with models made for that
 - **Grow:** connect your apps, add MCP servers, or write a plugin
 
 You choose the model, and you decide what each bot may do. The rest is yours to discover. If you get stuck, ask **Support** inside the app or look into [the guide](docs/guide.md).
+
+![The page Today with a question from a bot, running work and the plan of the day](docs/atlas-today.png)
 
 <p align="center">
 <img src="docs/atlas-document.png" width="49%" alt="A PDF with a table and a chart, made by a bot">

@@ -5,7 +5,7 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
-from . import VERSION, agent, bots, brain, catalog, connectors, found, hub, jobs, log as journal, mcp, network, paths, permissions, plugins, power, quick, routines, runtime, shortcut, skills, sound, starters, steps, studio, system, teach, undo, updates, voice as speech
+from . import VERSION, agenda, agent, bots, brain, catalog, connectors, found, hub, jobs, log as journal, mcp, network, paths, permissions, plugins, power, quick, routines, runtime, shortcut, skills, sound, starters, steps, studio, system, teach, undo, updates, voice as speech
 from .briefing import briefing
 from .bus import bus
 from .app_calls import pickup
@@ -27,7 +27,7 @@ from .wake import install as install_wake, ready as wake_ready, wake
 
 ACTIONS = {}
 OPEN_SETTINGS = {
-    "theme", "accent", "density", "text_size", "motion", "welcome", "user_name", "user_bio", "notify", "notify_sound", "keep_running", "payments", "auto_resume", "idle_unload", "context_limit", "temperature", "brain_view", "brain_side", "brain_colours", "call_wait",
+    "theme", "accent", "density", "text_size", "motion", "welcome", "user_name", "user_bio", "notify", "notify_sound", "keep_running", "stay_awake", "start_today", "payments", "auto_resume", "idle_unload", "context_limit", "temperature", "brain_view", "brain_side", "brain_colours", "call_wait",
     "speech_model", "voice", "voice_speed", "echo_cancel", "smooth_mouse", "human_typing", "live_view", "improve", "power_price", "share", "show_browsing", "sidebar", "setup_done", "default_model", "image_model", "video_model", "microphone", "speaker", "hf_token", "last_bot", "last_chat", "browser", "lab", "call_bridge", "wake", "wake_level", "quick_bot",
 }
 
@@ -79,7 +79,7 @@ def state():
 
 
 def chat_list():
-    return store.all("chats", order="updated desc", limit=600)
+    return [{key: value for key, value in chat.items() if key != "crew"} for chat in store.all("chats", order="updated desc", limit=600)]
 
 
 def task_list():
@@ -92,15 +92,19 @@ def work_folder(folder):
     return str(folder or "")
 
 
+def shift_of(value):
+    return max(-1, min(2880, int(value or 0)))
+
+
 @action("chat.new")
-def chat_new(bot_id, memory=True, model="", effort="", thinking=True, watch=False, folder=""):
+def chat_new(bot_id, memory=True, model="", effort="", thinking=True, watch=False, folder="", shift=0):
     extra = {"memory": bool(memory), "thinking": bool(thinking), "watch": bool(watch), "folder": work_folder(folder)}
     if model:
         extra["model"] = model
     if effort in EFFORT:
         extra["effort"] = effort
     if store.get("teams", bot_id):
-        return groups.new_chat(groups.get(bot_id), **{key: extra[key] for key in ("memory", "watch", "folder")})
+        return groups.new_chat(groups.get(bot_id), shift=shift_of(shift), **{key: extra[key] for key in ("memory", "watch", "folder")})
     return tasks.new_chat(bots.get(bot_id), **extra)
 
 
@@ -130,7 +134,7 @@ def chat_stop(chat_id):
 
 @action("chat.update")
 def chat_update(chat_id, **changes):
-    allowed = {key: value for key, value in changes.items() if key in ("title", "archived", "memory", "effort", "thinking", "model", "watch", "folder")}
+    allowed = {key: value for key, value in changes.items() if key in ("title", "archived", "memory", "effort", "thinking", "model", "watch", "folder", "shift")}
     if "folder" in allowed:
         allowed["folder"] = work_folder(allowed["folder"])
     if "title" in allowed:
@@ -140,6 +144,9 @@ def chat_update(chat_id, **changes):
         allowed["archived"] = 1 if allowed["archived"] else 0
     if (store.get("chats", chat_id) or {}).get("kind") == "group":
         allowed = {key: value for key, value in allowed.items() if key not in ("model", "effort", "thinking")}
+        if "shift" in allowed:
+            groups.shift(chat_id, shift_of(allowed.pop("shift")))
+    allowed.pop("shift", None)
     chat = store.change("chats", chat_id, **allowed)
     run = tasks.running(chat_id)
     if run and "folder" in allowed:
@@ -387,13 +394,13 @@ def groups_view():
 
 
 @action("group.create")
-def group_create(name, members, about=""):
-    return groups.create(name, members, about)
+def group_create(name, members, about="", team=False):
+    return groups.create(name, members, about, team)
 
 
 @action("group.update")
 def group_update(group_id, **changes):
-    return groups.update(group_id, {key: value for key, value in changes.items() if key in ("name", "members", "about", "parallel")})
+    return groups.update(group_id, {key: value for key, value in changes.items() if key in ("name", "members", "about", "parallel", "team", "roles")})
 
 
 @action("group.delete")
@@ -719,6 +726,11 @@ def job_again(key):
 @action("job.remove")
 def job_remove(key):
     jobs.jobs.remove(key)
+
+
+@action("today")
+def today():
+    return agenda.today()
 
 
 @action("hardware")

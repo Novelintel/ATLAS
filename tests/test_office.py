@@ -310,6 +310,14 @@ class PaperTests(OfficeBase):
         self.assertIn("2420 (=Budget!B4*2)", documents.extract(path))
         self.sound(path)
 
+    def test_plain_files_are_simply_saved(self):
+        for name, text in (("style.css", "a { color: red }"), ("page.html", "<h1>Bees</h1>"), ("notes.md", "# Bees")):
+            row = self.use("create_document", {"path": str(self.place / name), "content": text})
+            self.assertTrue(row["ok"], row["content"])
+            self.assertEqual((self.place / name).read_text(), text)
+        row = self.use("create_document", {"path": str(self.place / "x.csv"), "content": "| A |"})
+        self.assertIn("must end with", row["content"])
+
     def test_excel_errors_are_told(self):
         _, said = self.make("wrong.xlsx", "| A | B |\n|---|---|\n| 0 | =5/A2 |")
         self.assertIn("B2 =5/A2 gives #DIV/0!", said)

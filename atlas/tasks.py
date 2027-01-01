@@ -23,10 +23,10 @@ class Tasks:
         self.closing = False
         self.grants = {}
 
-    def create(self, bot, chat_id, title, instructions, background=True, until=0, origin=None, routine=None):
+    def create(self, bot, chat_id, title, instructions, background=True, until=0, origin=None, routine=None, part=False):
         task = store.put("tasks", {
             "bot_id": bot["id"], "chat_id": chat_id, "state": "running", "updated": time.time(), "title": " ".join(title.split())[:90], "instructions": instructions, "activity": "starting",
-            "started": time.time(), "finished": 0, "reason": "", "background": background, "until": until, "origin": origin, "routine": routine, "tries": 0, "steps": 0, "by_user": False,
+            "started": time.time(), "finished": 0, "reason": "", "background": background, "until": until, "origin": origin, "routine": routine, "tries": 0, "steps": 0, "by_user": False, **({"part": True} if part else {}),
         })
         bus.emit("task", task=task)
         return task
@@ -116,9 +116,9 @@ class Tasks:
             return None
         return brain.lately(home)
 
-    def launch(self, chat, bot, row=None, kind="chat", task=None, speak=None, on_done=None, earlier=(), turn=None, aloud=False):
+    def launch(self, chat, bot, row=None, kind="chat", task=None, speak=None, on_done=None, earlier=(), turn=None, aloud=False, hold=False):
         run = agent.Run(chat, bot, kind, task, speak)
-        run.round, run.aloud = turn, aloud
+        run.round, run.aloud, run.hold = turn, aloud, hold
         run.earlier = list(earlier)
         run.granted = self.grants.setdefault(chat["id"], set())
         with self.lock:
@@ -135,7 +135,7 @@ class Tasks:
         run.show("thinking", "")
         try:
             groups.wait(run)
-            answer = run.work()
+            answer = run.round.stay(run) if run.hold else run.work()
         except Stopped as stop:
             state = "stopped"
             reason = {"closed": "ATLAS was closed", "interrupted": "You interrupted"}.get(str(stop), "You stopped it")
@@ -167,9 +167,9 @@ class Tasks:
             from .briefing import briefing
             briefing.read(run, answer)
         if run.round:
-            if groups.over(run, state, late):
+            if groups.over(run, state, late, answer):
                 return
-            late = []
+            late, answer = [], run.round.last if run.round.team else answer
         if late and state != "failed" and not self.closing:
             chat = store.get("chats", run.chat_id)
             for row in late[:-1]:
@@ -203,11 +203,14 @@ class Tasks:
                 row = store.add_message(place, {"role": "changes", "content": "", "turn": run.turn, "count": len(found), **({"who": run.bot["id"]} if run.group else {})})
                 bus.emit("message", chat_id=place, message=row)
 
-    def settle(self, run, state, reason, answer):
+    def given_up(self, task):
+        return not settings.get("auto_resume") or task.get("tries", 0) > len(BACKOFF)
+
+    def settle(self, run, state, reason, answer, last=False):
         task = store.get("tasks", run.task_id) if run.task_id else None
         if state == "failed":
             run.add({"role": "error", "content": reason})
-        if not task:
+        if not task or state == "completed" and run.round and run.round.team and not last:
             return
         tries = task.get("tries", 0)
         if run.used_tools > 2:
@@ -236,11 +239,21 @@ class Tasks:
             row = store.add_message(origin, {"role": "assistant", "content": text, "about": task["title"], "task_id": task["id"], "files": run.files[-12:], **({"who": run.bot["id"]} if run.group else {})})
             bus.emit("message", chat_id=origin, message=row)
             bus.emit("report", chat_id=origin, task=task, text=text, state=state)
+        if origin and run.group and run.kind == "task":
+            groups.reported(task, answer, state)
 
-    def start(self, bot, title, instructions, until=0, origin=None, routine=None, channel=None, files=(), about=""):
+    def start(self, bot, title, instructions, until=0, origin=None, routine=None, channel=None, files=(), about="", again=None, part=False):
         source = store.get("chats", origin) if origin else None
-        chat = self.new_chat(bot, title[:60], "task", titled=True, memory=source.get("memory", True) if source else True, watch=bool(source and source.get("watch")), folder=source.get("folder", "") if source else "", brain_id=(source.get("brain_id") or source["id"]) if source else None, model=source.get("model") if source else None, channel=channel, **({"group": source["group"]} if source and source.get("group") else {}))
-        task = self.create(bot, chat["id"], title, instructions, True, until, origin, routine)
+        before = store.get("tasks", again) if again else None
+        chat = self.newest(before["chat_id"]) if before and before["state"] not in ("running", "waiting") else None
+        if chat and self.running(chat["id"]):
+            chat = None
+        old = bool(chat)
+        chat = chat or self.new_chat(bot, title[:60], "task", titled=True, memory=source.get("memory", True) if source else True, watch=bool(source and source.get("watch")), folder=source.get("folder", "") if source else "", brain_id=(source.get("brain_id") or source["id"]) if source else None, model=source.get("model") if source else None, channel=channel, **({"group": source["group"]} if source and source.get("group") else {}))
+        if old:
+            task = self.update(again, state="running", title=" ".join(title.split())[:90], instructions=instructions, activity="starting", started=time.time(), finished=0, reason="", tries=0, by_user=False, origin=origin)
+        else:
+            task = self.create(bot, chat["id"], title, instructions, True, until, origin, routine, part)
         extra = f"\n\nWork on this until {time.strftime('%A %H:%M', time.localtime(until))}." if until else ""
         row = agent.user_row(brain.of_chat(chat, bot["id"]), instructions + extra, files, lately="", who=bot["id"])
         if about:
@@ -250,7 +263,10 @@ class Tasks:
 
     def stop(self, chat_id=None, task_id=None, reason="stopped"):
         task = store.get("tasks", task_id) if task_id else None
-        run = self.runs.get(chat_id or (task or {}).get("chat_id"))
+        place, limit = chat_id or (task or {}).get("chat_id"), time.time() + 3
+        while place in groups.rounds and not self.runs.get(place) and time.time() < limit:
+            time.sleep(0.02)
+        run = self.runs.get(place)
         if run:
             run.cancel.set(reason)
             return True
@@ -259,7 +275,7 @@ class Tasks:
         return False
 
     def resume(self, task_id, automatic=False):
-        with self.lock:
+        with groups.lock, self.lock:
             return self.pick_up(task_id, automatic)
 
     def pick_up(self, task_id, automatic):
@@ -277,6 +293,9 @@ class Tasks:
         task = self.update(task_id, state="running", activity="picking up where it stopped", reason="", finished=0, tries=task.get("tries", 0) if automatic else 0)
         note = f"Your work was interrupted ({cause}). The steps above are already done. Check the current state shortly and continue until the task is finished: {task.get('instructions') or task['title']}" + (f"\n\n{known}" if known else "")
         store.add_message(chat["id"], {"role": "note", "content": "Resumed automatically" if automatic else "Resumed"})
+        if (chat.get("crew") or {}).get("task") == task_id:
+            groups.back(chat, task, cause, known, earlier)
+            return task
         self.launch(chat, bot, {"role": "user", "content": note, "hidden": True}, "task" if task.get("background") else "chat" if chat.get("kind") == "group" else chat.get("kind") or "chat", task, on_done=self.answerer(chat), earlier=earlier)
         return task
 

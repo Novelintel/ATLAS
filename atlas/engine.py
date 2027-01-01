@@ -27,6 +27,7 @@ EFFORT = {
     "unlimited": {"think": 0, "answer": 0, "steps": 0, "level": "max"},
 }
 PATIENT = 2
+LOOP = 12000
 LEVELS = ("minimal", "low", "medium", "high", "xhigh", "max")
 
 
@@ -40,6 +41,14 @@ class EngineError(Exception):
 
 class ContextFull(EngineError):
     pass
+
+
+def repeated(tail):
+    for size, longest in ((4000, 400), (LOOP, LOOP // 4)):
+        step = circling(tail, size, longest)
+        if step:
+            return size - step
+    return 0
 
 
 def circling(text, size=4000, longest=400):
@@ -446,7 +455,7 @@ class Engine:
             head["Authorization"] = f"Bearer {token}"
         cancel.connection = connection
         text, thought, calls, finish = [], [], {}, ""
-        tail, checked = "", 0
+        tail, checked, written = "", 0, 0
         usage, timing = {}, {}
         started = time.time()
         first = None
@@ -490,13 +499,13 @@ class Engine:
                     if first is None and (think or delta.get("content") or delta.get("tool_calls")):
                         first = time.time()
                     said = think or delta.get("content") or ""
-                    tail, checked = (tail + said)[-4000:], checked + len(said)
+                    tail, checked = (tail + said)[-LOOP:], checked + len(said)
                     if checked > 400:
                         checked = 0
-                        if step := circling(tail):
+                        if extra := repeated(tail):
                             finish = "circling"
                             whole = "".join(thought if think else text)
-                            (thought if think else text)[:] = [whole[:step - len(tail)]]
+                            (thought if think else text)[:] = [whole[:-extra]]
                             break
                     if think:
                         thought.append(think)
@@ -511,9 +520,17 @@ class Engine:
                         slot["id"] = piece.get("id") or slot["id"]
                         function = piece.get("function") or {}
                         slot["name"] = function.get("name") or slot["name"]
-                        slot["arguments"] += function.get("arguments") or ""
+                        more = function.get("arguments") or ""
+                        slot["arguments"] += more
+                        written += len(more)
                         if on_tool:
                             on_tool(slot)
+                        if written > 1500:
+                            written = 0
+                            if circling(slot["arguments"][-LOOP:], LOOP, LOOP // 4):
+                                finish = "circling"
+                                del calls[piece.get("index", 0)]
+                                break
                 if finish == "circling":
                     break
         except (OSError, http.client.HTTPException, ValueError, AttributeError) as error:
