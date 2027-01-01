@@ -9,12 +9,12 @@ import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import gguf, net, paths, planner, runtime
+from . import gguf, net, online, paths, planner, runtime
 from .bus import bus
 from .hardware import hardware
 from .jobs import jobs
 from .log import trace
-from .store import loads, settings, store
+from .store import loads, settings, store, vault
 
 API = "https://huggingface.co/api/models"
 EXPAND = "".join(f"&expand[]={name}" for name in ("gguf", "downloads", "likes", "createdAt", "pipeline_tag", "gated"))
@@ -425,7 +425,6 @@ def add_file(path, label, eyes, size):
 def add_external(name, url, key="", model="", vision=False):
     if not re.match(r"https?://", url):
         raise ValueError("The address has to start with http:// or https://")
-    from .store import vault
     identity = paths.safe_name("engine__" + name)
     if key:
         vault.set(f"engine:{identity}", key)
@@ -452,7 +451,10 @@ def remove(key):
         shutil.rmtree(folder)
     (paths.DATA / "headers" / f"{key}.json").unlink(missing_ok=True)
     store.delete("models", "id=?", (key,))
+    provider = model.get("provider")
+    if model["kind"] == "external" and not any(other.get("provider") == provider for other in store.all("models") if provider):
+        vault.set(f"online:{provider}" if provider else f"engine:{key}", None)
     if settings.get("default_model") == key:
-        left = store.all("models")
+        left = online.listing()
         settings.set("default_model", left[0]["id"] if left else "")
     bus.emit("models")

@@ -14,6 +14,7 @@ FEATURES = [
     {"need": "once", "name": "Pictures and videos", "about": "Download, then offline", "ready": "studio"},
     {"need": "always", "name": "Finding, downloading and updating models", "about": "Hugging Face and GitHub"},
     {"need": "always", "name": "Web search and websites", "about": "DuckDuckGo, Startpage, Bing and Wikipedia, or your own search page. Also signing in on websites"},
+    {"need": "always", "name": "Online models", "about": "Only if you added one. Without internet a local model goes on"},
     {"need": "always", "name": "Connected apps", "about": "Except SQLite and apps in your own network"},
     {"need": "always", "name": "Messaging apps", "about": "Telegram, Discord, Slack, Matrix, email and chat websites"},
     {"need": "always", "name": "Community plugins from GitHub", "about": "Adding from a file works offline"},

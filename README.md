@@ -27,7 +27,7 @@ No account. No subscription. No ATLAS server. Once a model is downloaded, it wor
 - **Create:** pictures and short videos, with models made for that
 - **Grow:** connect your apps, add MCP servers, or write a plugin
 
-You choose the model, and you decide what each bot may do. The rest is yours to discover. If you get stuck, ask **Support** inside the app or look into [the guide](docs/guide.md).
+You choose the model: one on your computer or, if you want, an online one such as Claude or GPT with your own key. And you decide what each bot may do. The rest is yours to discover. If you get stuck, ask **Support** inside the app or look into [the guide](docs/guide.md).
 
 ![The page Today with a question from a bot, running work and the plan of the day](docs/atlas-today.png)
 
@@ -67,7 +67,7 @@ Then open **ATLAS** from your app menu. The first start helps you with the rest.
 ## Your data and your safety
 
 - Your bots, chats and notes stay on your computer, in `~/.local/share/ATLAS`. ATLAS sends nothing to its authors
-- It goes online only for things you use, such as websites, connected apps and downloads
+- It goes online only for things you use, such as websites, connected apps, downloads and online models
 - You set for every bot what it may do alone, what it has to ask for and what is off
 - Payments are off at first. Payments and dangerous commands that ATLAS recognises always ask you, even with full access
 

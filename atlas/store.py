@@ -321,6 +321,8 @@ settings = JsonFile("settings.json", {
     "sidebar": True,
     "setup_done": False,
     "default_model": "",
+    "online_limit": 10,
+    "online_standby": True,
     "image_model": "",
     "video_model": "",
 })

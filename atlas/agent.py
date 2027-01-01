@@ -5,10 +5,10 @@ import threading
 import time
 from pathlib import Path
 
-from . import brain, code, diary, documents, network, permissions, sight, skills, steps, tools
+from . import brain, code, diary, documents, network, online, permissions, sight, skills, steps, tools
 from .browser import browsers
 from .bus import bus
-from .engine import EFFORT, Cancel, ContextFull, EngineError, Stopped, engine, picture
+from .engine import EFFORT, Cancel, ContextFull, EngineError, Stopped, Unreachable, engine, picture
 from .errors import explain
 from .live_view import live
 from .log import trace
@@ -33,7 +33,7 @@ def model_for(bot, chat=None):
     for key in ((chat or {}).get("model"), bot.get("model"), settings.get("default_model")):
         if key and store.get("models", key):
             return key
-    models = store.all("models")
+    models = online.listing()
     return models[0]["id"] if models else ""
 
 
@@ -88,6 +88,9 @@ def system_prompt(run):
         ]),
         f"## This computer\nHome folder: {home}. Working folder: {run.cwd}. Desktop: {run.session}.",
     ]
+    chosen = store.get("models", run.model)
+    if online.is_online(chosen):
+        parts.append(f"## Your model\nYou think with {chosen['name']}, an online model from {online.maker(chosen)}. What you read goes there. Your notes, files and tools stay on this computer. Say so if someone asks.")
     parts.append(group_text(run))
     if run.folder:
         parts.append(project(run.folder))
@@ -166,6 +169,8 @@ class Run:
         self.recent = []
         self.cut = 0
         self.density = 3.3
+        self.standby = ""
+        self.overfull = 0
         self.steps = 0
         self.used_tools = 0
         self.saved = time.time()
@@ -188,7 +193,7 @@ class Run:
 
     @property
     def model(self):
-        return model_for(store.get("bots", self.bot["id"]) or self.bot, store.get("chats", self.chat_id))
+        return self.standby or model_for(store.get("bots", self.bot["id"]) or self.bot, store.get("chats", self.chat_id))
 
     @property
     def apart(self):
@@ -228,7 +233,7 @@ class Run:
         if self.together and (message["role"] != "user" or message.get("hidden")):
             message.setdefault("who", self.bot["id"])
         message = store.add_message(self.chat_id, message)
-        bus.emit("message", chat_id=self.chat_id, message=message)
+        bus.emit("message", chat_id=self.chat_id, message=online.sendable(message))
         return message
 
     def waiting(self, approval):
@@ -287,7 +292,8 @@ class Run:
             if len(rows[place].get("content") or "") > 500:
                 excess -= len(rows[place]["content"]) - 350
                 old.add(place)
-        sight = (store.get("models", self.model) or {}).get("vision")
+        chosen = store.get("models", self.model) or {}
+        sight = chosen.get("vision")
         for place, row in enumerate(rows):
             role, content = row["role"], row.get("content") or ""
             if role in ("note", "error", "changes"):
@@ -298,6 +304,8 @@ class Run:
                     message["tool_calls"] = [{"id": call["id"], "type": "function", "function": {"name": call["name"], "arguments": sound(call["arguments"])}} for call in row["calls"]]
                 if row.get("think") and place > last_user:
                     message["reasoning_content"] = row["think"] if roomy else row["think"][-6000:]
+                if row.get("kept") and place > last_user and row["kept"]["model"] == chosen.get("id"):
+                    message["kept"] = row["kept"]
                 if not content and not row.get("calls"):
                     continue
                 history.append(message)
@@ -306,7 +314,7 @@ class Run:
                     content = content[:350] + "\n[older result shortened]"
                 history.append({"role": "tool", "tool_call_id": row.get("call_id", ""), "content": content or "Done"})
                 if row.get("images"):
-                    history.append(self.with_images("This is the picture that belongs to the tool result above.", row["images"] if place in pictures else [], sight, row.get("series")))
+                    history.append(self.with_images(online.SHOWN, row["images"] if place in pictures else [], sight, row.get("series")))
             else:
                 text = content
                 if row.get("extra"):
@@ -323,7 +331,7 @@ class Run:
     def with_images(self, text, images, sight, series=False):
         usable = [path for path in images if Path(path).is_file()]
         if not usable:
-            return {"role": "user", "content": text + "\n[picture from earlier]"}
+            return {"role": "user", "content": f"{text}\n{online.EARLIER}"}
         if not sight:
             return {"role": "user", "content": text + "\n[There is a picture, but the current model cannot see. Say so and suggest a model that understands images]"}
         content = [{"type": "text", "text": text or "Look at this."}]
@@ -361,13 +369,19 @@ class Run:
         half = max(1024, (limit - used) // 2)
         think = min(level["think"] or half, half)
         budget = min(reserve, max(1024, int(limit * 0.4))) if self.kind == "call" else 0
-        result = engine.chat(self.model, history, offered, self.effort, thinking, self.cancel, self.on_text, self.on_think, self.on_tool, max_tokens=budget, bot=self.bot["id"], think=think, patient=self.kind == "task", shared=sum(map(tools.steady, usable)))
+        result = engine.chat(self.model, history, offered, self.effort, thinking, self.cancel, self.on_text, self.on_think, self.on_tool, max_tokens=budget, bot=self.bot["id"], think=think, patient=self.kind == "task", shared=sum(map(tools.steady, usable)), on_wait=self.on_wait)
         self.flush(True)
         if result["prompt"] > 1000:
             real = min(5.0, max(1.0, weight / result["prompt"]))
             if abs(real - self.density) > 0.1 * self.density:
                 self.density = real
         return result
+
+    def on_wait(self, words):
+        self.flush(True)
+        self.live = {"text": "", "think": "", "started": time.time()}
+        self.show("thinking", words)
+        self.update_task(activity=words)
 
     def on_tool(self, slot):
         item = tools.REGISTRY.get(slot.get("name"))
@@ -497,7 +511,7 @@ class Run:
         self.live = {"text": "", "think": "", "started": time.time()}
         try:
             handover = engine.chat(self.model, [{"role": "system", "content": f"You are {self.bot['name']}. Write precise notes."}, {"role": "user", "content": prompt}], None, "low", False, self.cancel, self.on_think, self.on_think, max_tokens=max(1800, min(4000, engine.limit(self.model) // 8)), bot=self.bot["id"], patient=self.kind == "task")["text"]
-        except ContextFull:
+        except (ContextFull, Unreachable):
             handover = "\n".join(reversed(lines))[-6000:]
         self.flush(True)
         self.live = None
@@ -518,6 +532,15 @@ class Run:
         bus.emit("continued", chat_id=old, chat=store.get("chats", fresh["id"]), run=self.view())
         bus.emit("chats")
         self.show("thinking", "")
+
+    def stand_in(self, reason):
+        other = online.local_one() if settings.get("online_standby") and not self.standby else None
+        if not other:
+            return False
+        self.flush(True)
+        self.standby, self.live = other["id"], None
+        self.add({"role": "note", "content": f"{reason}. {other['name']} on this computer goes on."})
+        return True
 
     def work_off(self, calls):
         looked, failed = False, False
@@ -569,8 +592,16 @@ class Run:
             self.take()
             try:
                 result = self.think_step()
+                self.overfull = 0
             except ContextFull:
+                self.overfull += 1
+                if self.overfull > 2:
+                    raise EngineError("This chat does not fit into the model, not even in a new part. Choose a model with a larger context")
                 self.roll_over()
+                continue
+            except Unreachable as error:
+                if not self.stand_in(str(error)):
+                    raise
                 continue
             except HandedOver:
                 from .groups import groups
@@ -585,6 +616,8 @@ class Run:
                 text = result["text"] = self.with_asks(text)
             if text or result["calls"]:
                 row = {"role": "assistant", "content": text, "calls": result["calls"], "think": result["thought"].strip(), "seconds": result["seconds"], "speed": engine.speed, "produced": result["produced"], "energy": result["energy"], "model": (store.get("models", self.model) or {}).get("name", "")}
+                if result["kept"]:
+                    row["kept"] = result["kept"]
                 if not result["calls"] and self.files:
                     row["files"], self.files = self.files[-12:], []
                 if not result["calls"] and self.sources:

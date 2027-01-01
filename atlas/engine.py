@@ -13,11 +13,11 @@ import urllib.parse
 from collections import deque
 from pathlib import Path
 
-from . import hub, net, paths, planner, power, runtime
+from . import hub, net, network, online, paths, planner, power, runtime
 from .bus import bus
 from .log import background, log
 from .process import spawn
-from .store import settings, store, vault
+from .store import settings, store
 
 EFFORT = {
     "low": {"think": 256, "answer": 1500, "steps": 12, "level": "low"},
@@ -41,6 +41,14 @@ class EngineError(Exception):
 
 class ContextFull(EngineError):
     pass
+
+
+class Unreachable(EngineError):
+    pass
+
+
+class Busy(EngineError):
+    wait = 0
 
 
 def repeated(tail):
@@ -390,76 +398,78 @@ class Engine:
             return int(model.get("context") or 32768)
         return 16384
 
-    def chat(self, key, messages, tools=None, effort="medium", thinking=True, cancel=None, on_text=None, on_think=None, on_tool=None, schema=None, max_tokens=None, bot="", temperature=None, think=None, patient=False, shared=0):
+    def chat(self, key, messages, tools=None, effort="medium", thinking=True, cancel=None, on_text=None, on_think=None, on_tool=None, schema=None, max_tokens=None, bot="", temperature=None, think=None, patient=False, shared=0, on_wait=None):
         cancel = cancel or Cancel()
         model = store.get("models", key)
         if not model:
             raise EngineError("Choose a model first")
-        local = model["kind"] == "local"
-        for attempt in range(3):
+        local, away = model["kind"] == "local", online.is_online(model)
+        if away and not network.online():
+            raise Unreachable("There is no internet")
+        if away and online.over_limit():
+            raise Unreachable("Your daily limit for online models is reached. You can change it under Models")
+        for attempt in range(6 if away else 3):
+            pause, busy = 1 + attempt, False
             if local:
                 self.acquire(key, cancel, patient)
             try:
                 return self._chat(model, messages, tools, effort, thinking, cancel, on_text, on_think, on_tool, schema, max_tokens, bot, temperature, think, shared)
+            except Busy as error:
+                pause, busy = error.wait or 2 ** (attempt + 1), True
+                if attempt == 5 or pause > 60:
+                    raise Unreachable(str(error)) from error
             except (ConnectionError, http.client.HTTPException, OSError) as error:
                 cancel.check()
                 log("engine", f"connection lost: {error!r}")
-                if attempt == 2:
-                    raise EngineError("The connection to the model was lost") from error
+                if attempt >= 2:
+                    raise Unreachable(f"{online.maker(model)} cannot be reached") if away else EngineError("The connection to the model was lost") from error
                 if local and self.process and self.process.poll() is not None:
                     log("engine", self.reason())
             finally:
                 if local:
                     self.release(patient)
-            cancel.wait(1 + attempt)
+            if busy and on_wait:
+                on_wait(f"waiting for {online.maker(model)} and tries again in {pause} second{'' if pause == 1 else 's'}")
+            cancel.wait(pause)
+            if busy and on_wait:
+                on_wait("")
 
     def _chat(self, model, messages, tools, effort, thinking, cancel, on_text, on_think, on_tool, schema, max_tokens, bot, temperature, think=None, shared=0):
-        level = EFFORT.get(effort, EFFORT["medium"])
+        effort = effort if effort in EFFORT else "medium"
+        level = EFFORT[effort]
         thinking = thinking and model.get("thinking", True) and not schema
-        body = {
-            "messages": messages, "stream": True, "stream_options": {"include_usage": True},
-        }
         budget = level["think"] if think is None else think
-        local = model["kind"] == "local"
-        if max_tokens:
-            body["max_tokens"] = max_tokens
-        elif level["answer"] and (max_tokens is None or not local):
-            body["max_tokens"] = level["answer"] + (budget if thinking else 0)
+        local, talk = model["kind"] == "local", None
         if temperature is None and not schema:
             temperature = settings.get("temperature")
-        if temperature is not None:
-            body["temperature"] = temperature
-        if tools:
-            body["tools"] = tools
-            body["parallel_tool_calls"] = True
-        if schema:
-            body["response_format"] = {"type": "json_schema", "json_schema": {"name": "answer", "schema": schema, "strict": True}}
         if local:
-            body["chat_template_kwargs"] = {"enable_thinking": thinking}
+            body = {"messages": [online.sendable(row) for row in messages], "stream": True, "stream_options": {"include_usage": True}, "chat_template_kwargs": {"enable_thinking": thinking}, "cache_prompt": True}
+            if max_tokens or level["answer"] and max_tokens is None:
+                body["max_tokens"] = max_tokens or level["answer"] + (budget if thinking else 0)
+            if temperature is not None:
+                body["temperature"] = temperature
+            if tools:
+                body.update(tools=tools, parallel_tool_calls=True)
+            if schema:
+                body["response_format"] = {"type": "json_schema", "json_schema": {"name": "answer", "schema": schema, "strict": True}}
             if budget or not thinking:
                 body["thinking_budget_tokens"] = budget if thinking else 0
             if thinking:
                 body["reasoning_effort"] = self.effort(level["level"])
-            body["cache_prompt"] = True
-            address, token = f"http://127.0.0.1:{self.port}", self.key
+            address, head = f"http://127.0.0.1:{self.port}/v1/chat/completions", {"Authorization": f"Bearer {self.key}"}
         else:
-            address, token = model["url"], vault.get(f"engine:{model['id']}", "")
-            body["model"] = model.get("model") or "default"
+            talk = online.talk(model, messages, tools, effort, thinking, max_tokens or 0, schema, temperature, level["answer"] and level["answer"] + (budget if thinking else 0))
+            body, address, head = talk.request(), talk.address(), talk.head()
         parts = urllib.parse.urlsplit(address)
-        if parts.scheme == "https":
-            connection = http.client.HTTPSConnection(parts.netloc, timeout=900, context=ssl.create_default_context())
-        else:
-            connection = http.client.HTTPConnection(parts.netloc, timeout=900)
-        head = {"Content-Type": "application/json", "User-Agent": net.AGENT}
-        if token:
-            head["Authorization"] = f"Bearer {token}"
+        connection = self.dial(parts)
+        head.update({"Content-Type": "application/json", "User-Agent": net.AGENT})
         cancel.connection = connection
         text, thought, calls, finish = [], [], {}, ""
         tail, checked, written = "", 0, 0
         usage, timing = {}, {}
         started = time.time()
         first = None
-        near = local or parts.hostname in ("127.0.0.1", "localhost", "::1")
+        near = local or parts.hostname in ("127.0.0.1", "localhost", "::1") and not talk.away
         work = power.meter.start() if near else None
         try:
             cancel.check()
@@ -467,11 +477,22 @@ class Engine:
                 self.read_ahead(body, shared, cancel)
                 cancel.connection = connection
                 cancel.check()
-            connection.request("POST", parts.path + "/v1/chat/completions", json.dumps(body).encode(), head)
-            response = connection.getresponse()
-            if response.status != 200:
-                self.complain(response.status, response.read(20000).decode("utf-8", "replace"))
-            while True:
+            for _ in range(12):
+                connection.request("POST", parts.path, json.dumps(body).encode(), head)
+                response = connection.getresponse()
+                if response.status == 200:
+                    break
+                told = response.read(20000).decode("utf-8", "replace")
+                if not talk or not talk.learn(response.status, told):
+                    self.complain(response.status, told, talk, response.headers.get("Retry-After"))
+                connection.close()
+                connection = cancel.connection = self.dial(parts)
+                body, head = talk.request(), {**talk.head(), "Content-Type": "application/json", "User-Agent": net.AGENT}
+            else:
+                raise EngineError(f"{talk.by} does not understand ATLAS")
+            if talk:
+                talk.remember()
+            while not (talk and talk.done):
                 line = response.readline()
                 if cancel.is_set():
                     raise Stopped(cancel.reason)
@@ -488,11 +509,18 @@ class Engine:
                 if payload == b"[DONE]":
                     break
                 event = json.loads(payload)
-                if event.get("error"):
-                    self.complain(500, json.dumps(event["error"]))
-                usage = event.get("usage") or usage
-                timing = event.get("timings") or timing
-                for option in event.get("choices", []):
+                events = talk.read(event) if talk else [event]
+                trouble = next((item["error"] for item in events if item.get("error")), None)
+                if trouble and text and talk and talk.away:
+                    finish = "broken"
+                    break
+                if trouble:
+                    self.complain(500, json.dumps(trouble), talk, error=trouble)
+                if any(item.get("forget") for item in events):
+                    calls.clear()
+                for item in events:
+                    usage, timing = item.get("usage") or usage, item.get("timings") or timing
+                for option in [option for item in events for option in item.get("choices") or []]:
                     finish = option.get("finish_reason") or finish
                     delta = option.get("delta") or {}
                     think = delta.get("reasoning_content") or delta.get("reasoning")
@@ -533,16 +561,32 @@ class Engine:
                                 break
                 if finish == "circling":
                     break
-        except (OSError, http.client.HTTPException, ValueError, AttributeError) as error:
+        except (OSError, http.client.HTTPException, ValueError, LookupError, TypeError, AttributeError) as error:
             cancel.check()
-            if isinstance(error, ValueError):
+            if isinstance(error, (ValueError, LookupError, TypeError)):
                 raise EngineError("The model sent an unreadable answer") from error
-            raise
+            if not (talk and talk.away and text):
+                raise
+            finish = "broken"
         finally:
             cancel.connection = None
             connection.close()
             energy = power.meter.stop(work) if near else 0
             store.count("energy", model["name"], energy)
+        if talk and talk.away:
+            if finish == "refusal" and not text:
+                raise EngineError(f"{talk.by} did not want to answer this. Say it in other words or use another model")
+            if finish in ("refusal", "broken"):
+                calls.clear()
+            elif finish == "length" and calls:
+                calls.pop(max(calls))
+            finish = "length" if finish == "broken" else finish
+            store.count("online", model["name"], usage.get("prompt_tokens", 0) + usage.get("completion_tokens", 0) or (talk.weight() + len("".join(text + thought))) // 4)
+            if usage.get("cost"):
+                store.count("cost", model["name"], usage["cost"])
+        answer = "".join(text)
+        if schema and talk:
+            answer = online.only_json(answer)
         seconds = time.time() - started
         produced = usage.get("completion_tokens", 0)
         self.speed = round(timing.get("predicted_per_second") or produced / max(time.time() - (first or started), 0.1), 1)
@@ -552,11 +596,24 @@ class Engine:
         if bot:
             store.count("bot", bot, produced + usage.get("prompt_tokens", 0))
         return {
-            "text": "".join(text), "thought": "".join(thought), "finish": finish, "prompt": usage.get("prompt_tokens", 0), "produced": produced, "seconds": round(seconds, 2), "energy": energy,
+            "text": answer, "thought": "".join(thought), "finish": finish, "kept": talk.parts() if talk and finish != "circling" else None, "prompt": usage.get("prompt_tokens", 0), "produced": produced, "seconds": round(seconds, 2), "energy": energy,
             "calls": [{"id": call["id"] or "call_" + secrets.token_hex(5), "name": call["name"], "arguments": call["arguments"]} for _, call in sorted(calls.items()) if call["name"]],
         }
 
-    def complain(self, status, text):
+    def dial(self, parts):
+        if parts.scheme == "https":
+            return http.client.HTTPSConnection(parts.netloc, timeout=900, context=ssl.create_default_context())
+        return http.client.HTTPConnection(parts.netloc, timeout=900)
+
+    def complain(self, status, text, talk=None, wait=None, error=None):
+        if talk and talk.away:
+            log("engine", f"{talk.by}: {status} {online.words(text)}")
+            kind, told = talk.broken(error) if error else talk.trouble(status, text)
+            if kind == "busy":
+                busy = Busy(told)
+                busy.wait = int(wait) if re.fullmatch(r"\d+", wait or "") else 0
+                raise busy
+            raise {"full": ContextFull, "gone": Unreachable}.get(kind, EngineError)(told)
         if "exceed" in text and "context" in text:
             raise ContextFull("The conversation is longer than the context window")
         try:

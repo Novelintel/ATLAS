@@ -5,7 +5,7 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
-from . import VERSION, agenda, agent, bots, brain, catalog, connectors, found, hub, jobs, log as journal, mcp, network, paths, permissions, plugins, power, quick, routines, runtime, shortcut, skills, sound, starters, steps, studio, system, teach, undo, updates, voice as speech
+from . import VERSION, agenda, agent, bots, brain, catalog, connectors, found, hub, jobs, log as journal, mcp, network, online, paths, permissions, plugins, power, quick, routines, runtime, shortcut, skills, sound, starters, steps, studio, system, teach, undo, updates, voice as speech
 from .briefing import briefing
 from .bus import bus
 from .app_calls import pickup
@@ -28,7 +28,7 @@ from .wake import install as install_wake, ready as wake_ready, wake
 ACTIONS = {}
 OPEN_SETTINGS = {
     "theme", "accent", "density", "text_size", "motion", "welcome", "user_name", "user_bio", "notify", "notify_sound", "keep_running", "stay_awake", "start_today", "payments", "auto_resume", "idle_unload", "context_limit", "temperature", "brain_view", "brain_side", "brain_colours", "call_wait",
-    "speech_model", "voice", "voice_speed", "echo_cancel", "smooth_mouse", "human_typing", "live_view", "improve", "power_price", "share", "show_browsing", "sidebar", "setup_done", "default_model", "image_model", "video_model", "microphone", "speaker", "hf_token", "last_bot", "last_chat", "browser", "lab", "call_bridge", "wake", "wake_level", "quick_bot",
+    "speech_model", "voice", "voice_speed", "echo_cancel", "smooth_mouse", "human_typing", "live_view", "improve", "power_price", "share", "show_browsing", "sidebar", "setup_done", "default_model", "online_limit", "online_standby", "image_model", "video_model", "microphone", "speaker", "hf_token", "last_bot", "last_chat", "browser", "lab", "call_bridge", "wake", "wake_level", "quick_bot",
 }
 
 
@@ -51,7 +51,7 @@ def optional(name):
 
 
 def shown(message):
-    return {key: value for key, value in message.items() if key != "extra"}
+    return {key: value for key, value in message.items() if key not in ("extra", "kept")}
 
 
 def public_settings():
@@ -70,7 +70,7 @@ def welcome():
 @action("state")
 def state():
     return {
-        "version": VERSION, "newer": system.newer, "home": str(Path.home()), "data": str(paths.DATA), "settings": public_settings(), "bots": bots.listing(), "groups": groups.listing(), "chats": chat_list(), "models": store.all("models"), "studio": studio.view(), "jobs": jobs.jobs.view(),
+        "version": VERSION, "newer": system.newer, "home": str(Path.home()), "data": str(paths.DATA), "settings": public_settings(), "bots": bots.listing(), "groups": groups.listing(), "chats": chat_list(), "models": online.listing(), "studio": studio.view(), "jobs": jobs.jobs.view(),
         "engine": engine.view(), "runs": [run.view() for run in list(tasks.runs.values())], "approvals": approvals.view(), "tasks": task_list(), "routines": store.all("routines"), "channels": channels.view(),
         "voice": speech.status(), "voices": speech.voices(), "call": calls.view(), "rings": [item["view"] for item in list(calls.ringing.values())], "apps": [connectors.public(app) for app in catalog.APPS], "app_groups": catalog.GROUPS,
         "kinds": KINDS, "permissions": [{key: group[key] for key in ("id", "name", "about")} for group in permissions.GROUPS], "presets": {name: permissions.preset(name) for name in permissions.PRESETS},
@@ -688,6 +688,31 @@ def model_external(name, url, key="", model="", vision=False):
     return hub.add_external(name.strip(), url.strip(), key.strip(), model.strip(), bool(vision))
 
 
+@action("online")
+def online_view():
+    return online.shelf.view()
+
+
+@action("online.models")
+def online_models(provider, key=""):
+    return online.shelf.offered(provider, key)
+
+
+@action("online.add")
+def online_add(provider, model):
+    return online.shelf.add(provider, model)
+
+
+@action("online.window")
+def online_window(id, size):
+    online.shelf.window(id, size)
+
+
+@action("online.forget")
+def online_forget(provider):
+    online.shelf.forget(provider)
+
+
 @action("model.unload")
 def model_unload():
     return engine.unload()
@@ -695,7 +720,7 @@ def model_unload():
 
 @action("models")
 def models_view():
-    return {"models": store.all("models"), "studio": studio.view(), "default": settings.get("default_model"), "engine": runtime.engine_view()}
+    return {"models": online.listing(), "studio": studio.view(), "default": settings.get("default_model"), "engine": runtime.engine_view()}
 
 
 @action("studio.install")

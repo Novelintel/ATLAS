@@ -3,10 +3,9 @@ import math
 import re
 import threading
 import time
-import urllib.parse
 from collections import Counter
 
-from . import VERSION, network, paths, support_data, voice
+from . import VERSION, network, online, paths, support_data, voice
 from .bus import bus
 from .engine import Cancel, ContextFull, EngineError, Stopped, engine
 from .hardware import hardware
@@ -20,11 +19,11 @@ LEFT_OUT = ("ATLAS", "Guide", "Built with", "Licence", "Development", "What it c
 PLACES = {
     "Today": "today", "Bots": "chat", "Groups": "chat", "Daily briefing": "bot/about", "Your open browser and apps": "settings/safety", "Voice messages from a bot": "bot/channels", "Interrupted tasks": "tasks", "Quick bar": "settings/quick", "Wake word": "settings/quick", "Permissions": "bot/permissions", "Payments": "settings/safety", "Memory": "bot/brain", "Earlier messages and other chats": "bot/brain", "Your files": "settings/files", "Skills": "settings/plugins", "Websites and the desktop": "settings/safety",
     "Voices": "settings/voice", "Sound": "settings/voice", "Calls": "chat", GLANCE: "bot/channels", "Settings for messages": "bot/channels", "Settings for calls": "bot/channels", "What a bot can do in calls and messages": "bot/permissions", "Which way to call for which app": "bot/channels", "If a call or a message does not work": "bot/channels", "Calls in other apps": "settings/more", "Pick up calls in an app": "settings/more", "Answer messages in an app": "settings/more", "Automatic calls": "bot/channels", "Messaging": "bot/channels", "Apps": "bot/apps", "MCP servers": "bot/apps", "Routines": "bot/routines",
-    "Studio": "models", "Models": "models", "Large models": "models", "Models for other programs": "settings/models", "Without internet": "settings/internet", "Lab": "settings/more", "Plugins": "settings/plugins", "Work, school and other websites": "bot/accounts", "From your phone": "bot/channels",
+    "Studio": "models", "Models": "models", "Large models": "models", "Online models": "models", "Models for other programs": "settings/models", "Without internet": "settings/internet", "Lab": "settings/more", "Plugins": "settings/plugins", "Work, school and other websites": "bot/accounts", "From your phone": "bot/channels",
 }
 COMMON = set("a an and any are as at be by can could do does for from get have how i if in is it its make me my not of on or our so some that the there this to use used using want was what when where which who why will with would you your atlas bot bots please tell about explain need possible way whats work works".split())
 ALIKE = {
-    "connect": ("add", "apps", "sign", "token"), "link": ("connect", "address"), "site": ("website",), "webpage": ("website",), "login": ("sign", "account"), "log": ("sign",), "password": ("accounts",), "phone": ("messaging",), "iphone": ("phone",), "android": ("phone",), "smartphone": ("phone",), "buy": ("payments",), "order": ("payments",), "pay": ("payments",), "ring": ("call",), "join": ("call", "connect"), "zoom": ("call",), "meeting": ("call", "zoom"), "game": ("call",), "accept": ("pick", "call"), "calling": ("call",), "inbox": ("messaging", "calls"), "text": ("messages",), "sms": ("messages",), "chat": ("messages",), "stranger": ("name", "others"), "latest": ("new",), "newest": ("new",), "changelog": ("new",), "changed": ("new",), "changes": ("new",), "release": ("new",), "version": ("new",), "feature": ("new",), "chatgpt": ("openai",), "slow": ("slowly", "answers", "speed"), "lag": ("slowly",), "freeze": ("slowly",), "stuck": ("problems",),
+    "connect": ("add", "apps", "sign", "token"), "link": ("connect", "address"), "site": ("website",), "webpage": ("website",), "login": ("sign", "account"), "log": ("sign",), "password": ("accounts",), "phone": ("messaging",), "iphone": ("phone",), "android": ("phone",), "smartphone": ("phone",), "buy": ("payments",), "order": ("payments",), "pay": ("payments",), "ring": ("call",), "join": ("call", "connect"), "zoom": ("call",), "meeting": ("call", "zoom"), "game": ("call",), "accept": ("pick", "call"), "calling": ("call",), "inbox": ("messaging", "calls"), "text": ("messages",), "sms": ("messages",), "chat": ("messages",), "stranger": ("name", "others"), "latest": ("new",), "newest": ("new",), "changelog": ("new",), "changed": ("new",), "changes": ("new",), "release": ("new",), "version": ("new",), "feature": ("new",), "chatgpt": ("openai", "online"), "cloud": ("online",), "gpt": ("openai", "online"), "anthropic": ("claude", "online"), "api": ("key", "online"), "slow": ("slowly", "answers", "speed"), "lag": ("slowly",), "freeze": ("slowly",), "stuck": ("problems",),
     "remember": ("memory", "brain"), "forget": ("memory",), "delete": ("remove",), "uninstall": ("remove",), "upgrade": ("update",), "picture": ("image",), "photo": ("picture", "image"), "movie": ("video",), "offline": ("internet",), "mic": ("microphone",), "speak": ("voice",), "talk": ("voice", "call"),
     "schedule": ("routine",), "automatic": ("routine",), "daily": ("routine",), "every": ("routine",), "morning": ("routine",), "privacy": ("data", "safety"), "private": ("data", "safety"), "safe": ("safety", "permissions"), "screen": ("desktop",), "mouse": ("desktop",), "whatsapp": ("messaging",), "telegram": ("messaging",), "discord": ("messaging", "calls"), "signal": ("messaging",), "messenger": ("messaging",), "excel": ("documents",), "word": ("documents",), "pdf": ("documents",),
     "friend": ("lab",), "job": ("work",), "company": ("work",), "office": ("work",), "gpu": ("graphics", "card"), "ram": ("memory",), "tip": ("tips",), "trick": ("tips",), "error": ("problems",), "team": ("group",), "together": ("group",), "voicemail": ("voice", "message"), "voicemails": ("voice", "message"), "resume": ("interrupted", "failed"), "retry": ("resume", "failed"), "failed": ("interrupted",), "yesterday": ("summary", "memory"), "previous": ("earlier", "messages"), "older": ("earlier",), "history": ("earlier", "messages"), "recap": ("summary",), "existing": ("open",), "running": ("open",), "tab": ("browser", "open"), "tabs": ("browser", "open"), "broken": ("problems",), "crash": ("interrupted", "problems"),
@@ -138,7 +137,7 @@ def setup():
         cards = room = "unknown"
     return "\n".join([
         f"Now: {time.strftime('%A %d %B %Y, %H:%M')}", f"ATLAS version: {VERSION}", f"Internet: {'connected' if network.online() else 'offline'}", f"Graphics card: {cards}. Memory: {room}",
-        f"Default model: {chosen['name'] + (', understands pictures' if chosen.get('vision') else ', does not understand pictures') if chosen else 'none installed yet'}",
+        f"Default model: {chosen['name'] + (', understands pictures' if chosen.get('vision') else ', does not understand pictures') + (f", an online model from {online.maker(chosen)}" if online.is_online(chosen) else ", on this computer") if chosen else 'none installed yet'}",
         f"Number of bots: {len(store.all('bots'))}",
         f"Websites: bots can always use them in their own browser. See and control the desktop: {on('desktop')}, only needed for other programs. Live view: {on('live_view')}. Payments: {on('payments')}. Wake word: {on('wake')}. Quick bar shortcut: {on('quick')}. Call microphone for other apps: {on('call_bridge')}. Lab: {on('lab')}. Plugins: {on('plugins')}",
         f"Calls and messages: Always reachable {'on' if settings.get('keep_running') and settings.get('autostart') else 'off'} (keep running without the window {on('keep_running')}, start after login {on('autostart')}). Voice pack for calls {'installed' if voice.status()['ready'] else 'not installed'}. Apps added under Pick up calls in an app: {len(settings.get('app_calls') or [])}. Apps added under Answer messages in an app: {len(settings.get('app_chats') or [])}",
@@ -199,14 +198,14 @@ class Support:
     def model(self):
         if engine.alive() and store.get("models", engine.model or ""):
             return engine.model
+        near = online.local_one()
         chosen = settings.get("default_model")
-        models = store.all("models")
-        return chosen if chosen and store.get("models", chosen) else models[0]["id"] if models else ""
+        models = online.listing()
+        return near["id"] if near and online.is_online(store.get("models", chosen or "")) else chosen if chosen and store.get("models", chosen) else models[0]["id"] if models else ""
 
     def view(self):
         model = store.get("models", self.model()) or {}
-        address = model.get("url", "") if model.get("kind") == "external" else ""
-        away = "" if (urllib.parse.urlsplit(address).hostname or "").startswith(("127.", "localhost", "::1")) else address
+        away = model.get("url", "") if online.is_online(model) else ""
         return {"rows": list(self.rows), "busy": bool(self.cancel), "live": self.live, "model": model.get("name", ""), "away": away, "reads": [{"id": key, "name": name, "about": about, "on": key in support_data.allowed()} for key, (name, about) in support_data.READS.items()], "pages": [{**seen(page), "way": page["way"].split(" > ")[0]} for page in self.book.pages]}
 
     def tell(self):

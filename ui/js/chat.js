@@ -191,7 +191,7 @@ function conversation(root, who, chat) {
     const model = modelFor(chat || wanted, who);
     fill(options,
       team ? crewOf(who).map(item => h("button", { type: "button", class: "chip", title: `Only ${item.name} should answer`, onclick: () => callOne(item.name) }, face(item, 18), h("span", { class: "cut" }, item.name))) : [
-      h("button", { type: "button", class: "chip", onclick: event => pickModel(event.currentTarget) }, icon("models"), h("span", { class: "cut" }, model?.name || "Choose a model"), icon("down")),
+      h("button", { type: "button", class: "chip", title: model?.online ? `An online model. What ${who.name} reads goes to ${model.by}` : null, onclick: event => pickModel(event.currentTarget) }, icon(model?.online ? "cloud" : "models"), h("span", { class: "cut" }, model?.name || "Choose a model"), model?.online && h("span", { class: "online" }, "Online"), icon("down")),
       h("button", { type: "button", class: "chip", onclick: event => menu(event.currentTarget, S.effort.map(item => ({ name: item.name, about: { low: "Fast answers", medium: "Good for most things", high: "Thinks longer and works through more steps", max: "For the hardest tasks", unlimited: "No limit for steps, thinking or time. Only the model and its context count" }[item.id], on: item.id === option("effort"), run: () => change({ effort: item.id }) }))) }, icon("sliders"), h("span", {}, option("effort") === "unlimited" ? "No limit" : `${S.effort.find(item => item.id === option("effort"))?.name || "Medium"} effort`), icon("down")),
       h("button", { type: "button", class: `chip ${option("thinking") ? "on" : ""}`, "aria-pressed": String(!!option("thinking")), onclick: () => change({ thinking: !option("thinking") }) }, icon("spark"), h("span", {}, option("thinking") ? "Thinking on" : "Thinking off"))],
       team && who.team && h("button", { type: "button", class: `chip ${option("shift") ? "on" : ""}`, title: "How long the team works", onclick: event => menu(event.currentTarget, SHIFTS.map(([value, name, about]) => ({ name, about, on: option("shift") === value, run: () => change({ shift: value }) }))) }, icon("clock"), h("span", {}, option("until") ? `Until ${clock(option("until"))}` : SHIFTS.find(([value]) => value === option("shift"))?.[1] || `For ${option("shift")} minutes`), icon("down")),
@@ -230,7 +230,9 @@ function conversation(root, who, chat) {
 
   function pickModel(anchor) {
     const current = modelFor(chat || wanted, who);
-    menu(anchor, [...S.models.map(item => ({ name: item.name, about: [item.vision ? "sees images" : "text only", item.size ? bytes(item.size) : "external"].join(", "), on: item.id === current?.id, run: () => change({ model: item.id }) })), S.models.length && "-", { name: "Get more models", icon: "download", run: () => go("/models") }]);
+    const entry = item => ({ name: item.name, icon: item.online ? "cloud" : "models", about: [item.vision ? "sees images" : "text only", item.online ? `online, ${item.by}` : item.size ? bytes(item.size) : "external"].join(", "), on: item.id === current?.id, run: () => change({ model: item.id }) });
+    const near = S.models.filter(item => !item.online), away = S.models.filter(item => item.online);
+    menu(anchor, [...near.map(entry), near.length && away.length && "-", ...away.map(entry), S.models.length && "-", { name: "Get more models", icon: "download", run: () => go("/models") }]);
   }
 
   async function attach(chosen) {
@@ -455,7 +457,8 @@ function conversation(root, who, chat) {
 
   function facts(row) {
     const price = cost(spent.energy);
-    return spent.produced ? [row.model, `${spent.seconds.toFixed(1)} seconds`, `${spent.produced} tokens written`, row.speed && `${row.speed} tokens per second`, spent.energy > 0 && `${energy(spent.energy)}${price && `, ${price}`}`].filter(Boolean).join("\n") : "";
+    const source = S.models.find(item => item.online && item.name === row.model);
+    return spent.produced ? [source ? `${row.model}, online from ${source.by}` : row.model, `${spent.seconds.toFixed(1)} seconds`, `${spent.produced} tokens written`, row.speed && `${row.speed} tokens per second`, spent.energy > 0 && `${energy(spent.energy)}${price && `, ${price}`}`].filter(Boolean).join("\n") : "";
   }
 
   async function rewind(row) {
@@ -511,7 +514,7 @@ function conversation(root, who, chat) {
       fill(status, node);
     }
     if (live) live.thinkNode = node.querySelector(".faint");
-    if (view.state === "tool") node.querySelector(".faint").textContent = "";
+    if (view.state === "tool" || view.label) node.querySelector(".faint").textContent = "";
     const line = node.querySelector(".words");
     if (line.dataset.text !== words) {
       line.dataset.text = words;

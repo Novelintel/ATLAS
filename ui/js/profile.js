@@ -101,7 +101,7 @@ export function profileView(root, id, tab = "about", extra) {
     show();
     stops.push(on("bots", show));
     const day = briefingCard("bot", id);
-    const model = h("select", { onchange: () => change({ model: model.value }) }, h("option", { value: "" }, "Default model"), S.models.map(item => h("option", { value: item.id, selected: item.id === who.model }, item.name)));
+    const model = h("select", { onchange: () => change({ model: model.value }) }, h("option", { value: "" }, "Default model"), [["On this computer", false], ["Online", true]].map(([name, away]) => { const part = S.models.filter(item => !!item.online === away); return part.length > 0 && h("optgroup", { label: name }, part.map(item => h("option", { value: item.id, selected: item.id === who.model }, item.online ? `${item.name}, ${item.by}` : item.name))); }));
     const effort = h("select", { onchange: () => change({ effort: effort.value }) }, S.effort.map(item => h("option", { value: item.id, selected: item.id === (who.effort || "medium") }, item.name)));
     fill(body, h("div", { class: "stack", style: "gap:22px" }, picture, field("Name", name), field("Bio", bio), field("Model", model, "You can still switch the model in each chat."), field("Effort", effort, "How long it may think and work in new chats. No limit leaves out every limit for steps, thinking and time. You can still change it in each chat."), voicePicker(who.voice || S.settings.voice, who.voice_speed || 1, values => change(values)), h("section", {}, h("h3", { class: "group-name" }, "Daily briefing"), day.node)));
     stops.push(day.stop);

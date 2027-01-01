@@ -12,7 +12,7 @@ Support can also help with your own things, for example "Which hotel did Fred fi
 - **Tasks:** what is running, what is done and why something failed
 - **Your files:** the folders you chose under Settings, Your files
 
-Everything is off at first. Support only reads and never changes anything. It never sees passwords and keys. With a model on your computer nothing leaves it. With a model at another address, the parts for an answer go there. Below the answer you see where it was found, and a click opens it.
+Everything is off at first. Support only reads and never changes anything. It never sees passwords and keys. With a model on your computer nothing leaves it. With a model at another address, the parts for an answer go there. If you have both, Support takes the local one. Below the answer you see where it was found, and a click opens it.
 
 The answer is written by your own model. A page of the guide has the button **Take me there**, which opens the right place in ATLAS. Models can be wrong, the pages are exact. Without a model you get the page that fits best. Questions are kept only until you press **New conversation** or close ATLAS.
 
@@ -29,6 +29,7 @@ The answer is written by your own model. A page of the guide has the button **Ta
 - **Sidebar:** Today, Chat, Tasks, Second Brain, Inbox, Models, Hardware, Support, Settings
 - **Settings, You:** your name and picture
 - **Settings, Appearance:** light or dark, colours, text size, animations, welcome screen
+- **Models:** models on your computer, online models with their daily limit, Studio
 - **Settings, Models:** when the model is unloaded, largest context, temperature, models for other programs
 - **Settings, Your files:** folders that bots may search
 - **Settings, Voice:** microphone, speakers, speech recognition, voice packs
@@ -41,7 +42,16 @@ The answer is written by your own model. A page of the guide has the button **Ta
 
 ## What is new
 
-**1.13.0, this version**
+**1.14.0, this version**
+
+- **Online models, if you want them:** connect Claude, OpenAI, Google Gemini or OpenRouter with your own key under Models. A bot can do everything with them that it can do with a local model. Your local models stay first
+- **You always see it:** the word Online stands next to the model in the chat, and Models shows how many tokens you used
+- **Daily limit:** a long task cannot become expensive
+- **The chat tells you when a bot waits** because the company is busy, and when it tries again
+- **A local model goes on:** without internet, without credit or at the daily limit, a model on your computer finishes the work
+- **Other engines:** you can now choose how much of a chat a model at another address keeps in mind. Before, it was always 32k
+
+**1.13.0**
 
 - **Today:** your day on one page, with everything that is planned, running, done or waiting for your OK. It is the first entry in the sidebar
 - **Groups can work as a team:** the bots call each other with @ and the name, give each other work and check it, without you in between. Give each bot a role, and choose how long they work, also until you press Stop. Switch it on under Members in the profile of the group
@@ -657,6 +667,8 @@ If you have several, press **Use** at the one your bots should take. There is on
 
 ## Models
 
+**Recommended for this computer** names the models that fit your computer best, with their size and the expected speed. Press one to see its versions and download it.
+
 ATLAS looks for models that other apps have already downloaded, such as LM Studio, Ollama, Jan, GPT4All and Hugging Face, and for `.gguf` files in your folders. They appear under **Already on this computer**. Press **Use**, and ATLAS works with the file where it is, without a copy. If you delete it in the other app, it is gone in ATLAS too. Some models of Ollama have a format that only works there.
 
 Models shows what is installed. **Check for updates** asks Hugging Face and GitHub for newer versions, ATLAS never does that on its own. An update is downloaded next to the old version, checked and then swapped, so a failed download changes nothing. The settings of your bots stay. Models that you added as a file on your computer have no source, so they cannot be updated.
@@ -670,6 +682,30 @@ A download can be paused, continued and discarded. It also continues after a res
 Some large models consist of many small parts called experts and use only a few of them for each word. Their names often contain MoE or something like 35B-A3B. ATLAS keeps the parts that are used most on the graphics card and the others in memory. Such a model runs well even if it is several times larger than the graphics memory.
 
 If it does not fit into the memory either, ATLAS reads the missing parts from the drive while the model works. This needs a fast drive (NVMe SSD) and a graphics card, and it is slower. Models shows the expected speed before you download anything. Hardware shows how the work of the loaded model is shared.
+
+### Online models
+
+Optional. For hard tasks a bot can work with a model from the internet, also called a cloud model, such as Claude, GPT or Gemini. It can then do everything that it can do with a local one: use its Second Brain, files, programs, websites and the desktop, take calls, and work in groups or on a schedule. Your local models stay the default until you change that.
+
+1. Open **Models** and go to **Online models**
+2. Press **Connect** next to Claude, OpenAI, Google Gemini or OpenRouter. OpenRouter has one key for the models of many companies
+3. Press **Get a key**, make a key on the page of the company, and paste it
+4. Add a model from the list
+5. Choose it below the message field for one chat, or in the profile of a bot for its new chats
+
+Good to know:
+
+- **What is sent:** everything the bot reads while it works with such a model goes to that company. That is your messages, its notes, the files it opens and pictures of your screen. The word **Online** next to the model shows it. Local models send nothing
+- **What it costs:** you pay the company for what you use. A subscription such as ChatGPT Plus or Claude Pro does not include a key. Models shows the tokens of today and of the last 30 days, and the price if the company reports it
+- **Daily limit:** 10 million tokens for all online models together. You can change it or switch it off under Models
+- **Context:** how much of a chat the model keeps in mind. It is 200k at first. More costs more, because all of it is sent with every step
+- **Go on with a local model:** if there is no internet, no credit or the company does not answer, a model on your computer finishes the work. The chat tells you so. You can switch it off under Models
+- **Voices, dictation, pictures and videos** are always made on your computer
+- **Remove it:** the menu with the three dots next to the company, **Disconnect**, removes the key and its models
+
+The key is stored only on this computer and sent only to its company.
+
+For every other program or provider with an OpenAI compatible address, also on your own computer, press **Add another way**, **Use another engine**.
 
 ### Electricity
 
@@ -689,7 +725,7 @@ They get only the model, never your bots, chats, notes or files. Only programs o
 |---|---|---|
 | Chat, tasks, routines | Chat models | Finding and updating models |
 | Files, terminal, desktop apps | Dictation, calls, reading aloud, wake word | Web search and websites |
-| Second Brains, backups, export | Pictures and videos | Most connected apps and messengers |
+| Second Brains, backups, export | Pictures and videos | Most connected apps and messengers, online models |
 
 Settings, Internet shows the same list with the state of your computer. The sidebar shows **Offline** when there is no connection, and bots know it too.
 
@@ -746,7 +782,7 @@ Pack the folder as a zip file and add it under Settings, Plugins. Plugins are of
 
 ## Where your data is
 
-Everything stays in one folder on your computer, `~/.local/share/ATLAS`: chats, Second Brains, bots, accounts and models. ATLAS has no server and no account, and sends nothing to its authors. It goes online only for what you use, such as downloads, web search, websites, connected apps and messengers. A model that you connected from the internet gets what you write to it. Models installed on your computer send nothing.
+Everything stays in one folder on your computer, `~/.local/share/ATLAS`: chats, Second Brains, bots, accounts and models. ATLAS has no server and no account, and sends nothing to its authors. It goes online only for what you use, such as downloads, web search, websites, connected apps and messengers. If you connected an online model, its company gets what the bot reads while it works with it. Models installed on your computer send nothing.
 
 ## From your phone
 
@@ -776,6 +812,7 @@ For calls, connect Discord and press **Calls** next to it. Enter a voice channel
 ## If something does not work well
 
 - **The bot answers slowly:** choose a smaller model, a lower effort, or switch Thinking off. Close games and other programs that use the graphics card. Hardware shows how the work is shared
+- **An online model does not answer:** the chat shows the reason. Often the key is wrong, the account has no credit, or the daily limit is reached. Look under Models, Online models
 - **The first answer after a break takes longer:** the model is loaded again. Settings, Models, **Unload the model after** changes that
 - **The bot cannot see pictures or the screen:** it needs a model that understands pictures. Choose one under Models. For the screen, **See and control the desktop** under Settings, Safety has to be on as well
 - **The bot makes mistakes in long tasks:** use a larger model or a higher effort, and split the job into smaller ones

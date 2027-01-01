@@ -24,6 +24,11 @@ data="${XDG_DATA_HOME:-$HOME/.local/share}/ATLAS"
 app="$data/app"
 self="$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")"
 
+case "${1:-}" in
+  ""|--remove) ;;
+  *) echo "sh ATLAS.run installs ATLAS @VERSION@. sh ATLAS.run --remove removes it. Nothing was changed."; exit 0 ;;
+esac
+
 if [ "$(id -u)" = 0 ]; then
   echo "Please run this as your normal user, not as root."
   exit 1
