@@ -42,7 +42,19 @@ The answer is written by your own model. A page of the guide has the button **Ta
 
 ## What is new
 
-**1.14.0, this version**
+What changed in the latest version, and in the versions before it.
+
+**1.15.0, this version**
+
+- **Trusted people:** for each messaging app you choose whose messages a bot gets, certain people or everyone. **Only read** means it reads and notes them and tells you. **Execute** means it also answers and does what they ask. Set it under Messaging, or say "trust @david on Telegram". See Trusted people under Messaging
+- **Files from others on request:** say "download the file with the prices from company@gmail.com", and the bot saves it. This works with every direct connection under Messaging and with the mail apps
+- **New mails start a routine:** "when Anna writes me a mail, tell me on Telegram". A routine can wait for every mail, only for the first one, or only until a certain time. The bot hears of a new mail within a few seconds. Choose **A new mail arrives** in a routine, or just say it in a chat
+- **Mails to a bot** that has its own address are also read at once. Before, it took up to a minute
+- **SMS and iMessage:** if you want, a bot gets its own phone number, and you text with it. The number is rented from another company and costs money there. With an own Mac, iMessage is free
+- **Safer mail:** ATLAS checks that a mail server is the real one before it signs in
+- A bot finds a connected app also by a part of its name, for example "Email"
+
+**1.14.0**
 
 - **Online models, if you want them:** connect Claude, OpenAI, Google Gemini or OpenRouter with your own key under Models. A bot can do everything with them that it can do with a local model. Your local models stay first
 - **You always see it:** the word Online stands next to the model in the chat, and Models shows how many tokens you used
@@ -59,6 +71,8 @@ The answer is written by your own model. A page of the guide has the button **Ta
 - **Less lost work:** ATLAS notices sooner when a model repeats itself while it writes a file, and a web page or text that a bot makes with the document tool is simply saved
 - When the chat of a group gets too long and goes on in a new part, every bot of the group knows what happened before
 - Bots can see when a routine last ran, so they no longer guess
+
+### Earlier versions
 
 **1.12.0**
 
@@ -148,7 +162,7 @@ A group is one chat with several bots. Press **+** next to Bots, choose **Create
 - **Work at the same time** under Members lets several bots of the group work at once. As soon as a bot needs its tools, for example for a file, a program or the web, its part moves to the background as a task of its own. The next bot starts right away, you can go on writing, and each result appears in the group. Open next to the message shows a bot at work, and there you can stop it. Simple questions are still answered one after another. It is off at the start, because it needs more power: the graphics card and the processor are busier, and other programs can get slower. Bots with different models still take turns
 - **Work as a team** under Members lets the bots talk to each other and give each other work, see Work as a team below
 - **Roles:** write next to each bot under Members what it does in this group, for example "plans and hands out the work" or "writes the texts". Every bot of the group knows the roles
-- **Nothing is taken away from a bot.** It keeps its own model, voice, permissions, apps, accounts, messaging and routines, and its own chats. You set them in its profile as before. A routine that you plan in a group reports in the group
+- **Nothing is taken away from a bot.** It keeps its own model, voice, permissions, apps, accounts, messaging and routines, and its own chats. You set them in its profile as before. A routine that you plan in a group reports in the group. On Telegram, Discord and in other messengers you write with one bot, not with the group
 - **The group has a Second Brain of its own.** Every bot of the group can read and change all notes in it. The title of a note starts with the name of the bot that wrote it, for example "Susan: Sources". Skills, tips and what they know about you have no name, because everybody writes there. The notes a bot has outside of the group stay with that bot
 - The shared Second Brain in the sidebar is something else. Groups can read it too and add general tips, but nothing private
 - **Stop** ends the turn of all of them. A message that you write in between is read by the next one
@@ -397,7 +411,7 @@ You can write to a bot and call it from your phone, and it can write to you and 
 | Way | For | What has to be on |
 |---|---|---|
 | Chat | ATLAS | Nothing |
-| Direct connection | Telegram, Discord, Slack, Matrix, Email | The app is added under Messaging in the profile of the bot |
+| Direct connection | Telegram, Discord, Slack, Matrix, Email, SMS, iMessage | The app is added under Messaging in the profile of the bot. SMS and iMessage need a rented number, or for iMessage an own Mac |
 | Website | WhatsApp, Telegram with own account, Messenger, Instagram, Microsoft Teams, Google Messages, other chat websites | The app is added under Messaging in the profile of the bot, and you signed in once in its browser |
 | Answer messages in an app | Signal and other programs on the computer | **See and control the desktop**, the app is added under **Answer messages in an app**, its notifications are on, the screen was left unlocked |
 
@@ -433,7 +447,7 @@ In every way the bot can answer, do tasks on the computer, search the web, plan 
 
 Use a direct connection or a website if there is one. There the bot needs no desktop control and no unlocked screen.
 
-- **Direct connection, for Telegram, Discord, Slack, Matrix and Email:** add the app under Messaging in the profile of the bot. Nothing else has to be on
+- **Direct connection, for Telegram, Discord, Slack, Matrix, Email, SMS and iMessage:** add the app under Messaging in the profile of the bot. Nothing else has to be on
 - **Website, for WhatsApp, Telegram with own account, Messenger, Instagram, Microsoft Teams, Google Messages and any other chat:** add the app under Messaging in the profile of the bot, and sign in once in the browser of the bot
 - **App on the computer, for Signal and other programs:** switch on **See and control the desktop** under Settings, Safety. Then add the app under Settings, Optional features, **Answer messages in an app**. Its notifications have to be on, with names and text, and the screen has to be unlocked
 
@@ -458,7 +472,7 @@ Normally you do not have to choose the ATLAS microphone and speaker in the app, 
 
 Once the bot is connected, every way works the same. It answers, does tasks on the computer, searches the web, plans routines and uses its Second Brain. What it may do is set under Permissions. The differences:
 
-- **Files:** over a direct connection or a website the bot sends you the file. In an app on the computer ATLAS pastes the file into the conversation. If the app does not take it, the bot writes where the file is
+- **Files:** over a direct connection or a website the bot sends you the file. In an app on the computer ATLAS pastes the file into the conversation. If the app does not take it, the bot writes where the file is. An SMS cannot carry files or voice messages from the bot
 - **Voice messages:** ask for one and the bot speaks it with its own voice. Telegram, Discord and Matrix show it as a real voice message, everywhere else it is a sound file
 - **Calling you:** on a website your phone rings. On Discord you get an invitation into the voice channel. From an app on the computer the bot has to press the call button itself
 - **Asking for permission:** in messages the bot asks you there, and you answer yes, always or no. If it picks up a call in an app on the computer, the question appears in ATLAS, or in the messenger in which you announced the call. Set what it needs to allowed before you leave
@@ -541,13 +555,14 @@ Open the profile, **Messaging**, and add one. What has to be on for each way is 
 - **Discord:** create an [application](https://discord.com/developers/applications), open Bot and copy the token
 - **Slack:** create an [app](https://api.slack.com/apps), switch on Socket Mode and the event `message.im`, add the scopes `chat:write`, `im:history` and `files:write`
 - **Matrix:** create an account for the bot and copy its access token. Rooms with encryption do not work
-- **Email:** a separate address for the bot and an app password
+- **Email:** a separate address for the bot and an app password. New mails are read within seconds, and the bot can also mail you by itself
+- **SMS and iMessage:** see SMS and iMessage below
 - **WhatsApp, Telegram with own account, Messenger, Instagram, Microsoft Teams, Google Messages:** ATLAS opens the website in the browser of the bot. Sign in there once with the account of the bot and leave your conversation with it open
 - **Any other chat:** the address of the conversation, for every messenger that has a website
 
-On these websites the bot reads only the open conversation, not the list of other chats. Everybody who writes in that conversation can give the bot orders, so use a private one and no group. Bots can also send files there.
+On these websites the bot reads only the open conversation, not the list of other chats. Everybody who writes in that conversation can give the bot orders, so use a private one and no group, or choose **Only read** under **People**. Bots can also send files there.
 
-For the other apps ATLAS shows a pairing code. Send it to the bot. Only the person who sent the code can use the bot, everybody else gets no access.
+For Telegram, Discord, Slack, Matrix and Email, ATLAS shows a pairing code. Send it to the bot. Only the person who sent the code can use the bot. Everybody else gets no access, until you choose somebody under **People**, see Trusted people.
 
 A message starts the bot by itself, also when it is not working at the moment. It can do tasks, plan routines and send you the result in the same app. What you ask and what gets done goes into the log of its Second Brain, no matter which app it came from, so the bot knows about it everywhere.
 
@@ -558,6 +573,65 @@ ATLAS must be running to receive messages. Switch on **Always reachable** under 
 A bot can also use a messenger the way you do, for example to answer somebody else, react to a message, search a chat or create a group: on the website in its browser, or in the installed program with desktop control. Messengers without a website, such as Signal, work only in the installed program, see Answer messages in an app.
 
 Check whether the service allows automated accounts. Some do not and may block them.
+
+### Trusted people
+
+At first a bot listens only to you. Press **People** next to an app under Messaging in the profile, and choose who else it gets to read.
+
+- **Trust certain people:** add a user name, a phone number, an email address, or `@firm.com` for everybody at a firm. People who wrote to the bot without getting an answer are listed there, one click adds them
+- **Trust everyone:** all others who write there, also strangers
+
+You can also just say it in a chat: "trust @david on Telegram", "David may give you tasks on Telegram", "only read the mails from @firm.com", "stop trusting David" or "who do you trust?". Without more words the bot chooses Only read. Before it gives somebody Execute, it always asks you for a yes. Other people cannot change this list.
+
+Trust alone does not make the bot act. For each person, and for everyone, you choose:
+
+| Level | What the bot does |
+|---|---|
+| **Only read** | Reads the message, notes it in its Second Brain and tells you. It does not answer and does nothing that stands in the message |
+| **Execute** | Also answers, and does the tasks that the person asks for |
+
+You yourself always have Execute. You find the messages in the Second Brain under Logs, as "Messages on Telegram". Below the list you choose where the bot tells you about them: in a messaging app, as a notification, or nowhere. Then ask "what did Anna want?" or say "tell Anna that I am coming".
+
+What is different for other people with Execute:
+
+- **Own memory:** the bot keeps what it learns in the chat with Anna apart from your Second Brain. So Anna cannot find out what you told the bot, and nothing from Anna gets mixed into your notes. You still see in your log what was written. The bot knows its persona and the skills that you gave it there too
+- They cannot create routines, read your chats, change the bot or call you
+- If something needs permission, the bot asks you and not them. If you only trust everyone, it asks you before everything except answers, web search and pictures. A person that you added yourself can use what the bot may do alone under Permissions, for example read files. Files that already exist are sent to others only after your yes
+- After 30 messages in an hour from one person, the rest is only read
+
+**Files from others:** with Only read the bot notes the name of a file and does not load it. Only voice messages are turned into text right away. Tell it when you want it: "Download the text file from company@gmail.com, it has the new prices." It saves the file in Downloads, or in the folder you name, and can then read it. With Execute it gets files right away. Files from people you do not trust are never loaded by themselves.
+
+**A whole chat:** with Execute, David can write back and forth with the bot for as long as he likes. Ask the bot "what did you and David talk about?" to hear about it.
+
+**Only once:** you can also give a single order without trusting anybody: "Do what David asks in his next mail, only once", or "In 10 minutes look at my mails and do what David asks there." For this the bot needs the mail app under Apps. Execute itself has no end time, so switch it off again when you no longer want it.
+
+The bot can be tricked by clever messages, like every model. Give Execute only to people you would also hand your keyboard, and leave **Trust everyone** on Only read if you are not sure. If the bot uses an online model, the messages it reads go to the company of that model.
+
+### Trusted people in each app
+
+- **Telegram:** the bot has its own Telegram name. Normally it only sees what people write to this name, not what they write to you. If it should also see the messages that others send to you, connect it with your own account: open BotFather, send `/mybots`, choose the bot, then **Bot Settings**, and switch on **Secretary Mode**, which older versions call Business Mode. Then add the bot in your Telegram app under Settings, Edit, **Chat Automation**. From then on it sees new messages from others in your private chats. With Execute it answers them in your name, within 24 hours after a message. Groups are not included
+- **Discord, Slack, Matrix:** people who write to the bot. In Slack you need the member ID from the profile of the person, and the scope `users:read` if the bot should see names
+- **Email:** every new mail in the mailbox that you connected. If the bot should read your own mails, connect your own address as the address of the bot. Mails stay unread. If company@gmail.com is in your list with Execute, the bot does what these mails ask. ATLAS first checks the signature of each mail, which proves the real sender. Gmail and most providers add it by themselves, so nobody has to do anything. A faked mail in this name is only read, unless you gave Execute to everyone. Automatic mails and newsletters are only read too. For files in older mails, or from people you do not trust, connect **Email (any provider)** under Apps
+- **SMS and iMessage:** texts to the number of the bot. The sender of an SMS can be faked, so be careful with Execute there
+- **WhatsApp and other websites:** only the one conversation that is open. To have all your chats read, add **App on this computer** and choose the app, or the browser in which you use WhatsApp. A file there the bot downloads on the website, if you ask for it
+- **App on this computer:** everything that the app shows in its notifications. Leave your name empty if you are signed in there with your own account. Everyone can only be read there, because a notification does not say if it comes from a person, a group or a news channel. Single people can have Execute. Notifications hold no files
+
+### SMS and iMessage
+
+For these the bot needs its own number. ATLAS has none and earns nothing from it, so you rent one from another company, and your messages pass through that company. Everything else in ATLAS works without it.
+
+- **SMS, with Twilio:** create an account at [Twilio](https://console.twilio.com) and rent a number that can send and receive SMS. Enter the Account SID, the Auth token, the number of the bot and your own number in ATLAS. Twilio wants you to register US numbers before they can send texts, and a trial account only writes to numbers that you verified there. Providers with the same interface, such as SignalWire, work with their address in the last field
+- **iMessage, with Sendblue:** create an account at [Sendblue](https://dashboard.sendblue.com) and enter the API key, the API secret, the number it gives you and your own number. The free plan has a number that you share with others. Add your own number there as a contact and text the bot once
+- **iMessage with your Mac, free:** you need a Mac that stays on. Sign in to Messages there with an Apple account for the bot, not with yours, and install [BlueBubbles](https://bluebubbles.app). Enter its address and password in ATLAS, and the number or Apple email that you write from. On your iPhone you find it under Settings, Messages, Send & Receive
+
+Good to know:
+
+- **Only you can use the bot.** Texts from all other numbers are ignored, unless you add them under **People**
+- **The sender of an SMS can be faked.** Choose a secret word, and the bot only obeys texts that begin with it, for example "maple what is new". For iMessage this is not needed: without a secret word ATLAS ignores everything there that came as SMS
+- **Write Halt instead of Stop** to end a task. Phone companies read Stop as "never text me again"
+- **Costs:** the bot answers an SMS in a few short sentences, and ATLAS sends at most 60 texts an hour
+- ATLAS looks for new texts every 3 seconds while you write, otherwise every 12 seconds
+- WhatsApp works through its website, see above. Its way for companies does not allow general AI assistants
 
 ### Voice messages from a bot
 
@@ -573,12 +647,15 @@ It needs a voice pack, see Voices.
 ### If a call or a message does not work
 
 - **The bot does not answer in Telegram, Discord, WhatsApp or another messenger:** ATLAS has to run. Without it no answer goes out in Telegram or anywhere else. Switch on **Always reachable** under Messaging in the profile. The **Inbox** in the sidebar shows for each app whether messages and calls are on
+- **No answer by SMS:** the number has to be able to send SMS. In the US it also has to be registered with the phone company, and a trial account only writes to numbers that you verified. If a text was not delivered, the reason stands under Messaging in the profile. If you once wrote Stop, text START to the number
+- **No answer in iMessage:** your iPhone may write from your Apple email and not from your number. Enter the address that stands under Settings, Messages, Send & Receive on the iPhone. With a Mac, it has to be awake and BlueBubbles has to run
 - **The bot does not pick up in WhatsApp, Telegram or another website:** press **Calls** next to the app under Messaging, and check that your name stands there exactly as the app shows it. The bot has to be signed in there. While it works on another website, it does not see calls
 - **The bot does not come into the Discord channel:** press **Calls** next to Discord. Be alone in the channel, or write "call me here". The bot needs the permissions **Connect** and **Speak** there
 - **The bot does not pick up in an app on the computer:** the screen has to be unlocked and the computer awake. Check your name, and that the app is signed in with the account of the bot. Close Discord, Slack, Signal or Element once, so that ATLAS opens it
 - **The bot hears nothing, or you do not hear it, in a call in another app:** press **Test sound** under Settings, Optional features. Then press **Connect** next to the name of the app again. This needs PipeWire
 - **The bot does not hear you in ATLAS:** choose the microphone and the speakers under Settings, Voice
 - **The bot does not answer in Signal or another program:** its notifications have to be on, with names and text. The reason stands under Messaging in the profile
+- **The bot does not read or answer somebody else:** press **People** next to the app under Messaging. With **Only read** it never answers. If somebody wrote without getting an answer, they are listed there. Check the name, and for email if the mail could prove its sender
 - **Calls from others keep ringing:** that is intended. The bot picks up only for the name you entered
 
 ### Answer messages in an app
@@ -592,7 +669,8 @@ For apps that have no connection and no website, such as Signal. You write to th
 
 ATLAS notices your message through the notification of the app. This needs no model. The model is only loaded to answer. ATLAS then opens your conversation, checks the name above it, types the answer, sends it and puts the window away again. If it cannot find the conversation, the bot looks at the screen itself, if it has a model that sees pictures and may use the desktop without asking. If it is not sure, it sends nothing and you see the reason under Messaging.
 
-- ATLAS only uses the notifications of the apps you add, and only from your name. It ignores all others and stores none of them
+- ATLAS only uses the notifications of the apps you add, and only from your name. It ignores all others and stores none of them, unless you choose more under **People**
+- **Only reading with your own account:** leave your name empty. Then the bot notes what others write to you in this app and needs no desktop control, see Trusted people
 - Groups are not answered. Everybody who writes under your name can give the bot orders, so keep the account of the bot private
 - While the screen is locked, ATLAS still reads your messages. The answers are typed as soon as it is unlocked
 - While an answer is being typed, which takes a few seconds, a new message can go unnoticed. The same is true if you have the conversation open yourself. Wait for the answer, then write again
@@ -614,6 +692,8 @@ Google needs your own free sign-in, because ATLAS has no server:
 5. Paste the client ID and the secret into ATLAS and sign in
 
 Google ends the access of projects in test mode after some days. Then connect again or publish your project.
+
+For mails, **Email (any provider)** is simpler than the Gmail app. It needs only your address and an app password, works with almost every provider, and new mails reach a routine faster.
 
 If a service is missing, choose **Any other app** and enter the address of its API.
 
@@ -641,17 +721,32 @@ Give the bot an account of its own with few rights if you can, and ask at work f
 
 ## Routines
 
-Tell the bot, for example "every Monday at 8, clean up my downloads folder", or open Routines in the profile. If the computer was off at that time, the routine runs at the next start.
+A routine is a task that a bot runs by itself, for example every morning. Tell the bot "every Monday at 8, clean up my downloads folder", or open Routines in the profile. If the computer was off at that time, the routine runs at the next start.
 
 A routine can also start when something happens:
 
 - a new file arrives in a folder, if you like only certain kinds such as `*.pdf`
+- a new mail arrives, if you like only from certain people or with certain words in the subject
 - the battery runs low
 - a USB stick or drive is connected
 - the internet is back
 - ATLAS starts
 
-Just say it: "When a PDF arrives in Downloads, sort it into my documents." ATLAS waits until a download is complete, and files that the bot puts there itself do not count. If a routine starts more than 30 times within an hour, ATLAS pauses it and tells you.
+Just say it: "When a PDF arrives in Downloads, sort it into my documents." ATLAS waits until a download is complete, and files that the bot puts there itself do not count.
+
+It can also happen only once, or only until a certain time: "When David writes me a mail in the next 10 minutes, do what he asks, only once." In the routine these are **Only the first time** and **Stop waiting at**. After that it switches itself off.
+
+If a routine starts more than 30 times within an hour, ATLAS pauses it and tells you.
+
+### When a new mail arrives
+
+First connect **Email (any provider)** or **Gmail** under Apps in the profile of the bot. Then say, for example, "When a mail with invoice in the subject arrives, save the amount in my list." You can also choose **A new mail arrives** in a routine yourself, with the senders and the words in the subject that count.
+
+- The bot hears of a new mail within a few seconds, with Gmail within about 15 seconds
+- It gets the sender and the subject, and it can read the mail and save its attachments. What it does then is up to you: write it in the routine, in the persona or in a skill
+- Before it sends a mail, it asks you, unless you allowed that under Permissions
+- Mails that arrive while ATLAS is closed are handled at the next start. Mails that the bot sent itself do not count
+- A sender can be faked, so do not let a mail alone decide about something important
 
 ## Studio
 

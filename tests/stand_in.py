@@ -8,6 +8,7 @@ script = []
 seen = []
 notes = []
 answers = []
+short = []
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -20,7 +21,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if answers and '"better"' in json.dumps([question.get("response_format"), question.get("json_schema")]):
             step = {"text": answers.pop(0)}
         elif question.get("response_format") or "json_schema" in question:
-            step = {"text": json.dumps({"notes": notes, "title": "A title", "user_facts": [], "lessons": [], "tips": [], "skill": {"title": "", "steps": ""}})}
+            step = {"text": json.dumps({"notes": notes, "messages": short, "title": "A title", "user_facts": [], "lessons": [], "tips": [], "skill": {"title": "", "steps": ""}})}
         else:
             step = script.pop(0) if script else {"text": "All done."}
             step = step(question) if callable(step) else step

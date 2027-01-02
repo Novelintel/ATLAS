@@ -50,7 +50,7 @@ class VoiceMessageTests(Base):
         store.change("bots", self.bot["id"], channels=[item])
         link, sent = Telegram(self.bot["id"], item), []
         link.deliver = lambda text, files=(), place=None, voice=False: sent.append((text, len(files), voice))
-        link.typing = lambda: None
+        link.typing = lambda place=None: None
         channels.items["t1"] = link
         self.addCleanup(channels.items.pop, "t1", None)
         self.script(*steps)

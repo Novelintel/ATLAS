@@ -23,6 +23,7 @@ from .jobs import jobs
 from .lab import lab
 from .library import library
 from .log import background, guard, log, trace
+from .mails import watches
 from .office import preview
 from .skills import clean as clean_skills, record as skill_record
 from .server import Server
@@ -137,7 +138,7 @@ def finish():
     ended.set()
     log("main", "closing")
     server.live = False
-    for work in (awake.release, wake.close, share.close, teacher.cancel, pickup.close, calls.end, lines.give_back, lines.close, library.close, lab.leave, support.stop, tasks.close, channels.close_all, chats.close, mcp.servers.close, voice.stop_reading, browsers.close, close_desktop, voice.restart, engine.shut, store.close):
+    for work in (awake.release, wake.close, share.close, teacher.cancel, pickup.close, calls.end, lines.give_back, lines.close, library.close, lab.leave, support.stop, tasks.close, watches.close, channels.close_all, chats.close, mcp.servers.close, voice.stop_reading, browsers.close, close_desktop, voice.restart, engine.shut, store.close):
         try:
             work()
         except Exception:

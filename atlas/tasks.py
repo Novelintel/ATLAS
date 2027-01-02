@@ -249,7 +249,7 @@ class Tasks:
         if chat and self.running(chat["id"]):
             chat = None
         old = bool(chat)
-        chat = chat or self.new_chat(bot, title[:60], "task", titled=True, memory=source.get("memory", True) if source else True, watch=bool(source and source.get("watch")), folder=source.get("folder", "") if source else "", brain_id=(source.get("brain_id") or source["id"]) if source else None, model=source.get("model") if source else None, channel=channel, **({"group": source["group"]} if source and source.get("group") else {}))
+        chat = chat or self.new_chat(bot, title[:60], "task", titled=True, memory=source.get("memory", True) if source else True, watch=bool(source and source.get("watch")), folder=source.get("folder", "") if source else "", brain_id=(source.get("brain_id") or source["id"]) if source else None, model=source.get("model") if source else None, channel=channel, **{key: source[key] for key in ("group", "guest") if source and source.get(key)})
         if old:
             task = self.update(again, state="running", title=" ".join(title.split())[:90], instructions=instructions, activity="starting", started=time.time(), finished=0, reason="", tries=0, by_user=False, origin=origin)
         else:

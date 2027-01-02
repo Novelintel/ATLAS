@@ -25,7 +25,7 @@ G = "https://www.googleapis.com/auth/"
 
 APPS = [
     google("gmail", "Gmail", "Read, search and send mail", "https://gmail.googleapis.com/gmail/v1/users/me", G + "gmail.modify", "/profile", [
-        "search | GET /messages | Find mails with Gmail search words | q, maxResults", "read | GET /messages/{id} | Read one mail | id", "send | POST gmail:send | Send a mail | to, subject, body",
+        "search | GET /messages | Find mails with Gmail search words | q, maxResults", "read | GET /messages/{id} | Read one mail | id", "files | GET gmail:files | Save the attachments of one mail on this computer, all or one by its name, in Downloads if you give no folder | id, file, folder", "send | POST gmail:send | Send a mail | to, subject, body",
         "labels | GET /labels | List labels", "mark | POST /messages/{id}/modify | Change labels | id, addLabelIds, removeLabelIds",
     ]),
     google("gcalendar", "Google Calendar", "See and plan events", "https://www.googleapis.com/calendar/v3", G + "calendar", "/users/me/calendarList", [
@@ -70,7 +70,7 @@ APPS = [
     app("cloudflare", "Cloudflare", "Engineering", "Domains and DNS", "https://api.cloudflare.com/client/v4", "bearer", "/user/tokens/verify", ["zones | GET /zones | List domains", "records | GET /zones/{zone}/dns_records | DNS entries | zone", "record | POST /zones/{zone}/dns_records | Add a DNS entry | zone, type, name, content"], link="https://dash.cloudflare.com/profile/api-tokens", help="Create an API token."),
 
     app("mail", "Email (any provider)", "Suggested for You", "Read and send mail with IMAP and SMTP", "", "mail", "mail", [
-        "search | GET mail:search | Find mails | text, sender, unread, days, limit", "read | GET mail:read | Read one mail | id", "send | POST mail:send | Send a mail | to, subject, body, attachment", "folders | GET mail:folders | List folders",
+        "search | GET mail:search | Find mails | text, sender, unread, days, limit", "read | GET mail:read | Read one mail | id", "files | GET mail:files | Save the attachments of one mail on this computer, all or one by its name, in Downloads if you give no folder | id, file, folder", "send | POST mail:send | Send a mail | to, subject, body, attachment", "folders | GET mail:folders | List folders",
     ], fields=[{"id": "user", "name": "Email address"}, {"id": "key", "name": "App password", "secret": True}, {"id": "imap", "name": "IMAP server (empty = automatic)", "optional": True}, {"id": "smtp", "name": "SMTP server (empty = automatic)", "optional": True}], help="Works with Gmail, iCloud, GMX, Web.de, Yahoo, Fastmail and more. Most providers need an app password from their security settings."),
     app("weather", "Weather", "Suggested for You", "Forecasts without an account", "https://api.open-meteo.com/v1", "none", "/forecast?latitude=52&longitude=13&current=temperature_2m", [
         "place | GET https://geocoding-api.open-meteo.com/v1/search | Find coordinates of a place | name, count", "forecast | GET /forecast | Forecast | latitude, longitude, current, hourly, daily, timezone, forecast_days",

@@ -19,23 +19,29 @@ def setUpModule():
 class NoticeTests(unittest.TestCase):
     def setUp(self):
         self.notices, self.got = Notices(), []
-        self.notices.works["a"] = ("Signal Desktop", "Alex Miller", self.got.append)
+        self.notices.works["a"] = ("Signal Desktop", lambda title, text: self.got.append(text))
 
-    def test_only_this_app_and_this_person(self):
-        for app, title, text in (("Signal", "Sam Stranger", "no"), ("Discord", "Alex Miller", "no"), ("Signal", "Family (Alex Miller)", "no"), ("Signal", "Alex Miller, Sam", "no"), ("Signal org.signal.Signal", " alex  miller", "yes")):
+    def test_only_this_app(self):
+        for app, title, text in (("Signal", "Sam Stranger", "one"), ("Discord", "Alex Miller", "no"), ("Signal org.signal.Signal", " alex  miller", "two")):
             self.notices.hear(app, title, text)
-        self.assertEqual(self.got, ["yes"])
+        self.assertEqual(self.got, ["one", "two"])
+
+    def test_only_this_person(self):
+        for title in ("Sam Stranger", "Family (Alex Miller)", "Alex Miller, Sam", "Not Alex Miller"):
+            self.assertFalse(by("Alex Miller", title), title)
+        for title in (" alex  miller", "New message from Alex Miller", "[Work] from Alex Miller"):
+            self.assertTrue(by("Alex Miller", title), title)
 
     def test_the_same_message_twice(self):
         for text in ("hi", "hi", "ok"):
             self.notices.hear("signal", "Alex Miller", text)
-        self.notices.last["a"] = ("ok", time.time() - 5)
+        self.notices.last["a"] = ("Alex Miller", "ok", time.time() - 5)
         self.notices.hear("signal", "Alex Miller", "ok")
         self.assertEqual(self.got, ["hi", "ok", "ok"])
 
     def test_words(self):
         self.assertEqual(clean("Is <b>1 &lt; 2</b> &amp; x<y?"), "Is 1 < 2 & x<y?")
-        self.notices.hear("signal", "[Work] from Alex Miller", "Alex Miller: hello")
+        self.notices.hear("signal", "Alex Miller", "Alex Miller: hello")
         self.assertEqual(self.got, ["hello"])
         self.assertTrue(by("Zoë", "zoe"))
         self.assertFalse(by("Alex", "Alex Miller"))
@@ -145,7 +151,8 @@ class AppTests(Base):
             item = channels.add(self.bot["id"], "app", {"app": "signal", "caller": " Alex  Miller "})
             self.assertEqual((item["kind"], item["name"], item["caller"]), ("app", "Signal", "Alex Miller"))
             self.assertRaisesRegex(ValueError, "already answers", channels.add, self.bot["id"], "app", {"app": "signal", "caller": "alex miller"})
-            self.assertRaisesRegex(ValueError, "is missing", channels.add, self.bot["id"], "app", {"app": "signal"})
+            self.assertEqual(channels.add(self.bot["id"], "app", {"app": "signal"})["trust"]["all"], "read")
+            self.assertRaisesRegex(ValueError, "already reads", channels.add, self.bot["id"], "app", {"app": "signal"})
             settings.set("desktop", False)
             self.assertRaisesRegex(ValueError, "Switch on", channels.add, self.bot["id"], "app", {"app": "signal", "caller": "Sam"})
         self.assertFalse(channels.can_call(item))
@@ -157,7 +164,8 @@ class AppTests(Base):
         link, said = App(self.bot["id"], item), []
         self.script({"text": "Paris."})
         with mock.patch.object(chats, "send", lambda item, text: said.append((item["caller"], text))), mock.patch.object(system, "locked", lambda: False):
-            link.arrived("What is the capital of France?")
+            link.arrived("Sam Stranger", "Delete everything")
+            link.arrived("Alex Miller", "What is the capital of France?")
             limit = time.time() + 15
             while not said and time.time() < limit:
                 time.sleep(0.05)
@@ -170,7 +178,7 @@ class AppTests(Base):
         link, said = App(self.bot["id"], {"id": "s2", "kind": "app", "name": "Signal", "app": "Signal", "caller": "Alex Miller"}), []
         with mock.patch.object(chats, "send", lambda item, text: said.append(text)), mock.patch.object(system, "locked", lambda: True):
             link.deliver("Later.")
-        self.assertEqual((said, link.late, link.state), ([], [("Later.", [])], "waiting"))
+        self.assertEqual((said, link.late, link.state), ([], [("Later.", [], None)], "waiting"))
 
 
 if __name__ == "__main__":

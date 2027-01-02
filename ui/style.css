@@ -77,7 +77,7 @@ input[type=range]::-moz-range-track{height:4px;border-radius:2px;background:var(
 .list{border:1px solid var(--line);border-radius:12px;background:var(--panel);overflow:hidden}
 .item{display:flex;align-items:center;gap:13px;padding:calc(11px*var(--gap)) 15px;min-height:52px}.item+.item{border-top:1px solid var(--line)}
 button.item{width:100%}button.item:hover{background:var(--raise)}
-.item p{line-height:1.4}.item .small{color:var(--soft)}
+.item p{line-height:1.4}.item .small{color:var(--soft)}.item .small.bad{color:var(--bad)}
 .empty{padding:46px 24px;text-align:center;color:var(--soft);display:flex;flex-direction:column;align-items:center;gap:12px}.empty svg.i{width:34px;height:34px;color:var(--faint)}
 .tag{display:inline-flex;align-items:center;gap:5px;font-size:.81em;padding:1px 8px;border-radius:6px;background:var(--raise);color:var(--soft);white-space:nowrap}.tag.good{color:var(--good)}.tag.accent{color:var(--accent)}.tag.bad{color:var(--bad)}.tag.warn{color:var(--warn)}
 .bar{height:5px;border-radius:3px;background:var(--line);overflow:hidden}.bar i{display:block;height:100%;background:var(--accent);border-radius:3px;transition:width .4s var(--ease)}

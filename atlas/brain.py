@@ -335,6 +335,11 @@ class Brain:
         return [self] + self.sides
 
 
+class Shelf(Brain):
+    def notes(self):
+        return [note for note in super().notes() if note["section"] == "Skills" and note["by"] != "bot"]
+
+
 class TeamBrain(Brain):
     def __init__(self, team, bot=None):
         super().__init__(f"group:{team['id']}", paths.inside(paths.GROUPS, paths.safe_name(team["id"])), TEAM, team["name"])
@@ -431,9 +436,9 @@ def shared():
     return Brain("shared", paths.SHARED_BRAIN, SHARED, "Shared").prepare()
 
 
-def of_bot(bot_id):
+def of_bot(bot_id, kind=Brain):
     bot = store.get("bots", bot_id)
-    return Brain(f"bot:{bot_id}", paths.inside(paths.BOTS, paths.safe_name(bot_id), "brain"), PERSONAL, bot["name"] if bot else "Bot").prepare()
+    return kind(f"bot:{bot_id}", paths.inside(paths.BOTS, paths.safe_name(bot_id), "brain"), PERSONAL, bot["name"] if bot else "Bot").prepare()
 
 
 def of_team(team, bot=None):
@@ -452,8 +457,10 @@ def home_of(chat, bot_id=None):
 
 
 def of_chat(chat, bot_id=None):
-    if not chat.get("memory", True):
-        return own_of(chat).prepare()
+    if chat.get("guest") or not chat.get("memory", True):
+        own = own_of(chat).prepare()
+        own.sides = [of_bot(bot_id or chat["bot_id"], Shelf)] if chat.get("guest") else []
+        return own
     home, own = home_of(chat, bot_id), own_of(chat)
     if own.folder.is_dir():
         home.sides.insert(0, own)

@@ -19,7 +19,7 @@ from .library import library
 from .office import preview
 from .permissions import approvals
 from .share import key as share_secret, share
-from .store import settings, store
+from .store import marks, settings, store
 from .support import support
 from .tasks import tasks
 from .voice import dictation, voice
@@ -184,7 +184,7 @@ def chat_fork(chat_id, message_id):
     chat, row = store.get("chats", chat_id), store.get("messages", message_id)
     if not chat or not row or row["chat_id"] != chat_id:
         raise ValueError("This message does not exist anymore")
-    kept = {key: chat[key] for key in ("memory", "effort", "thinking", "model", "watch", "folder") if key in chat}
+    kept = {key: chat[key] for key in ("memory", "effort", "thinking", "model", "watch", "folder", "guest") if key in chat}
     title = f"{chat['title'][:70]} (copy)"
     fresh = groups.new_chat(groups.get(chat["bot_id"]), title=title, titled=True, **{key: value for key, value in kept.items() if key not in ("model", "effort")}) if chat.get("kind") == "group" else tasks.new_chat(bots.get(chat["bot_id"]), title, titled=True, **kept)
     for item in store.messages(chat_id):
@@ -366,9 +366,16 @@ def channel_calls(bot_id, id, on, values=None):
     channels.let_call(bot_id, id, on, values or {})
 
 
+@action("channel.trust")
+def channel_trust(bot_id, id, values):
+    return channels.trust(bot_id, id, values)
+
+
 @action("channel.remove")
 def channel_remove(bot_id, id):
     channels.close(id)
+    marks.set(f"people:{id}", None)
+    marks.set(f"files:{id}", None)
     bots.drop_part(bot_id, "channels", id)
 
 

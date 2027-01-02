@@ -141,7 +141,7 @@ class ReachTests(Base):
         self.channel = channels.CLASSES["discord"](self.bot["id"], self.item)
         self.sent = []
         self.channel.deliver = lambda text, files=(), place=None, voice=False: self.sent.append(text)
-        self.channel.typing = lambda: None
+        self.channel.typing = lambda place=None: None
         channels.channels.items[self.item["id"]] = self.channel
 
     def tearDown(self):
@@ -230,7 +230,7 @@ class ReachTests(Base):
         item = bots.add_part(self.bot["id"], "channels", {"kind": kind, "name": kind.capitalize(), "code": "atlas-z", "url": ""}, {"token": "x", "app": "y"})
         channel, sent = channels.CLASSES[kind](self.bot["id"], item), []
         channel.deliver = lambda text, files=(), place=None, voice=False: sent.append(text)
-        channel.typing = lambda: None
+        channel.typing = lambda place=None: None
 
         class Socket:
             def __init__(self, url):

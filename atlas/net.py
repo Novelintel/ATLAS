@@ -21,13 +21,16 @@ class Offline(Exception):
 
 
 class Checked(urllib.request.HTTPRedirectHandler):
-    def __init__(self, allowed):
+    def __init__(self, allowed=None):
         self.allowed = allowed
 
     def redirect_request(self, call, file, code, message, headers, address):
-        if not self.allowed(address):
+        if self.allowed and not self.allowed(address):
             raise ValueError("This page leads to an address inside your own network, so it was not opened")
-        return super().redirect_request(call, file, code, message, headers, address)
+        fresh = super().redirect_request(call, file, code, message, headers, address)
+        if fresh and urllib.parse.urlsplit(address).netloc != urllib.parse.urlsplit(call.full_url).netloc:
+            fresh.headers.pop("Authorization", None)
+        return fresh
 
 
 def request(url, method=None, headers=None, data=None, form=None, timeout=30, raw=False, limit=20 << 20, allowed=None):
@@ -40,8 +43,7 @@ def request(url, method=None, headers=None, data=None, form=None, timeout=30, ra
         body = urllib.parse.urlencode(form).encode()
         head["Content-Type"] = "application/x-www-form-urlencoded"
     call = urllib.request.Request(url, data=body, headers=head, method=method)
-    dial = urllib.request.build_opener(Checked(allowed)).open if allowed else urllib.request.urlopen
-    with dial(call, timeout=timeout) as response:
+    with urllib.request.build_opener(Checked(allowed)).open(call, timeout=timeout) as response:
         content = response.read(limit)
         if raw:
             return content, response.headers

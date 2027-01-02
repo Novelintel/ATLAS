@@ -79,7 +79,7 @@ function botList(root, current, chat) {
     const working = S.runs.has(item.id);
     const mark = item.kind === "channel" ? "send" : item.kind === "task" ? "tasks" : null;
     const node = h("div", { class: `chat-line ${item.id === chat?.id ? "on" : ""}` },
-      h("button", { type: "button", class: "grow row", onclick: () => go(`/chat/${item.id}`), title: item.title }, mark && icon(mark), h("span", { class: "cut grow" }, item.title || "New chat"), !item.memory && h("span", { class: "tag" }, "own memory"), working && (S.runs.get(item.id).place?.kind === "screen" ? h("span", { class: "at-screen", title: "Is using your screen" }, icon("eye")) : h("span", { class: "dot live" }))),
+      h("button", { type: "button", class: "grow row", onclick: () => go(`/chat/${item.id}`), title: item.title }, mark && icon(mark), h("span", { class: "cut grow" }, item.title || "New chat"), !item.memory && !item.guest && h("span", { class: "tag" }, "own memory"), working && (S.runs.get(item.id).place?.kind === "screen" ? h("span", { class: "at-screen", title: "Is using your screen" }, icon("eye")) : h("span", { class: "dot live" }))),
       iconButton("more", "Options", event => chatMenu(event.currentTarget, item, chat), "tiny"));
     return node;
   }
@@ -176,17 +176,18 @@ function conversation(root, who, chat) {
 
   function passed() {
     const latest = chat && newest(chat);
-    const over = !!latest && latest.id !== chat.id;
-    composer.hidden = over;
-    closed.hidden = !over;
+    const over = !!latest && latest.id !== chat.id, guest = !over && chat?.guest;
+    composer.hidden = over || !!guest;
+    closed.hidden = !over && !guest;
+    if (guest) fill(closed, icon("info"), h("span", { class: "grow soft" }, `${who.name} talks with ${guest.name} here. If you want to tell ${guest.name} something, ask ${who.name} in your own chat.`));
     if (over) fill(closed, icon("info"), h("span", { class: "grow soft" }, S.runs.has(latest.id) ? `This part is full. ${who.name} is working in the newest part.` : "This part is full. The conversation goes on in the newest part."), S.runs.has(latest.id) && h("span", { class: "dot live" }), button("Open it", { kind: "tiny main", click: () => go(`/chat/${latest.id}`) }));
   }
 
   function tools() {
     title.textContent = chat?.title || "New chat";
     fill(header_tools,
-      h("label", { class: "memory", title: option("memory") ? `Notes are shared with the other chats of ${who.name}` : `${who.name} still saves notes, but only for this chat` }, icon("brain"), h("span", {}, "Memory"), toggle(option("memory"), switchMemory, "Memory")),
-      !team && iconButton("phone", `Call ${who.name}`, event => callMenu(event.currentTarget, call)),
+      !chat?.guest && h("label", { class: "memory", title: option("memory") ? `Notes are shared with the other chats of ${who.name}` : `${who.name} still saves notes, but only for this chat` }, icon("brain"), h("span", {}, "Memory"), toggle(option("memory"), switchMemory, "Memory")),
+      !team && !chat?.guest && iconButton("phone", `Call ${who.name}`, event => callMenu(event.currentTarget, call)),
       chat && iconButton("more", "Options", event => chatMenu(event.currentTarget, chat, chat)));
     const model = modelFor(chat || wanted, who);
     fill(options,

@@ -6,6 +6,7 @@ import { supportRights } from "./support.js";
 import { jobBar } from "./models.js";
 import { changesList } from "./undo.js";
 import { needVoice } from "./call.js";
+import { peopleDialog, peopleText } from "./people.js";
 import { libraryPart } from "./library.js";
 import { addSkill } from "./skills.js";
 import { LOOKS } from "./brain.js";
@@ -16,9 +17,9 @@ async function appDialog(calls) {
   api("appcalls.apps").then(found => fill(known, found.map(name => h("option", { value: name }))), () => {});
   const app = h("input", { type: "text", list: "installed-apps", autocomplete: "off", placeholder: calls ? "Telegram" : "Signal" }), caller = h("input", { type: "text", autocomplete: "off", placeholder: "Alex Miller" });
   const who = h("select", {}, S.bots.map(item => h("option", { value: item.id }, item.name)));
-  const send = () => calls ? run("appcalls.add", { app: app.value, bot_id: who.value, caller: caller.value }, "The bot picks up now") : run("channel.add", { bot_id: who.value, kind: "app", values: { app: app.value, caller: caller.value } }, "The bot answers there now");
-  dialog(calls ? "Pick up calls in an app" : "Answer messages in an app", [known, field("App", app, `A program on this computer, such as ${calls ? "Telegram Desktop" : "Signal"}.`), field("Bot", who), field("Your name in this app", caller, calls ? "Exactly as the app shows it when you call. Calls from everybody else are not answered." : "Exactly as the app shows it above your messages. Messages from everybody else are ignored."),
-    h("div", { class: "note" }, icon("warn"), h("div", { class: "grow" }, h("b", {}, "The bot needs its own account"), h("p", { class: "small" }, calls ? "Sign in to the app on this computer with a second account, not with yours, because nobody can call themselves. Some services do not allow accounts that are run by a program." : "Sign in to the app on this computer with a second account, not with yours. Some services do not allow accounts that are run by a program. Everybody who writes under your name can give the bot orders."))),
+  const send = () => calls ? run("appcalls.add", { app: app.value, bot_id: who.value, caller: caller.value }, "The bot picks up now") : run("channel.add", { bot_id: who.value, kind: "app", values: { app: app.value, caller: caller.value } }, caller.value.trim() ? "The bot answers there now" : "The bot reads there now");
+  dialog(calls ? "Pick up calls in an app" : "Answer messages in an app", [known, field("App", app, `A program on this computer, such as ${calls ? "Telegram Desktop" : "Signal"}.`), field("Bot", who), field("Your name in this app", caller, calls ? "Exactly as the app shows it when you call. Calls from everybody else are not answered." : "Exactly as the app shows it above your messages. Leave it empty if the bot should only read the messages that you get there with your own account."),
+    h("div", { class: "note" }, icon("warn"), h("div", { class: "grow" }, h("b", {}, "The bot needs its own account"), h("p", { class: "small" }, calls ? "Sign in to the app on this computer with a second account, not with yours, because nobody can call themselves. Some services do not allow accounts that are run by a program." : "To write with the bot, sign in to the app on this computer with a second account, not with yours. Some services do not allow accounts that are run by a program. Everybody who writes under your name can give the bot orders."))),
     h("p", { class: "small soft" }, calls ? "ATLAS has to run and the screen has to stay unlocked. If an app does not show its buttons, such as Discord that was opened without ATLAS, the bot looks at the screen. For that it needs a model that sees pictures, and the permission to use the desktop without asking." : "ATLAS reads the notifications of this app, so they have to be on and show names and text. The answer is typed in the app, so the screen has to stay unlocked. For Telegram, Discord, Slack, Matrix and Email use the direct connection under Messaging in the profile of the bot. It is more reliable.")],
     [{ name: "Cancel", kind: "plain" }, { name: "Switch on", kind: "main", run: async () => await send() === undefined ? false : undefined }]);
 }
@@ -221,7 +222,7 @@ export function settingsView(root, part = "you") {
       const writing = () => {
         const list = S.bots.flatMap(item => (item.channels || []).filter(part => part.kind === "app").map(part => [item, part]));
         fill(written, h("section", { class: "stack", style: "gap:10px" }, h("h3", { class: "group-name" }, "Answer messages in an app"), h("p", { class: "small soft" }, "For apps without a connection under Messaging, such as Signal. You write to the bot in that app from your phone, and it answers there."),
-          list.length > 0 && h("div", { class: "list" }, list.map(([item, part]) => { const state = S.channels[part.id] || {}; return line(part.name, [`${item.name} answers when ${part.caller} writes`, state.problem && h("span", { class: "bad" }, `. ${state.problem}`)], iconButton("trash", "Remove", () => run("channel.remove", { bot_id: item.id, id: part.id }))); })),
+          list.length > 0 && h("div", { class: "list" }, list.map(([item, part]) => { const state = S.channels[part.id] || {}; return line(part.name, [[part.caller ? `${item.name} answers when ${part.caller} writes` : item.name, peopleText(part)].filter(Boolean).join(". "), state.problem && h("span", { class: "bad" }, `. ${state.problem}`)], [button("People", { icon: "users", kind: "tiny plain", click: () => peopleDialog(item.id, part) }), iconButton("trash", "Remove", () => run("channel.remove", { bot_id: item.id, id: part.id }))]); })),
           h("div", {}, button("Add an app", { icon: "plus", kind: "tiny", click: () => appDialog(false) }))));
       };
       waiting();

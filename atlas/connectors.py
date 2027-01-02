@@ -12,7 +12,9 @@ import mimetypes
 import re
 import secrets
 import smtplib
+import socket
 import sqlite3
+import ssl
 import threading
 import time
 import urllib.error
@@ -21,7 +23,7 @@ from pathlib import Path
 
 from . import bots, catalog, code, mcp, net, system
 from .documents import Reader
-from .errors import explain
+from .errors import explain, nearby
 from .store import vault
 
 SERVERS = {
@@ -31,8 +33,18 @@ SERVERS = {
 }
 
 
+SENT = {}
+
+
 class AppError(ValueError):
     pass
+
+
+def own(key, bot_id):
+    if key and bot_id:
+        SENT[str(key)] = bot_id
+        while len(SENT) > 500:
+            SENT.pop(next(iter(SENT)))
 
 
 def public(app):
@@ -132,7 +144,7 @@ def send(app, values, method, path, query=None, body=None, form=False):
     try:
         if form:
             return net.request(url, method, headers, form=flatten(body or {}), timeout=40)
-        return net.request(url, method, headers, body if method != "GET" else None, timeout=40)
+        return net.request(url, method, headers, body if method != "GET" else None, timeout=40, limit=60 << 20)
     except urllib.error.HTTPError as error:
         detail = error.read(1500).decode("utf-8", "replace")
         if error.code in (401, 403):
@@ -155,10 +167,15 @@ def flatten(value, prefix=""):
 
 def find(bot, identity):
     wanted = str(identity).lower()
-    for key in ("id", "name", "app"):
+    for key in ("id", "name", "app", "who"):
         for link in bot.get("apps", []):
-            if wanted == link[key].lower():
+            if wanted == str(link.get(key) or "").lower():
                 return link, catalog.BY_ID[link["app"]]
+    close = [link for link in bot.get("apps", []) if wanted and link["name"].lower().startswith(wanted)]
+    if len(close) == 1:
+        return close[0], catalog.BY_ID[close[0]["app"]]
+    if any(wanted in (link["id"], link.get("kind"), link["name"].lower()) for link in bot.get("channels", [])):
+        raise AppError(f"{identity} is a messenger, not an app. Write to your user there with the tool message_user")
     raise AppError(f"No connected app called {identity}. Connected: " + (", ".join(link["name"] for link in bot.get("apps", [])) or "none"))
 
 
@@ -179,13 +196,19 @@ def act(bot, identity, name, params):
     params = dict(params or {})
     path = action["path"]
     if path.startswith("mail:"):
-        return mail(values, path[5:], params)
+        return mail(values, path[5:], params, bot["id"])
     if path.startswith("sqlite:"):
         return sqlite(values, path[7:], params)
     if path == "gmail:send":
         message = compose({"user": "me"}, params)
         del message["From"]
-        return send(app, values, "POST", "/messages/send", body={"raw": base64.urlsafe_b64encode(message.as_bytes()).decode()})
+        answer = send(app, values, "POST", "/messages/send", body={"raw": base64.urlsafe_b64encode(message.as_bytes()).decode()})
+        own(answer.get("id"), bot["id"])
+        return answer
+    if path == "gmail:files":
+        place = f"/messages/{urllib.parse.quote(str(params['id']), safe='')}"
+        found = gmail_files(send(app, values, "GET", place))
+        return [(found[number]["filename"], base64.urlsafe_b64decode((found[number]["body"].get("data") or send(app, values, "GET", f"{place}/attachments/{found[number]['body']['attachmentId']}")["data"]) + "==")) for number in wanted([part["filename"] for part in found], params.get("file"))]
     for key in re.findall(r"\{(\w+)\}", path):
         if key not in params:
             raise AppError(f"{key} is missing")
@@ -220,7 +243,17 @@ def gmail_text(answer):
     walk(answer.get("payload") or {})
     heads = {item["name"]: item["value"] for item in (answer.get("payload") or {}).get("headers", []) if item["name"] in ("From", "To", "Subject", "Date")}
     plain = [text for kind, text in parts if kind == "text/plain"] or [strip(text) for _, text in parts]
-    return {**heads, "text": "\n".join(plain)[:12000]}
+    return {**heads, "text": "\n".join(plain)[:12000], "attachments": [part["filename"] for part in gmail_files(answer)]}
+
+
+def gmail_files(answer):
+    found, left = [], [answer.get("payload") or {}]
+    while left:
+        part = left.pop(0)
+        if part.get("filename") and {"data", "attachmentId"} & set(part.get("body") or {}):
+            found.append(part)
+        left += part.get("parts") or []
+    return found
 
 
 def strip(text):
@@ -292,14 +325,30 @@ def server(values, kind):
     return ("imap." if kind == 0 else "smtp.") + domain
 
 
+def lock(host):
+    context = ssl.create_default_context()
+    if nearby(f"mail://{host}"):
+        context.check_hostname, context.verify_mode = False, ssl.CERT_NONE
+    return context
+
+
 def mailbox(values, folder=None):
+    host = server(values, 0)
     try:
-        box = imaplib.IMAP4_SSL(server(values, 0), timeout=25)
-        box.login(values["user"], values["key"])
+        box = imaplib.IMAP4_SSL(host, timeout=25, ssl_context=lock(host))
+        box.sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+        box.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, 60)
+        try:
+            box.login(values["user"], values["key"])
+        except (imaplib.IMAP4.error, OSError):
+            box.shutdown()
+            raise
     except imaplib.IMAP4.error as error:
         raise AppError("The mail server did not accept the sign-in. Most providers need an app password") from error
+    except ssl.SSLCertVerificationError as error:
+        raise AppError(f"{host} could not prove that it is the real mail server, so ATLAS did not sign in") from error
     except OSError as error:
-        raise AppError(f"The mail server {server(values, 0)} is not reachable") from error
+        raise AppError(f"The mail server {host} is not reachable") from error
     if folder is not None:
         box.select(folder, readonly=True)
     return box
@@ -333,12 +382,31 @@ def body_of(message):
     return (plain.strip() or strip(rich)), names
 
 
+def enclosed(message):
+    return [(decode(part.get_filename()), part.get_payload(0).as_bytes() if part.is_multipart() else part.get_payload(decode=True) or b"") for part in message.walk() if part.get_filename()]
+
+
+def wanted(names, file):
+    if not names:
+        raise AppError("This mail has no attachments")
+    found = [number for number, name in enumerate(names) if str(file or "").lower() in name.lower()]
+    if not found:
+        raise AppError(f"This mail has no attachment called {file}. It has: {', '.join(names)}")
+    return found
+
+
 def compose(values, params):
     message = email.message.EmailMessage()
     message["From"] = values["user"]
     message["To"] = params["to"] if isinstance(params["to"], str) else ", ".join(params["to"])
     message["Subject"] = str(params.get("subject") or "").replace("\n", " ")
     message["Date"] = email.utils.formatdate(localtime=True)
+    if "@" in values["user"]:
+        message["Message-ID"] = email.utils.make_msgid(domain=values["user"].rpartition("@")[2].strip("> ") or None)
+    if params.get("machine"):
+        message["Auto-Submitted"] = "auto-replied"
+    if re.fullmatch(r"<[^<>\s]+>", str(params.get("reply_to") or "")):
+        message["In-Reply-To"] = message["References"] = params["reply_to"]
     message.set_content(str(params.get("body") or ""))
     if params.get("attachment"):
         path = Path(params["attachment"]).expanduser()
@@ -347,16 +415,19 @@ def compose(values, params):
     return message
 
 
-def mail(values, name, params):
+def mail(values, name, params, bot_id=""):
     if name == "send":
         message = compose(values, params)
+        own(message["Message-ID"], bot_id)
         host = server(values, 1)
         try:
             try:
-                link = smtplib.SMTP_SSL(host, 465, timeout=25)
+                link = smtplib.SMTP_SSL(host, 465, timeout=25, context=lock(host))
+            except ssl.SSLCertVerificationError as error:
+                raise AppError(f"The mail was not sent. {host} could not prove that it is the real mail server") from error
             except OSError:
                 link = smtplib.SMTP(host, 587, timeout=25)
-                link.starttls()
+                link.starttls(context=lock(host))
             with link:
                 link.login(values["user"], values["key"])
                 link.send_message(message)
@@ -367,12 +438,15 @@ def mail(values, name, params):
     try:
         if name == "folders":
             return [b"".join(line if isinstance(line, tuple) else (line,)).decode("utf-8", "replace") for line in box.list()[1] if line]
-        if name == "read":
+        if name in ("read", "files"):
             data = box.uid("fetch", str(int(params["id"])), "(BODY.PEEK[])")[1]
             if not data or not data[0]:
                 raise AppError("This mail does not exist")
             message = email.message_from_bytes(data[0][1])
             text, names = body_of(message)
+            if name == "files":
+                found = enclosed(message)
+                return [found[number] for number in wanted(names, params.get("file"))]
             return {"from": decode(message["From"]), "to": decode(message["To"]), "subject": decode(message["Subject"]), "date": decode(message["Date"]), "text": text[:12000], "attachments": names, "message_id": message["Message-ID"]}
         rules = []
         quote = lambda value: '"' + re.sub(r'["\\\r\n]', "", str(value)) + '"'

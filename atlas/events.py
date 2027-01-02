@@ -3,14 +3,15 @@ import json
 import os
 import re
 import time
+from datetime import datetime
 from pathlib import Path
 
-from . import network, paths, routines, system
+from . import mails, network, paths, routines, system
 from .bus import bus
 from .log import log, trace
 from .store import marks, store
 
-KINDS = ("file", "battery", "drive", "online", "start")
+KINDS = ("file", "mail", "battery", "drive", "online", "start")
 PARTS = (".part", ".crdownload", ".download", ".tmp", ".partial", ".atlas-part", ".opdownload", ".aria2")
 LIMIT = 30
 POWER = Path("/sys/class/power_supply")
@@ -22,11 +23,21 @@ def short(path):
     return "~" + path[len(home):] if path == home or path.startswith(home + "/") else path
 
 
-def clean(plan):
+def clean(plan, bot_id=""):
     event = plan.get("event")
     if event not in KINDS:
-        raise ValueError("The event has to be file, battery, drive, online or start")
+        raise ValueError("Say in event what starts the routine: file, mail, battery, drive, online or start")
     result = {"kind": "event", "event": event}
+    if plan.get("first") in (True, "true", "yes"):
+        result["first"] = True
+    if str(plan.get("until") or "").strip():
+        end = routines.instant(plan["until"])
+        if end.timestamp() < time.time():
+            raise ValueError("The end is already over")
+        result["until"] = end.strftime("%Y-%m-%dT%H:%M")
+    if event == "mail":
+        link = mails.pick(bot_id, plan.get("app"))
+        result.update(app=link["id"], box=link.get("who") or link["name"], sender=mails.parts(plan.get("sender")), subject=mails.parts(plan.get("subject")))
     if event == "file":
         folder = Path(os.path.expandvars(str(plan.get("folder") or "").strip())).expanduser()
         if not str(plan.get("folder") or "").strip() or not folder.is_absolute() or not folder.is_dir():
@@ -42,10 +53,20 @@ def clean(plan):
     return result
 
 
+def over(plan, now=None):
+    return bool(plan.get("until")) and datetime.fromisoformat(plan["until"]).timestamp() <= (now or time.time())
+
+
 def describe(plan):
+    return told(plan) + (", only the first time" if plan.get("first") else "") + (f", until {datetime.fromisoformat(plan['until']).strftime('%d %B %Y at %H:%M')}" if plan.get("until") else "")
+
+
+def told(plan):
     event = plan["event"]
     if event == "file":
         return f"When a new file{' (' + plan['name'] + ')' if plan.get('name') else ''} arrives in {short(plan['folder'])}"
+    if event == "mail":
+        return f"When a new mail arrives in {plan['box']}" + (f" from {plan['sender'].replace(', ', ' or ')}" if plan["sender"] else "") + (f" with {plan['subject'].replace(', ', ' or ')} in the subject" if plan["subject"] else "")
     if event == "battery":
         return f"When the battery falls to {plan['level']} percent"
     return {"drive": "When a USB stick or drive is connected", "online": "When the internet is back", "start": "When ATLAS starts"}[event]
@@ -94,10 +115,16 @@ class Events:
 
     def tick(self):
         first, self.begun = not self.begun, True
+        posts = {}
         for item in store.all("routines", "enabled=1 and next_run is null"):
             if item["plan"]["kind"] != "event":
                 continue
             state = self.states.setdefault(item["id"], {"waiting": [], "times": [], "sizes": {}})
+            if over(item["plan"]) and not state["waiting"]:
+                routines.toggle(item["id"], False)
+                continue
+            if item["plan"]["event"] == "mail" and not self.posted(item, posts):
+                continue
             try:
                 happened = getattr(self, f"look_{item['plan']['event']}")(item, state, first)
             except OSError:
@@ -109,10 +136,28 @@ class Events:
                 state["waiting"] += happened
             if state["waiting"]:
                 self.run(item, state)
+        mails.watches.follow(posts)
         old = time.time() - 3600
         for path, entry in list(self.made.items()):
             if entry[1] < old:
                 self.made.pop(path, None)
+
+    def posted(self, item, posts):
+        link = mails.home(item["bot_id"], item["plan"])
+        if not link:
+            self.pause(item, f"{item['title']} waits for new mails, but the mail app {item['plan']['box']} is no longer connected. ATLAS paused it")
+            return False
+        if link["id"] != item["plan"]["app"]:
+            item["plan"]["app"] = link["id"]
+            store.change("routines", item["id"], plan=item["plan"])
+        posts[link["id"]] = item["bot_id"]
+        return True
+
+    def pause(self, item, text):
+        routines.toggle(item["id"], False)
+        log("problem", text)
+        bus.emit("toast", text=text, kind="error")
+        system.notify("Routine paused", text)
 
     def run(self, item, state):
         last = store.get("tasks", item.get("last_task") or "")
@@ -121,17 +166,16 @@ class Events:
         now = time.time()
         state["times"] = [moment for moment in state["times"] if now - moment < 3600]
         if len(state["times"]) >= LIMIT:
-            routines.toggle(item["id"], False)
-            text = f"{item['title']} was started {LIMIT} times within an hour, so ATLAS paused it"
-            log("problem", text)
-            bus.emit("toast", text=text, kind="error")
-            system.notify("Routine paused", text)
+            self.pause(item, f"{item['title']} was started {LIMIT} times within an hour, so ATLAS paused it")
             return
-        happened, state["waiting"] = state["waiting"], []
+        once = bool(item["plan"].get("first"))
+        happened, state["waiting"] = state["waiting"][:1] if once else state["waiting"], []
         state["times"].append(now)
         if last:
             from .tasks import tasks
             tasks.replace(last, item["title"])
+        if once:
+            routines.toggle(item["id"], False)
         routines.run(item, "\n".join(happened[:50]) + (f"\nand {len(happened) - 50} more" if len(happened) > 50 else ""))
         bus.emit("routines", bot_id=item["bot_id"])
 
@@ -167,6 +211,10 @@ class Events:
         if sorted(known) != before:
             marks.set(key, sorted(known))
         return ready
+
+    def look_mail(self, item, state, first):
+        last = store.get("tasks", item.get("last_task") or "")
+        return [] if last and last["state"] in ("running", "waiting") else mails.take(item["id"])
 
     def look_battery(self, item, state, first):
         now = battery()

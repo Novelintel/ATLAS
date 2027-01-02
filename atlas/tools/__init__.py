@@ -138,7 +138,7 @@ def steady(item):
 
 
 def offered(run):
-    from .. import permissions
+    from .. import permissions, trust
     from ..store import store
     bot = store.get("bots", run.bot["id"]) or run.bot
     found = []
@@ -146,6 +146,8 @@ def offered(run):
         if item.group and permissions.rule(bot, item.group) == "deny":
             continue
         if item.when and not item.when(run):
+            continue
+        if getattr(run, "guest", None) and item.name in trust.ALONE:
             continue
         found.append(item)
     return sorted(found, key=steady, reverse=True)

@@ -166,6 +166,20 @@ def written(text, target, shown):
     return {"text": text + (f"\nCareful, the file has a mistake: {wrong}" if wrong else ""), "diff": shown or ""}
 
 
+def receive(run, files, target):
+    saved = []
+    for name, data in files:
+        name = Path(str(name).replace("/", "-"))
+        place = paths.unique(target / (paths.safe_name(name.stem, "file") + re.sub(r"[^\w.]", "", name.suffix)[:12]))
+        change = undo.before(place)
+        target.mkdir(parents=True, exist_ok=True)
+        place.write_bytes(data)
+        undo.after(run, change)
+        run.produced(place)
+        saved.append(str(place))
+    return "Saved " + ", ".join(saved)
+
+
 @tool("edit_file", "Replace one exact passage inside a text or code file. Use it instead of writing the whole file again.", {
     "path": "File path", "old": "Exact existing text, must appear once", "new": "New text", "all?": {"type": "boolean", "description": "Replace every place where the old text appears"},
 }, "files_write", lambda a: f"editing {short(a.get('path', ''))}")

@@ -24,6 +24,7 @@ GROUPS = [
     {"id": "profile", "name": "Edit own profile", "about": "Change its own bio and persona", "preset": ("ask", "allow", "allow")},
 ]
 PRESETS = {"careful": 0, "balanced": 1, "full": 2}
+FREE = ("web", "media", "messages")
 NAMES = {group["id"]: group["name"] for group in GROUPS}
 MONEY = re.compile(
     r"\b(pay(?:ing|ment|ments)?(?: now| with)?|buy(?: now| it now)?|purchase|check ?out|place (?:your |the |my )?order|order now|complete (?:order|purchase)|subscribe now|confirm (?:order|payment|purchase)|send money|transfer (?:money|funds)|withdraw|donate|add (?:a )?card|card number|cvv|cvc|iban|"
@@ -78,6 +79,9 @@ class Approvals:
             return [item["view"] for item in self.open.values()]
 
     def ask(self, run, group, summary, detail="", money=False, forced=False):
+        guest = getattr(run, "guest", None)
+        if guest:
+            summary, forced = f"For {guest['name']}: {summary}", True
         view = {
             "id": new_id(), "bot_id": run.bot["id"], "bot": run.bot["name"], "chat_id": run.chat_id, "task_id": run.task_id, "group": group, "group_name": "Payment" if money else NAMES.get(group, group),
             "summary": summary, "detail": str(detail)[:12000 if isinstance(detail, Diff) else 3000], "diff": isinstance(detail, Diff), "money": money, "forced": forced, "created": time.time(),
@@ -139,6 +143,8 @@ def allowed(run, group, summary, detail, money, forced):
         if not settings.get("payments"):
             raise Denied("Payments are switched off in the ATLAS settings. Tell your user that they can switch them on under Settings, Safety")
         forced = True
+    guest = getattr(run, "guest", None)
+    forced = forced or bool(guest) and not guest.get("known") and group not in FREE
     if level == "allow" and not forced:
         return
     if not forced and group in run.granted:

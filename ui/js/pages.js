@@ -1,6 +1,7 @@
 import { appIcon, S, on, api, run, h, fill, icon, button, iconButton, toggle, set, face, toast, dialog, field, ago, memory, bytes, cost, clock, canCall, bot, chatOf, groupOf, go } from "./core.js";
 import { brainView } from "./brain.js";
 import { reachable } from "./profile.js";
+import { peopleText } from "./people.js";
 
 function sentence(task, name) {
   if (task.state === "running") return h("p", {}, h("b", {}, name), ` is currently ${task.activity || "working"}`);
@@ -69,10 +70,10 @@ export function inboxView(root) {
     const missing = !S.settings.desktop ? "Switch on “See and control the desktop” under Settings, Safety" : !S.settings.call_bridge ? "Switch on “Call microphone for other apps” under Settings, Optional features" : "";
     const picks = list => { const end = list.every(item => item.until) ? `, until ${clock(Math.max(...list.map(item => item.until)))}` : ""; return chip("phone", "Calls", missing ? "warn" : "good", missing || `${who.name} picks up when ${[...new Set(list.map(item => item.caller))].join(" or ")} calls${end}`, more); };
     const lines = (who.channels || []).map(item => {
-      const state = S.channels[item.id] || {}, app = item.kind === "app", chat = S.chats.find(entry => entry.channel === item.id && entry.kind === "channel" && !entry.next), tone = state.state === "online" ? "good" : state.state === "error" ? "bad" : "warn";
+      const state = S.channels[item.id] || {}, app = item.kind === "app", chat = S.chats.find(entry => entry.channel === item.id && entry.kind === "channel" && !entry.next && !entry.guest), tone = state.state === "online" ? "good" : state.state === "error" ? "bad" : "warn";
       const own = app ? calls.filter(entry => entry.app.toLowerCase() === (item.app || item.name).toLowerCase()) : [];
       own.forEach(entry => used.add(entry.id));
-      const about = state.problem || (item.owner ? `Messages with ${item.owner_name || "you"}` : "Waiting for the pairing code"), open = () => chat ? go(`/chat/${chat.id}`) : app ? more() : here();
+      const about = state.problem || (item.owner ? [app && !item.caller ? "" : `Messages with ${item.owner_name || "you"}`, peopleText(item)].filter(Boolean).join(". ") : "Waiting for the pairing code"), open = () => chat ? go(`/chat/${chat.id}`) : app ? more() : here();
       const phone = app ? own.length ? picks(own) : chip("phone", "Calls", "off", "Off. Set it up under Settings, Optional features", more) : canCall(item) && chip("phone", "Calls", item.calls ? tone : "off", item.calls ? item.caller ? `${who.name} picks up when ${item.caller} calls` : `On. ${who.name} joins you in the voice channel${item.room ? ` ${item.room}` : ""}` : "Off. Switch them on in the profile under Messaging", here);
       return line({ mark: appIcon(item.kind, item.name, item.url || ""), name: item.name, way: app ? "App on this computer" : item.kind === "website" ? "Website" : "Direct connection", about, click: open, chips: [chip("chat", "Messages", tone, about, open), phone].filter(Boolean) });
     });

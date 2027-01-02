@@ -45,9 +45,9 @@ class Notices:
     def alive(self):
         return bool(self.loop)
 
-    def listen(self, key, app, person, work):
+    def listen(self, key, app, work):
         with self.lock:
-            self.works[key] = (app, person, work)
+            self.works[key] = (app, work)
             if self.loop:
                 return
             ready, problem = threading.Event(), []
@@ -56,9 +56,10 @@ class Notices:
         if problem or not self.loop:
             raise ValueError("The notifications of this desktop cannot be read" + (f": {problem[0]}" if problem else ""))
 
-    def forget(self, key):
+    def forget(self, key, work=None):
         with self.lock:
-            self.works.pop(key, None)
+            if work is None or self.works.get(key, (None, None))[1] == work:
+                self.works.pop(key, None)
             if not self.works and self.loop:
                 self.loop.quit()
 
@@ -96,15 +97,15 @@ class Notices:
         return None
 
     def hear(self, app, title, text):
-        for key, (wanted, person, work) in list(self.works.items()):
-            if not of(wanted, [{"app": app}]) or not by(person, title):
+        for key, (wanted, work) in list(self.works.items()):
+            if not of(wanted, [{"app": app}]):
                 continue
             now, words = time.time(), clean(text)
-            words = re.sub(rf"^{re.escape(person)}:\s+", "", words, flags=re.I)
-            if self.last.get(key, ("", 0))[0] == words and now - self.last[key][1] < 1.5:
+            words = re.sub(rf"^{re.escape(clean(title))}:\s+", "", words, flags=re.I)
+            if self.last.get(key, ("", "", 0))[:2] == (title, words) and now - self.last[key][2] < 1.5:
                 continue
-            self.last[key] = (words, now)
-            work(words)
+            self.last[key] = (title, words, now)
+            work(title, words)
 
 
 def squeezed(text):

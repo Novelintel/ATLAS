@@ -47,7 +47,8 @@ def transcribe(run, path):
 @tool("show_file", "Show a picture, video or file to your user in the chat.", {"path": "File path"}, "files_read", lambda a: f"showing {Path(a.get('path', '')).name}")
 def show_file(run, path):
     target = locate(run, path)
-    require(run, "files_read", f"Show {short(target)}", forced=sensitive(target))
+    guest = getattr(run, "guest", None)
+    require(run, "files_read", f"{'Send' if guest else 'Show'} {short(target)}", forced=sensitive(target) or bool(guest))
     if not target.is_file():
         raise ValueError("This is a folder. Give one file" if target.is_dir() else "This file does not exist")
-    return {"text": "Your user sees the file now", "files": [str(target)]}
+    return {"text": f"{guest['name']} gets the file with your answer" if guest else "Your user sees the file now", "files": [str(target)]}
