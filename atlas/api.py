@@ -376,6 +376,7 @@ def channel_remove(bot_id, id):
     channels.close(id)
     marks.set(f"people:{id}", None)
     marks.set(f"files:{id}", None)
+    marks.set(f"met:{id}", None)
     bots.drop_part(bot_id, "channels", id)
 
 

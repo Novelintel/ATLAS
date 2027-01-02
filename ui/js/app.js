@@ -22,7 +22,7 @@ function navigation() {
   const now = place.split("/")[1] || "chat";
   const item = ([key, name, mark], extra) => h("a", { class: `nav ${now === key || key === "chat" && ["new", "bot", "group"].includes(now) ? "on" : ""}`, href: `#/${key}`, title: name }, icon(mark), h("span", {}, name), extra);
   side.className = S.settings.sidebar === false ? "small-side" : "";
-  fill(side, h("button", { type: "button", class: "brand", title: S.settings.sidebar === false ? "Expand" : "Minimise", "aria-expanded": String(S.settings.sidebar !== false), onclick: () => set({ sidebar: S.settings.sidebar === false }) }, logo(), h("b", {}, "ATLAS")),
+  fill(side, h("button", { type: "button", class: "brand", title: S.settings.sidebar === false ? "Expand" : "Minimise", "aria-expanded": String(S.settings.sidebar !== false), onclick: () => set({ sidebar: S.settings.sidebar === false }) }, logo(), h("span", { class: "name" }, h("b", {}, "ATLAS"), h("small", {}, "made by NOVELINTEL"))),
     NAV.filter(entry => entry[0] !== "lab" || S.settings.lab).map(entry => item(entry, entry[0] === "tasks" && (waiting ? h("span", { class: "badge" }, waiting) : active ? h("span", { class: "badge quiet" }, active) : null) || entry[0] === "models" && [...S.jobs.values()].some(job => job.state === "running") && h("span", { class: "dot live right" }))), h("span", { class: "grow" }),
     S.online === false && h("a", { class: "nav offline", href: "#/settings/internet", title: "This computer is offline. See what still works" }, icon("offline"), h("span", {}, "Offline")),
     S.newer && h("button", { type: "button", class: "nav fresh", title: `ATLAS ${S.newer} is installed. Restart to use it`, onclick: restart }, icon("refresh"), h("span", {}, "Restart to update")),

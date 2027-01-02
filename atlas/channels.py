@@ -30,7 +30,7 @@ from .ws import Closed, WebSocket
 KINDS = [
     {"id": "telegram", "name": "Telegram", "about": "Chat, files and voice messages", "fields": [{"id": "token", "name": "Bot token", "secret": True}], "link": "https://t.me/BotFather", "help": "Write to BotFather in Telegram, send /newbot and paste the token you get."},
     {"id": "discord", "name": "Discord", "about": "Private messages and voice channels", "calls": True, "fields": [{"id": "token", "name": "Bot token", "secret": True}], "link": "https://discord.com/developers/applications", "help": "Create an application, open Bot, copy the token and invite the bot to one of your servers so that you can write to it."},
-    {"id": "slack", "name": "Slack", "about": "Private messages in your workspace", "fields": [{"id": "token", "name": "Bot token (xoxb)", "secret": True}, {"id": "app", "name": "App token (xapp)", "secret": True}], "link": "https://api.slack.com/apps", "help": "Create an app, switch on Socket Mode and the event message.im, add the scopes chat:write, im:history and files:write."},
+    {"id": "slack", "name": "Slack", "about": "Private messages in your workspace", "fields": [{"id": "token", "name": "Bot token (xoxb)", "secret": True}, {"id": "app", "name": "App token (xapp)", "secret": True}], "link": "https://api.slack.com/apps", "help": "Create an app, switch on Socket Mode and the event message.im, add the scopes chat:write, im:history, im:write and files:write."},
     {"id": "matrix", "name": "Matrix", "about": "Element and other Matrix apps, rooms without encryption", "fields": [{"id": "url", "name": "Home server, for example https://matrix.org"}, {"id": "token", "name": "Access token", "secret": True}], "link": "https://app.element.io", "help": "Create an account for the bot and copy its access token from the settings."},
     {"id": "sms", "name": "SMS", "about": "Text messages to a number you rent", "fields": [{"id": "account", "name": "Account SID"}, {"id": "token", "name": "Auth token", "secret": True}, {"id": "bot", "name": "Phone number of the bot, with country code"}, {"id": "mine", "name": "Your own phone number, with country code"}, {"id": "word", "name": "Secret word (recommended)", "secret": True, "optional": True}, {"id": "server", "name": "Other provider with the same interface, for example SignalWire", "optional": True}], "link": "https://console.twilio.com", "help": "Rent a number for the bot at Twilio. The number and every text cost money there, and US numbers have to be registered first. Your texts pass through Twilio. The sender of an SMS can be faked, so choose a secret word: then the bot only obeys texts that begin with it."},
     {"id": "imessage", "name": "iMessage", "about": "With a number from Sendblue", "fields": [{"id": "key", "name": "API key"}, {"id": "token", "name": "API secret", "secret": True}, {"id": "bot", "name": "Sendblue number of the bot, with country code"}, {"id": "mine", "name": "Your own phone number, with country code"}, {"id": "word", "name": "Secret word, needed if you write from a phone without iMessage", "secret": True, "optional": True}], "link": "https://dashboard.sendblue.com", "help": "Apple offers no way in for programs, so this works through the company Sendblue. Your messages pass through it. It has a free plan with a shared number for trying, and an own number costs money every month. On the free plan add your number there as a contact, and text the bot once."},
@@ -133,11 +133,13 @@ class Channel:
         given = known["name"] if known and known["name"] != known["id"] and not known["id"].startswith("@") else ""
         who = {**who, "name": given or " ".join(str(who["name"]).split())[:80] or str(who["id"]), "known": bool(known)}
         allowed = trust.level(item, who)
-        if not allowed:
-            self.knock(who)
+        if not allowed or who.get("at") and who["at"] + 2 < trust.rule(item).get("since", 0):
+            names = ", ".join(label for label, _ in parts)
+            trust.keep(item, who, parts)
+            self.knock(who, " ".join(part for part in (text, f"({names})" if names else "") if part))
             return
         trust.remember(self.item, who)
-        trust.keep(self.item, who, parts)
+        trust.keep(item, who, parts)
         if allowed == "read" and trust.level(item, {**who, "proven": True}) == "act":
             who["note"] = who.get("doubt") or ""
         if allowed == "act" and not self.paced(who["id"]):
@@ -157,7 +159,17 @@ class Channel:
                 Path(path).unlink(missing_ok=True)
         self.reader.add({**who, "files": names}, "\n".join(part for part in (text, f"({', '.join(names)})" if names else "") if part))
 
-    def knock(self, who):
+    DIRECT = "On this app you can only write to people who wrote to you before."
+    CLOSED = ""
+
+    def direct(self, address):
+        return ""
+
+    def place_of(self, identity):
+        return identity
+
+    def knock(self, who, text=""):
+        trust.met(self.item, who, text)
         fresh = str(who["id"]) not in self.knocks
         self.knocks.pop(str(who["id"]), None)
         self.knocks[str(who["id"])] = {"id": str(who["id"]), "name": who["name"]}
@@ -203,7 +215,13 @@ class Channel:
         bus.emit("message", chat_id=row["chat_id"], message=row)
 
     def write_to(self, other, text, files=()):
+        try:
+            other = {**other, "place": other["place"] or self.place_of(other["id"])}
+        except (OSError, ValueError, connectors.AppError) as error:
+            raise ValueError(f"{self.item['name']} did not open a conversation with {other['name']}. {self.CLOSED} ({error})") from error
         self.deliver(text, files, other["place"])
+        if not trust.level(self.owner(), other):
+            trust.met(self.item, other, "")
         brain.of_bot(self.bot_id).log(f"Wrote to {other['name']} on {self.item['name']}: {' '.join(text.split())[:200]}")
         if trust.level(self.owner(), other) == "act":
             row = store.add_message(self.chat({**{key: other[key] for key in ("id", "name", "place")}, "known": bool(trust.listed(self.owner(), other))})["id"], {"role": "assistant", "content": text})
@@ -355,6 +373,8 @@ def files_of(chat_id):
 
 
 class Telegram(Channel):
+    DIRECT = "Telegram lets a bot only write to people who wrote to the bot first. Your user can ask them to send the bot one message."
+
     def __init__(self, bot_id, item):
         super().__init__(bot_id, item)
         self.accounts = {}
@@ -458,6 +478,15 @@ class Telegram(Channel):
 
 
 class Discord(Channel):
+    DIRECT = "Discord needs somebody who wrote to you before, or the user ID, a long number."
+    CLOSED = "You have to be on a server together, and the person has to allow private messages from it."
+
+    def direct(self, address):
+        return address if re.fullmatch(r"\d{15,21}", address) else ""
+
+    def place_of(self, identity):
+        return net.request(f"{self.API}/users/@me/channels", "POST", self.head(), {"recipient_id": identity})["id"]
+
     API = "https://discord.com/api/v10"
 
     def __init__(self, bot_id, item):
@@ -590,6 +619,15 @@ class Discord(Channel):
 
 
 class Slack(Channel):
+    DIRECT = "Slack needs somebody who wrote to you before, or the member ID from the profile of the person, such as U012ABCDEF."
+    CLOSED = "The Slack app needs the scope im:write for that."
+
+    def direct(self, address):
+        return address.upper() if re.fullmatch(r"[UW][A-Z0-9]{6,}", address.upper()) and any(letter.isdigit() for letter in address) else ""
+
+    def place_of(self, identity):
+        return self.api("conversations.open", users=identity)["channel"]["id"]
+
     def __init__(self, bot_id, item):
         super().__init__(bot_id, item)
         self.names = {}
@@ -679,6 +717,14 @@ class Slack(Channel):
 
 
 class Matrix(Channel):
+    DIRECT = "Matrix needs the full name, such as @anna:matrix.org."
+
+    def direct(self, address):
+        return address if re.fullmatch(r"@[^:\s]+:\S+", address) else ""
+
+    def place_of(self, identity):
+        return self.api("POST", "/createRoom", {"invite": [identity], "is_direct": True, "preset": "trusted_private_chat"})["room_id"]
+
     def api(self, method, path, data=None, timeout=45, query=None):
         return net.request(f"{self.secret['url'].rstrip('/')}/_matrix/client/v3{path}" + ("?" + urllib.parse.urlencode(query) if query else ""), method, {"Authorization": f"Bearer {self.secret['token']}"}, data, timeout=timeout)
 
@@ -758,6 +804,11 @@ class Matrix(Channel):
 
 
 class Email(Channel):
+    DIRECT = "Give the email address."
+
+    def direct(self, address):
+        return address.lower() if re.fullmatch(r"[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+", address) else ""
+
     def __init__(self, bot_id, item):
         super().__init__(bot_id, item)
         self.passed = set()
@@ -852,7 +903,7 @@ class Email(Channel):
             return
         who = {"id": address, "name": mails.named(head) or address, "place": address}
         if not trust.level(self.owner(), who):
-            return None if machine else self.knock(who)
+            return None if machine else self.knock(who, f"Mail with the subject: {connectors.decode(head['Subject'])[:300]}")
         raw = fetch("")
         message = email.message_from_bytes(raw)
         who |= {"subject": connectors.decode(message["Subject"])[:300], "letter": str(message["Message-ID"] or "").strip()[:300], "machine": machine}
@@ -1038,6 +1089,11 @@ class App(Channel):
         super().__init__(bot_id, item)
         self.late = []
 
+    DIRECT = "Give the name exactly as the app shows it."
+
+    def direct(self, address):
+        return address
+
     def handed(self, chats, item, path):
         try:
             return chats.hand_over(item, [path])
@@ -1062,6 +1118,8 @@ class App(Channel):
         item["caller"] = place if guest else item.get("caller")
         if not item["caller"]:
             raise ValueError(f"{self.item['app']} is only read. There is no conversation with your user there")
+        if guest and chats.missing():
+            raise ValueError(chats.missing())
         if system.locked():
             self.late.append((text, list(files), place))
             return self.tell("waiting", "The screen is locked. The answer is written as soon as it is unlocked")

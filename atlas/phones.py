@@ -110,7 +110,15 @@ class Phone(Channel):
 
     @property
     def wide(self):
-        return trust.active(self.owner())
+        return True
+
+    DIRECT = "Give the phone number with country code."
+
+    def direct(self, address):
+        try:
+            return number(address, "Phone number")
+        except ValueError:
+            return ""
 
     def sender(self, value):
         value = re.sub(r"[\s()-]", "", str(value or "")).lower()
@@ -125,7 +133,7 @@ class Phone(Channel):
                 return " ".join([words, *(self.hearing(path) for path in files)]).strip(), files, True
             return "\n".join(part for part in (words, *lost) if part), files, self.SPEAKS and not words and any(documents.is_sound(path) for path in files)
         self.heard = time.time()
-        self.meet({"id": row["from"], "name": row["from"], "place": row.get("place") or row["from"], "proven": row["safe"], "doubt": "Only read, because it came as SMS, and the sender of an SMS can be faked"}, row["text"], load, row.get("parts") or [])
+        self.meet({"id": row["from"], "name": row["from"], "place": row.get("place") or row["from"], "at": row.get("at"), "proven": row["safe"], "doubt": "Only read, because it came as SMS, and the sender of an SMS can be faked"}, row["text"], load, row.get("parts") or [])
 
     def arrived(self, rows):
         texts, files, place = [], [], None

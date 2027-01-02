@@ -42,9 +42,14 @@ The answer is written by your own model. A page of the guide has the button **Ta
 
 ## What is new
 
-What changed in the latest version, and in the versions before it.
+The new features, and what else changed in the latest version and in the versions before it.
 
-**1.15.0, this version**
+**1.15.1, this version**
+
+- **Your own orders need no trust:** say "text David on Telegram that I come at 9", "what did David write?" or "do what David wrote", and the bot does it, also if David is not under Trusted people. Trust only decides whose messages the bot takes up by itself
+- **First messages:** with a number, an address or an ID the bot can also write to somebody who never wrote to it. Only Telegram does not allow this. See Trusted people under Messaging
+
+**1.15.0**
 
 - **Trusted people:** for each messaging app you choose whose messages a bot gets, certain people or everyone. **Only read** means it reads and notes them and tells you. **Execute** means it also answers and does what they ask. Set it under Messaging, or say "trust @david on Telegram". See Trusted people under Messaging
 - **Files from others on request:** say "download the file with the prices from company@gmail.com", and the bot saves it. This works with every direct connection under Messaging and with the mail apps
@@ -553,7 +558,7 @@ Open the profile, **Messaging**, and add one. What has to be on for each way is 
 
 - **Telegram:** write to [BotFather](https://t.me/BotFather), send `/newbot`, paste the token
 - **Discord:** create an [application](https://discord.com/developers/applications), open Bot and copy the token
-- **Slack:** create an [app](https://api.slack.com/apps), switch on Socket Mode and the event `message.im`, add the scopes `chat:write`, `im:history` and `files:write`
+- **Slack:** create an [app](https://api.slack.com/apps), switch on Socket Mode and the event `message.im`, add the scopes `chat:write`, `im:history`, `im:write` and `files:write`
 - **Matrix:** create an account for the bot and copy its access token. Rooms with encryption do not work
 - **Email:** a separate address for the bot and an app password. New mails are read within seconds, and the bot can also mail you by itself
 - **SMS and iMessage:** see SMS and iMessage below
@@ -583,6 +588,14 @@ At first a bot listens only to you. Press **People** next to an app under Messag
 
 You can also just say it in a chat: "trust @david on Telegram", "David may give you tasks on Telegram", "only read the mails from @firm.com", "stop trusting David" or "who do you trust?". Without more words the bot chooses Only read. Before it gives somebody Execute, it always asks you for a yes. Other people cannot change this list.
 
+**What you order yourself needs no trust.** Trust only decides whose messages the bot takes up by itself. Without it you can say:
+
+- "Text David on Telegram that he should come home." On Telegram, David must have written to the bot once, because Telegram does not let a bot begin. For SMS, iMessage and email the number or address is enough, for Slack the member ID with the scope `im:write`, for Matrix the full name, and for Discord the user ID, if David and the bot are on the same server. An app on this computer needs the name as the app shows it, and on a website such as WhatsApp the bot opens the chat itself. The bot asks you first, unless you allowed it under Permissions
+- "What did David write to me?" or "Do what David wrote on Telegram." ATLAS keeps the last 5 messages of each person who wrote to the bot without being trusted. Letters in a mailbox it looks up with the app that you connected under Apps
+- "Download the file that David sent"
+
+If David answers and is not trusted, the bot does not tell you by itself. Ask it, or choose Only read for him.
+
 Trust alone does not make the bot act. For each person, and for everyone, you choose:
 
 | Level | What the bot does |
@@ -599,7 +612,7 @@ What is different for other people with Execute:
 - If something needs permission, the bot asks you and not them. If you only trust everyone, it asks you before everything except answers, web search and pictures. A person that you added yourself can use what the bot may do alone under Permissions, for example read files. Files that already exist are sent to others only after your yes
 - After 30 messages in an hour from one person, the rest is only read
 
-**Files from others:** with Only read the bot notes the name of a file and does not load it. Only voice messages are turned into text right away. Tell it when you want it: "Download the text file from company@gmail.com, it has the new prices." It saves the file in Downloads, or in the folder you name, and can then read it. With Execute it gets files right away. Files from people you do not trust are never loaded by themselves.
+**Files from others:** with Only read the bot notes the name of a file and does not load it. Only voice messages are turned into text right away. Tell it when you want it: "Download the text file from company@gmail.com, it has the new prices." It saves the file in Downloads, or in the folder you name, and can then read it. With Execute it gets files right away. Files from people you do not trust are only loaded if you ask for them.
 
 **A whole chat:** with Execute, David can write back and forth with the bot for as long as he likes. Ask the bot "what did you and David talk about?" to hear about it.
 
@@ -626,7 +639,7 @@ For these the bot needs its own number. ATLAS has none and earns nothing from it
 
 Good to know:
 
-- **Only you can use the bot.** Texts from all other numbers are ignored, unless you add them under **People**
+- **Only you can use the bot.** Texts from other numbers get no answer, unless you add them under **People**. ATLAS keeps the last 5 of each number on your computer, so that you can ask for them
 - **The sender of an SMS can be faked.** Choose a secret word, and the bot only obeys texts that begin with it, for example "maple what is new". For iMessage this is not needed: without a secret word ATLAS ignores everything there that came as SMS
 - **Write Halt instead of Stop** to end a task. Phone companies read Stop as "never text me again"
 - **Costs:** the bot answers an SMS in a few short sentences, and ATLAS sends at most 60 texts an hour
